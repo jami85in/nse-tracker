@@ -52,6 +52,9 @@ UNIVERSE = (os.environ.get("STUDY_UNIVERSE") or "cycle").strip().lower()
 if UNIVERSE not in ("cycle", "control"):
     sys.exit(f"STUDY_UNIVERSE must be 'cycle' or 'control', not {UNIVERSE!r}")
 OUT_DIR = "analysis/intraday_btst_control" if UNIVERSE == "control" else "analysis/intraday_btst"
+if os.environ.get("STUDY_THROUGH") and os.environ.get("STUDY_THROUGH") != "0.0005":
+    # sensitivity runs with a different limit-fill threshold go to their own folder
+    OUT_DIR += "_through" + os.environ["STUDY_THROUGH"].replace(".", "")
 CONTROL_PAIRS = {}               # cycle stock -> [control stock, mcap cr, control mcap cr] (control universe only)
 WORK = os.environ.get("STUDY_WORK", "/tmp/study")
 NMIN = 375                       # 09:15 .. 15:29
@@ -107,6 +110,7 @@ def row_slip(sym, dord):
 # 30 min); our prevC is the 15:29 minute close, hence 1.5% slack. Beyond the band = not a market move.
 BAND_LO, BAND_HI = 0.785, 1.215
 CA_FACTORS = (1/2, 1/3, 2/3, 1/4, 1/5, 2/5, 1/10, 1/6, 1/8, 3/4, 4/5, 5/6, 10/11, 2.0, 5.0, 10.0)
+KNOWN_CA = {"VEDL": ("2026-04-30",)}   # in-band demerger opens (Kite never adjusts demergers): forced corporate-action nights
 CA_TOL = 0.04                    # snap an out-of-band ratio to a standard factor within 4%, else use the ratio itself
 BONUS_INBAND, BONUS_TOL = (4/5, 5/6, 10/11), 0.015   # 1:4 / 1:5 / 1:10 bonus: only in the unadjusted daily files
 SPIKE = 0.10                     # a minute whose close is >10% from its 11-minute median is a bad print
@@ -727,6 +731,10 @@ def study(cache_path, syms):
             prev_ok = np.r_[False, np.diff(ci) == 1]             # previous row is the previous market session
             # corporate actions: scale earlier prices by the factor; that night is not a tradeable move
             fct, ev = ca_events(days, g["O"][:, 0], g["C"][:, -1], prev_ok, unadj_from)
+            for d_ in KNOWN_CA.get(sym, ()):                    # known demerger inside the +-21.5% band
+                j_ = int(np.searchsorted(days, np.datetime64(d_, "D")))
+                if 0 < j_ < len(days) and days[j_] == np.datetime64(d_, "D") and prev_ok[j_] and not ev[j_]:
+                    ev[j_] = True; fct[j_] = float(g["O"][j_, 0] / g["C"][j_ - 1, -1])
             if ev.any():
                 mult = np.r_[np.cumprod(fct[::-1])[::-1][1:], 1.0]
                 for k_ in ("O", "H", "L", "C"):
@@ -1162,7 +1170,7 @@ def port_stats(r, taken, occ, cal, K, bench):
 
 
 def summarise(trades, meta, base, excluded, syms):
-    res = {"generated_at": dt.datetime.now(IST).strftime("%Y-%m-%d %H:%M IST"), "symbols": syms,
+    res = {"generated_at": dt.datetime.now(IST).strftime("%Y-%m-%d %H:%M IST"), "symbols": syms, "symbols_no_data": sorted(set(syms) - set(meta)),
            "universe": UNIVERSE, "control_pairs": dict(CONTROL_PAIRS),
            "in_sample_to": IS_END, "costs_pct": {k: round(v * 100, 4) for k, v in COST.items()},
            "slippage_pct_side": SLIP * 100, "limit_through_pct": THROUGH * 100, "stress_slippage_pct_side": SLIP_STRESS * 100,
@@ -1365,11 +1373,14 @@ def headline(res):
     def edge(e):                         # report rule: OOS 95% CI above 0 AND clustered t above the IS-picks Bonferroni z
         b = e.get("oos_boot") or {}
         lo, t = (b.get("ci95") or [None])[0], b.get("t_cl")
-        return bool(lo is not None and lo > 0 and t is not None and zt is not None and t > zt)
+        lq = ((e.get("net_liq") or {}).get("oos") or {}).get("mean")
+        # also positive after liquidity-scaled slippage (thin stocks cost more to trade; review L11)
+        return bool(lo is not None and lo > 0 and t is not None and zt is not None and t > zt and lq is not None and lq > 0)
     def slim(v):
         e = V[v]
         return {"v": v, "desc": e["desc"], "is": {k: e["net"]["is"][k] for k in ("n", "mean", "win")} if e["net"]["is"] else None,
                 "oos": {k: e["net"]["oos"][k] for k in ("n", "mean", "win", "target_rate", "stop_rate", "t", "by_year")} if e["net"]["oos"] else None,
+                "is_by_year": e["net"]["is"]["by_year"] if e["net"]["is"] else None,
                 "gross_oos": e["gross"]["oos"]["mean"] if e["gross"]["oos"] else None,
                 "stress_oos": e["stress"]["oos"]["mean"] if e["stress"]["oos"] else None,
                 "liq_is": e["net_liq"]["is"]["mean"] if e["net_liq"]["is"] else None,
@@ -1382,13 +1393,15 @@ def headline(res):
     h = {k: res[k] for k in ("generated_at", "in_sample_to", "costs_pct", "slippage_pct_side", "stress_slippage_pct_side",
                              "trade_value", "overnight_excluded", "selection_decay", "liq_slippage")}
     h["n_symbols"] = len(res["stocks"])
+    h["symbols_no_data"] = res.get("symbols_no_data", [])
     h["stocks_failed"] = res.get("stocks_failed", 0)
     h["universe"] = res.get("universe", "cycle")
     h["caveat"] = CAVEAT
     h["caveats"] = caveats()
     h["units"] = UNITS
     h["edge_rule"] = ("edge = OOS 95% CI (ci95_oos) above 0 AND date-clustered t (t_cl_oos) above multiple_testing."
-                      "is_chosen_bonferroni_z; otherwise report it as not distinguishable from luck.")
+                      "is_chosen_bonferroni_z AND OOS net after liquidity-scaled slippage (liq_oos) above 0; otherwise report "
+                      "it as not distinguishable from luck.")
     h["limit_through_pct"] = res.get("limit_through_pct")
     h["control_pairs"] = res.get("control_pairs")
     # gross move a trade needs just to cover costs + 0.05% slippage a side: same-day vs carried overnight
