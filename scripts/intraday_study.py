@@ -8,6 +8,8 @@ next session) rules, after Zerodha charges and slippage.
 Stocks: data/cycles/summary.json, grade STRONG whose walk-forward test held
 ("✓ held in latest test"), plus ABB and SCHAEFFLER (env STUDY_SYMBOLS overrides). Env STUDY_UNIVERSE=control:
 each of those stocks' nearest-market-cap non-STRONG stock instead (output analysis/intraday_btst_control/).
+Env STUDY_UNIVERSE=broad (selection-bias check, L16): a seeded random sample of NSE equities regardless of market
+cap, not in the cycle or control lists (output analysis/intraday_btst_broad/; see broad_symbols()).
 
 Method (fixed before looking at results; every variant is reported):
   * 1-minute bars 09:15–15:29 IST put on a day x minute grid; missing minutes
@@ -49,9 +51,9 @@ IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 # Universe: "cycle" (default: STRONG cycle stocks that held + ABB, SCHAEFFLER) or "control" (each cycle stock's
 # nearest-market-cap non-STRONG stock from the same screen) -> separate output folder, for a like-for-like comparison.
 UNIVERSE = (os.environ.get("STUDY_UNIVERSE") or "cycle").strip().lower()
-if UNIVERSE not in ("cycle", "control"):
-    sys.exit(f"STUDY_UNIVERSE must be 'cycle' or 'control', not {UNIVERSE!r}")
-OUT_DIR = "analysis/intraday_btst_control" if UNIVERSE == "control" else "analysis/intraday_btst"
+if UNIVERSE not in ("cycle", "control", "broad"):
+    sys.exit(f"STUDY_UNIVERSE must be 'cycle', 'control' or 'broad', not {UNIVERSE!r}")
+OUT_DIR = {"control": "analysis/intraday_btst_control", "broad": "analysis/intraday_btst_broad"}.get(UNIVERSE, "analysis/intraday_btst")
 if os.environ.get("STUDY_THROUGH") and os.environ.get("STUDY_THROUGH") != "0.0005":
     # sensitivity runs with a different limit-fill threshold go to their own folder
     OUT_DIR += "_through" + os.environ["STUDY_THROUGH"].replace(".", "")
@@ -183,12 +185,50 @@ def control_symbols(stocks, cycle):
     return sorted(v[0] for v in CONTROL_PAIRS.values())
 
 
+BROAD_N = int(os.environ.get("STUDY_BROAD_N") or 150)
+BROAD_SEED = "20261129"
+BROAD_MIN_TURNOVER_CR = float(os.environ.get("STUDY_BROAD_MIN_TURNOVER_CR") or 0.5)
+
+
+def broad_symbols(exclude):
+    """Broad universe (L16 selection-bias check): NSE equities regardless of market cap, from the public daily-candle
+    list (data/backtest/raw_ohlc = stocks listed when it was fetched in 2026, so stocks delisted before then are still
+    missing), listed by Sep 2020 (first daily candle <= 2020-09-30), not ETFs, average turnover today >= Rs 0.5 cr a day
+    (so the minute grid is not mostly empty days), and not in the cycle or control lists. The sample takes the
+    BROAD_N symbols with the smallest seeded hash: reproducible, and a symbol joining or leaving the pool changes at
+    most one pick (the cache key is the symbol list)."""
+    import glob
+    meta = json.load(open("data/symbols_meta.json"))
+    pool = []
+    for f in sorted(glob.glob("data/backtest/raw_ohlc/*.json")):
+        s = os.path.basename(f)[:-5]
+        m = meta.get(s) or {}
+        if s in exclude or m.get("is_etf") or m.get("is_etf_nse"):
+            continue
+        try:
+            d = json.load(open(f))
+        except Exception:
+            continue
+        if not d or d[0].get("date", "9999") > "2020-09-30":
+            continue
+        if (m.get("avg_volume") or 0) * float(d[-1].get("close") or 0) / 1e7 < BROAD_MIN_TURNOVER_CR:
+            continue
+        pool.append(s)
+    pick = sorted(pool, key=lambda s: hashlib.sha256(f"{BROAD_SEED}:{s}".encode()).hexdigest())[:BROAD_N]
+    print(f"Broad pool: {len(pool)} stocks; sampled {len(pick)}.")
+    return sorted(pick)
+
+
 def study_symbols():
     env = os.environ.get("STUDY_SYMBOLS", "").strip()
     if env:
         return sorted({s.strip().upper() for s in env.replace(",", " ").split() if s.strip()})
     s = json.load(open("data/cycles/summary.json"))
     syms = sorted({x["symbol"] for x in s["stocks"] if x.get("grade") == "STRONG" and x.get("wf_worked")} | {"ABB", "SCHAEFFLER"})
+    if UNIVERSE == "broad":
+        ctl = control_symbols(s["stocks"], set(syms))
+        CONTROL_PAIRS.clear()
+        return broad_symbols(set(syms) | set(ctl))
     return control_symbols(s["stocks"], set(syms)) if UNIVERSE == "control" else syms
 
 
@@ -1323,6 +1363,13 @@ if UNIVERSE == "control":
               "survivorship as the cycle list (today's market cap; delisted stocks absent), so compare it with "
               "analysis/intraday_btst rule by rule: the difference is what the cycle grade adds. "
               + CAVEAT.split("OOS gains are biased upward. ", 1)[1])
+elif UNIVERSE == "broad":
+    CAVEAT = ("BROAD universe (selection-bias check): a seeded random sample of NSE equities listed by Sep 2020, "
+              "regardless of market cap (turnover today >= Rs 0.5 cr a day; not ETFs; not in the cycle or control lists). "
+              "No market-cap screen, but still only stocks listed today (delisted stocks absent). Small, illiquid stocks "
+              "flatter the flat-slippage net figures (wider bid-ask bounce): judge rules on the liq (liquidity-scaled "
+              "slippage) figures and per-stock median_turnover_cr. "
+              + CAVEAT.split("OOS gains are biased upward. ", 1)[1])
 
 
 K1_KEYS = ("ann_pct", "mean_daily_pct", "days_ge_1pct", "days_ge_2pct", "worst_day_pct", "max_drawdown_pct", "skipped_share")
@@ -1334,6 +1381,8 @@ def focus_symbols():
     """The owner's focus stocks; in the control universe their nearest-market-cap twins (control_pairs)."""
     if UNIVERSE == "control":
         return [CONTROL_PAIRS[s][0] for s in FOCUS if s in CONTROL_PAIRS]
+    if UNIVERSE == "broad":
+        return []
     return list(FOCUS)
 
 
