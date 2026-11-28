@@ -18,6 +18,12 @@ on:
         default: "false"
         type: choice
         options: ["false", "true"]
+      universe:
+        description: "cycle = the cycle stocks; control = each one's nearest-market-cap non-STRONG stock (results in analysis/intraday_btst_control/)"
+        required: false
+        default: "cycle"
+        type: choice
+        options: ["cycle", "control"]
 
 permissions:
   contents: read
@@ -32,6 +38,8 @@ jobs:
     timeout-minutes: 300
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
@@ -42,4 +50,5 @@ jobs:
           SECRETS_REPO: ${{ secrets.SECRETS_REPO }}
           STUDY_SYMBOLS: ${{ github.event.inputs.symbols }}
           STUDY_REFRESH: ${{ github.event.inputs.refresh == 'true' && '1' || '0' }}
-        run: python scripts/intraday_study.py
+          STUDY_UNIVERSE: ${{ github.event.inputs.universe || 'cycle' }}
+        run: python -u scripts/intraday_study.py
