@@ -1,0 +1,40 @@
+name: Season study (cycle season core + big-fall sleeve, 1-minute data)
+
+# Tests the owner's season plan walk-forward (scripts/season_study.py): per stock-season a Rs 1 lakh core held from the
+# cycle's entry month to its exit month, plus a Rs 1 lakh sleeve running the big-fall rule only in season. Reads the
+# three intraday-study data caches (cycle, control, broad; private release "study-cache"), writes only summary
+# statistics to the PRIVATE repo (analysis/season_study/). Logs print counts only. Run by hand.
+
+on:
+  workflow_dispatch:
+    inputs:
+      universes:
+        description: "Intraday-study caches to combine (space separated; each must have been built by intraday_study.yml)"
+        required: false
+        default: "cycle control broad"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: intraday-study            # shares the study-cache release asset with intraday_study.yml: never run both at once
+  cancel-in-progress: false
+
+jobs:
+  study:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - run: pip install --quiet pyarrow pandas numpy
+      - name: Run the season study
+        env:
+          SECRETS_REPO_PAT: ${{ secrets.SECRETS_REPO_PAT }}
+          SECRETS_REPO: ${{ secrets.SECRETS_REPO }}
+          SEASON_UNIVERSES: ${{ github.event.inputs.universes || 'cycle control broad' }}
+        run: python -u scripts/season_study.py
