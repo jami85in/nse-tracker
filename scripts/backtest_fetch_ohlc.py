@@ -75,6 +75,22 @@ def save_json(path, data):
 
 def get_symbol_universe():
     syms = load_json(SYMBOLS_PATH, None)
+    if syms and DAILY_MODE and UNIVERSE == "all":
+        # The saved list froze when the backfill ended: no stock listed after July 2026 has a price
+        # file, and a renamed symbol's file just stops. Add the worker's current EQ names (only ever
+        # added, never dropped, so one bad reply can't shrink the universe).
+        try:
+            req = urllib.request.Request(f"{WORKER_URL}/symbols?universe=all",
+                                         headers={"User-Agent": "nse-tracker-backtest/1.0"})
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                live = json.loads(resp.read().decode()).get("symbols") or []
+            new = sorted(set(live) - set(syms))
+            if new and len(live) > len(syms) // 2:
+                syms = sorted(set(syms) | set(new))
+                save_json(SYMBOLS_PATH, syms)
+                print(f"Universe: +{len(new)} symbol(s) from the worker's current list")
+        except Exception as e:
+            print(f"Universe refresh skipped ({type(e).__name__}); using the saved list.")
     if syms:
         return syms
     try:
@@ -232,6 +248,19 @@ def process_one_chunk(symbols, progress):
     return "advanced"
 
 
+def fetch_batched(start_str, end_str, symbols, size=1500):
+    """fetch_chunk in batches: 2,382 names already make a ~25 KB request URL."""
+    out = {"ohlc": {}, "trading_days_fetched": None}
+    for i in range(0, len(symbols), size):
+        r = fetch_chunk(start_str, end_str, symbols[i:i + size])
+        if r.get("error"):
+            return r
+        out["ohlc"].update(r.get("ohlc", {}))
+        t = r.get("trading_days_fetched", 0)
+        out["trading_days_fetched"] = t if out["trading_days_fetched"] is None else min(out["trading_days_fetched"], t)
+    return out
+
+
 def run_daily_refresh(symbols):
     """Incremental frontier refresh — the daily keep-current pass.
 
@@ -247,7 +276,7 @@ def run_daily_refresh(symbols):
     print(f"Daily OHLC refresh: {start} -> {end} for {len(symbols)} symbols...")
     for attempt in range(1, 4):
         try:
-            result = fetch_chunk(start, end, symbols)
+            result = fetch_batched(start, end, symbols)
         except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError) as e:
             print(f"  attempt {attempt}: fetch failed ({e}); retrying...")
             time.sleep(6); continue

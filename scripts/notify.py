@@ -184,6 +184,16 @@ def swing_alerts(priv, prices, plans=({}, {}), prev=None, plan_account="huf"):
     return out
 
 
+def _live():
+    """NSE trading right now (or a forced run for an unlisted session)? GTT and order heads-ups compare
+    live prices only then: before the open Kite's LTP is the last close (or the pre-open price), and a
+    "near" / "at trigger" alert sent at 08:47 on that price is kept for the whole day, so the real
+    approach later in the session went unalerted (review 28 Nov 2026)."""
+    import market_session
+    return (os.environ.get("FORCE_SESSION", "").strip().lower() in ("1", "true", "yes")
+            or market_session.is_open(dt.datetime.now(IST)))
+
+
 REFUSED = {}     # account id -> generated_at of the token Kite refused this round (review E8)
 TOKMADE = {}
 
@@ -202,6 +212,7 @@ def _kite(priv, tok_path, key):
 
 def gtt_alerts(priv, prices, today):
     out, huf = [], None
+    live = _live()
     for aid, label, tok_path, key_env in ACCOUNTS:
         try:
             kite = _kite(priv, tok_path, os.environ.get(key_env, ""))
@@ -229,13 +240,13 @@ def gtt_alerts(priv, prices, today):
             # GTTs on stocks the price job doesn't quote: one LTP call with the HUF login
             missing = sorted({f"{g['exchange'] or 'NSE'}:{g['symbol']}" for g in slim
                               if not (prices.get(g["symbol"]) or prices.get(f"{g['symbol']}-SM"))})
-            if missing and (huf or aid != "huf"):
+            if missing and live and (huf or aid != "huf"):
                 q = huf or _kite(priv, "kite_token.json", os.environ.get("KITE_API_KEY", ""))
                 if q is not None:
                     for k_, v in (q.ltp(missing) or {}).items():
                         if v.get("last_price"):
                             prices[k_.split(":", 1)[1]] = float(v["last_price"])
-            for g in slim:
+            for g in (slim if live else []):            # fired GTTs above are reported at any time
                 p = prices.get(g["symbol"]) or prices.get(f"{g['symbol']}-SM")
                 if not p:
                     continue
@@ -281,8 +292,9 @@ def order_alerts(priv, prices, today):
     """Regular (non-GTT) orders: Kite lists only TODAY's orders. Saves a slim
     private copy for the dashboard (ledger/orders.json or
     ledger/accounts/<id>/orders.json) and alerts when an order fills, is
-    rejected, or a pending order's price/trigger is within 0.5%."""
+    rejected, or a pending order's price/trigger is within 0.5% (in the session only)."""
     out = []
+    live = _live()
     for aid, label, tok_path, key_env in ACCOUNTS:
         try:
             kite = _kite(priv, tok_path, os.environ.get(key_env, ""))
@@ -311,7 +323,7 @@ def order_alerts(priv, prices, today):
                     # orders file for the dashboard, not sent through ntfy.
                     out.append((f"ord-rej:{aid}:{o['id']}", f"❌ {o['symbol']} {side} order rejected ({label})",
                                 "See Kite (or the dashboard's Today's orders) for the reason.", 5, "x"))
-                elif o["status"] in OPEN_STATES:
+                elif o["status"] in OPEN_STATES and live:
                     p = prices.get(o["symbol"]) or prices.get(f"{o['symbol']}-SM")
                     lvl = o["trigger"] or o["price"]
                     if p and lvl and o["type"] != "MARKET" and abs(p / lvl - 1) * 100 <= ORDER_NEAR_PCT:
@@ -887,12 +899,13 @@ def private_repo_reachable(priv, topic, now):
         except Exception as e2:
             print(f"::warning::couldn't send the token alert ({type(e2).__name__})")
     return False
-REMIND_FROM, REMIND_TO = dt.time(8, 45), dt.time(14, 30)
+# 09:05, not 08:45: since 27 Nov the login worker starts the loop at 08:45, before the usual 08:40-09:30 login,
+# so an 08:45 start buzzed (with the wife/mother prompts and the watchdog's morning line) almost every day (review 28 Nov 2026)
+REMIND_FROM, REMIND_TO = dt.time(9, 5), dt.time(14, 30)
 
 
 def login_reminders(priv, now):
-    """Trading days from 08:45 IST (in practice from the price loop's first round, ~09:10,
-    or earlier if a login started it): one buzz per account per day while today's
+    """Trading days from REMIND_FROM (09:05 IST) to REMIND_TO: one buzz per account per day while today's
     Kite login is missing (HUF at priority 5 — prices and alerts depend on it;
     wife/mother at 4, only once their API key is set up)."""
     import market_session

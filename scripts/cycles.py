@@ -128,7 +128,10 @@ def adjust_corporate_actions(bars):
             continue
         if r_open > CA_MAX_RATIO and r_close > CA_MAX_RATIO:
             continue
-        f = match_factor(r_open) or match_factor(r_close)
+        # A real split/bonus opens at the new price. The close alone matched any -20%/-25% crash
+        # day (PIIND 5 Nov 2026, APLAPOLLO 23 Nov, ADANIENT Feb 2023, ZEEL Jan 2024, PFC/REC 4 Jun 2024:
+        # ~300 since 2020), which was back-adjusted away as a "bonus" in Cycles and Ranges.
+        f = match_factor(r_open) or (r_open <= CA_MAX_RATIO and match_factor(r_close))
         if f:
             factor_at[i] = f
             events.append({"date": bars[i]["date"], "factor": round(f, 4)})

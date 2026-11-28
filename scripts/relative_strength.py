@@ -15,7 +15,10 @@ Requires: data/backtest/raw_ohlc/*.json (stock prices),
           data/backtest/raw_indices/*.json (index prices),
           data/backtest/sector_membership.json (symbol -> sector mapping)
 """
-import json, os, glob, statistics
+import json, os, glob, statistics, sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from cycles import clean_bars, adjust_corporate_actions, day_gap  # noqa: E402  (same split/bonus fix as Cycles and Ranges)
 
 OHLC_DIR = "data/backtest/raw_ohlc"
 INDEX_DIR = "data/backtest/raw_indices"
@@ -65,6 +68,20 @@ def correlation(a, b):
         return round(cov / (std_a * std_b), 3)
 
 
+def aligned_stats(stock_by_date, index_by_date, n=LOOKBACK_DAYS):
+    """(stock n-day return %, index n-day return %, correlation of daily returns) over the
+    last n+1 dates on which BOTH traded. The lists used to be paired by position over the
+    whole history, so every day missing on one side (16 Nifty days, 5 stock days since 2020)
+    shifted them: HDFCBANK vs Nifty came out 0.06 instead of 0.86 (review 28 Nov 2026)."""
+    common = sorted(set(stock_by_date) & set(index_by_date))[-(n + 1):]
+    if len(common) < n + 1:
+        return None, None, None
+    s = [stock_by_date[d] for d in common]
+    m = [index_by_date[d] for d in common]
+    return ((s[-1] - s[0]) / s[0] * 100, (m[-1] - m[0]) / m[0] * 100,
+            correlation(daily_returns(s), daily_returns(m)))
+
+
 def main():
     sector_data = load_json(SECTOR_MAP_PATH, {"symbol_to_sectors": {}})
     symbol_to_sectors = sector_data.get("symbol_to_sectors", {})
@@ -74,6 +91,7 @@ def main():
     nifty_series = sorted(nifty_series, key=lambda p: p["date"])
     nifty_closes = [p["close"] for p in nifty_series]
     nifty_dates = [p["date"] for p in nifty_series]
+    nifty_by_date = {p["date"]: p["close"] for p in nifty_series if p.get("close")}
     nifty_ret_20d = n_day_return(nifty_closes, LOOKBACK_DAYS)
     nifty_daily_rets = daily_returns(nifty_closes)
     print(f"Nifty 50: {len(nifty_series)} days loaded, 20d return {nifty_ret_20d}")
@@ -85,8 +103,7 @@ def main():
         if sector_name not in sector_series_cache:
             path = os.path.join(INDEX_DIR, index_filename_for(sector_name))
             series = load_json(path, [])
-            series = sorted(series, key=lambda p: p["date"])
-            sector_series_cache[sector_name] = series
+            sector_series_cache[sector_name] = {p["date"]: p["close"] for p in series if p.get("close")}
         return sector_series_cache[sector_name]
 
     ohlc_files = sorted(glob.glob(os.path.join(OHLC_DIR, "*.json")))
@@ -98,30 +115,27 @@ def main():
         series = load_json(path, [])
         if not series or len(series) < LOOKBACK_DAYS + 5:
             continue
-        series = sorted(series, key=lambda p: p["date"])
-        closes = [p["close"] for p in series if p.get("close")]
-        if len(closes) < LOOKBACK_DAYS + 5:
+        bars = clean_bars(sorted(series, key=lambda p: p["date"]))
+        if len(bars) < LOOKBACK_DAYS + 5 or not nifty_dates:
             continue
+        if day_gap(bars[-1]["date"], nifty_dates[-1]) > 7:
+            continue   # no bar for over a week: suspended, delisted or renamed - a frozen price isn't strength
+        bars, _events, _warn = adjust_corporate_actions(bars)   # CONCORDBIO's 1:1 bonus read as -70% vs Nifty
+        by_date = {b["date"]: b["c"] for b in bars}
 
-        stock_ret_20d = n_day_return(closes, LOOKBACK_DAYS)
-        stock_daily_rets = daily_returns(closes)
-
-        vs_nifty = round(stock_ret_20d - nifty_ret_20d, 2) if stock_ret_20d is not None and nifty_ret_20d is not None else None
-        corr_nifty = correlation(stock_daily_rets, nifty_daily_rets)
+        stock_ret_20d, nifty_ret_20d, corr_nifty = aligned_stats(by_date, nifty_by_date)
+        vs_nifty = round(stock_ret_20d - nifty_ret_20d, 2) if stock_ret_20d is not None else None
 
         sectors = symbol_to_sectors.get(symbol, [])
         sector_comparisons = []
         for sector_name in sectors:
-            sec_series = get_sector_series(sector_name)
-            if not sec_series:
+            sec_by_date = get_sector_series(sector_name)
+            if not sec_by_date:
                 continue
-            sec_closes = [p["close"] for p in sec_series]
-            sec_ret_20d = n_day_return(sec_closes, LOOKBACK_DAYS)
-            sec_daily_rets = daily_returns(sec_closes)
+            s_ret, sec_ret_20d, corr_sector = aligned_stats(by_date, sec_by_date)
             if sec_ret_20d is None:
                 continue
-            vs_sector = round(stock_ret_20d - sec_ret_20d, 2) if stock_ret_20d is not None else None
-            corr_sector = correlation(stock_daily_rets, sec_daily_rets)
+            vs_sector = round(s_ret - sec_ret_20d, 2)
             sector_comparisons.append({
                 "sector": sector_name,
                 "sector_return_20d": round(sec_ret_20d, 2),

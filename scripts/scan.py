@@ -463,11 +463,17 @@ def is_trading_day(check_date: datetime.date, session: requests.Session = None) 
     if session is not None:
         holidays = fetch_nse_holiday_calendar(session)
     source = "live NSE calendar"
+    special_sessions = dict(NSE_SPECIAL_SESSIONS_2026_FALLBACK)
+    shared_holidays = {}
+    try:   # the shared calendar (prices, alerts, OHLC check) - the one that gets 2027 added in December
+        import market_session
+        special_sessions.update({k: v[2] for k, v in market_session.SPECIAL_SESSIONS.items()})
+        shared_holidays = market_session.HOLIDAYS
+    except Exception:
+        pass
     if holidays is None:
-        holidays = NSE_HOLIDAYS_2026_FALLBACK
+        holidays = {**NSE_HOLIDAYS_2026_FALLBACK, **shared_holidays}
         source = "fallback calendar (live API unavailable)"
-
-    special_sessions = NSE_SPECIAL_SESSIONS_2026_FALLBACK
 
     if date_str in special_sessions:
         return True, f"Special trading session: {special_sessions[date_str]}"
@@ -2080,6 +2086,8 @@ def scan_all_symbols(session: requests.Session, universe: list, as_of_date: str 
             df_slice = df[pd.to_datetime(df["date"]) <= cutoff]
             if len(df_slice) < 35:
                 continue
+            if (cutoff - pd.to_datetime(df_slice["date"]).max()).days > 10:
+                continue   # no bar for 10+ days (suspended/delisted/renamed): AURIGROW's 7 Jul close was a 27 Nov short
 
         df_ind = add_indicators(df_slice)
 

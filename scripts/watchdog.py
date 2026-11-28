@@ -22,8 +22,8 @@ Checks:
   6. No HUF Kite login 15 minutes after the open.
   7. No evening check-in for the last session by 10 hours after its close.
   8. The NSE calendar copies in agents.html / app.src.html out of step with market_session.py.
-With --morning (called in every round of the live price loop; acts from 08:45 IST,
-once a day): one summary before the open — login done, scan ran,
+With --morning (called in every round of the live price loop; acts once a day from 08:45 IST
+if today's login is done, else from 09:05): one summary before the open — login done, scan ran,
 ledger current, open ledger items, watchdog alive, 1-minute backfill — once a day.
 Each alert is sent once (state in the private repo, notify/watchdog_state.json).
 The first run only records what is open, and sends one summary.
@@ -288,6 +288,8 @@ def morning(priv, topic, now):
         login_ok = bool(tok) and not stale
     except Exception:
         login_ok = None
+    if login_ok is False and now.time() < dt.time(9, 5):
+        return 0                    # give the usual morning login until 09:05, so the summary can say it's done
     title, lines = morning_lines(now, digest, progress, scan, state, login_ok)
     if topic:
         try:
