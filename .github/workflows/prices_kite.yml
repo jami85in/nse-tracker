@@ -201,6 +201,16 @@ jobs:
             # (bash -e: every fallback must succeed, or one network blip would end the loop for the day)
             git pull -q --rebase --autostash origin main || { git rebase --abort 2>/dev/null || true; git reset -q --hard origin/main || true; }
             if token_fresh; then
+              # Holdings with today's login: the worker starts this run at 08:45, usually before the login, so the
+              # first step's sync found no fresh token and the login's own run only waits in the queue (cancelled at
+              # the hand-over). Sync on the first logged-in round and then hourly (today's delivery buys come in
+              # from positions), so new holdings get live prices and swing alerts the same day (review 28 Nov 2026).
+              if [ "$(( $(now) - ${HOLD_AT:-0} ))" -ge 3600 ]; then
+                HOLD_AT=$(now)
+                timeout 120 python scripts/fetch_zerodha_holdings.py > /dev/null || { echo "::warning::holdings sync failed at $(ist)"; HOLD_AT=$(( $(now) - 3000 )); }
+                timeout 120 python scripts/fetch_family_holdings.py > /dev/null || echo "::warning::family holdings sync failed at $(ist)"
+                git add data/zerodha_holdings.json data/family_holdings.json 2>/dev/null || true   # bash -e: never end the loop
+              fi
               # a stalled fetch must not hang the loop (the worker can't restart a run that looks alive)
               timeout 300 python scripts/prices_kite.py || echo "::warning::price fetch failed at $(ist) — will retry"
               git add data/prices_live.json

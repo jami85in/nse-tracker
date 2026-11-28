@@ -49,6 +49,9 @@ concurrency:
 
 jobs:
   scan:
+    # Not after a failed OHLC refresh: it would scan the previous bars as today's, and the watchdog
+    # (which checks only scan_time) would report all well. The other refresh run (19:00 / 04:45) re-triggers it.
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

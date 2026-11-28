@@ -66,7 +66,7 @@ jobs:
           git commit -q -m "ranges: $(TZ=Asia/Kolkata date +'%Y-%m-%d %H:%M IST')"
           for try in 1 2 3; do
             git pull -q --rebase --autostash origin main && git push -q && { echo "Saved."; exit 0; }
-            sleep 10
+            git rebase --abort 2>/dev/null || true; sleep 10   # else tries 2-3 fail on "rebase in progress"
           done
           echo "::error::Could not save the ranges after 3 attempts."
           exit 1

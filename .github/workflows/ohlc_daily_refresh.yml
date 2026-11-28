@@ -96,7 +96,7 @@ jobs:
         run: |
           git config user.name "nse-tracker-bot"
           git config user.email "actions@github.com"
-          git add data/backtest/raw_ohlc/ data/backtest/progress_ohlc.json
+          git add data/backtest/raw_ohlc/ data/backtest/progress_ohlc.json data/backtest/symbols_all.json
           if [ -d data/backtest/raw_ohlc_hist ]; then git add data/backtest/raw_ohlc_hist/; fi
           git diff --staged --quiet || git commit -m "ohlc-daily: refresh $(date -u +'%Y-%m-%d %H:%M UTC')"
           # (the loop's last command was sleep, so three failed pushes passed green - review E3)
