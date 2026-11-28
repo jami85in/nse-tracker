@@ -24,6 +24,10 @@ on:
         default: "cycle"
         type: choice
         options: ["cycle", "control"]
+      through:
+        description: "Limit fills need price to trade through by this fraction (0.0005 = 0.05%; other values write to a separate _through folder)"
+        required: false
+        default: "0.0005"
 
 permissions:
   contents: read
@@ -51,4 +55,5 @@ jobs:
           STUDY_SYMBOLS: ${{ github.event.inputs.symbols }}
           STUDY_REFRESH: ${{ github.event.inputs.refresh == 'true' && '1' || '0' }}
           STUDY_UNIVERSE: ${{ github.event.inputs.universe || 'cycle' }}
+          STUDY_THROUGH: ${{ github.event.inputs.through || '0.0005' }}
         run: python -u scripts/intraday_study.py
