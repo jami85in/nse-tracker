@@ -19,11 +19,11 @@ on:
         type: choice
         options: ["false", "true"]
       universe:
-        description: "cycle = the cycle stocks; control = each one's nearest-market-cap non-STRONG stock (results in analysis/intraday_btst_control/)"
+        description: "cycle = the cycle stocks; control = each one's nearest-market-cap non-STRONG stock (analysis/intraday_btst_control/); broad = seeded random sample of ~150 NSE stocks regardless of market cap (analysis/intraday_btst_broad/; first run reads every source file, ~40 min)"
         required: false
         default: "cycle"
         type: choice
-        options: ["cycle", "control"]
+        options: ["cycle", "control", "broad"]
       through:
         description: "Limit fills need price to trade through by this fraction (0.0005 = 0.05%; other values write to a separate _through folder)"
         required: false
