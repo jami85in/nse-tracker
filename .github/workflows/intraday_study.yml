@@ -1,0 +1,45 @@
+name: Intraday / BTST study (1-minute data)
+
+# Backtests simple intraday and BTST (buy ~15:25, sell next session) rules on the
+# cycle stocks' 1-minute candles (scripts/intraday_study.py). Reads the private
+# minute archive, writes only summary statistics to the PRIVATE repo
+# (analysis/intraday_btst/). Logs print counts only. Run by hand.
+
+on:
+  workflow_dispatch:
+    inputs:
+      symbols:
+        description: "Stocks (space separated). Empty = cycle stocks graded STRONG that held, + ABB, SCHAEFFLER"
+        required: false
+        default: ""
+      refresh:
+        description: "Rebuild the data cache from the source files"
+        required: false
+        default: "false"
+        type: choice
+        options: ["false", "true"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: intraday-study
+  cancel-in-progress: false
+
+jobs:
+  study:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - run: pip install --quiet pyarrow pandas numpy
+      - name: Run the study
+        env:
+          SECRETS_REPO_PAT: ${{ secrets.SECRETS_REPO_PAT }}
+          SECRETS_REPO: ${{ secrets.SECRETS_REPO }}
+          STUDY_SYMBOLS: ${{ github.event.inputs.symbols }}
+          STUDY_REFRESH: ${{ github.event.inputs.refresh == 'true' && '1' || '0' }}
+        run: python scripts/intraday_study.py
