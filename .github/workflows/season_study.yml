@@ -1,15 +1,18 @@
 name: Season study (cycle season core + big-fall sleeve, 1-minute data)
 
-# Tests the owner's season plan walk-forward (scripts/season_study.py): per stock-season a Rs 1 lakh core held from the
-# cycle's entry month to its exit month, plus a Rs 1 lakh sleeve running the big-fall rule only in season. Reads the
-# three intraday-study data caches (cycle, control, broad; private release "study-cache"), writes only summary
+# Tests the owner's season plan walk-forward (scripts/season_study.py): per stock-season (refit monthly) a Rs 1 lakh core
+# held from the cycle's entry month to its exit month, plus Rs 1 lakh of working cash trading the owner's fill-back rule
+# (fall 2-3%, sold when filled back to the previous close within 2-3 sessions) only in season; return on the original
+# Rs 1 lakh, by market-cap tier at season start (data/market_caps.json); Cycles window rule A (live) is the headline and
+# rules B / C are compared walk-forward (scripts/cycles.py a807623f; CYCLES_WINDOW_RULE is not set here). Reads the
+# three intraday-study data caches (cycle, control, broad; private release "study-cache") READ-ONLY, writes only summary
 # statistics to the PRIVATE repo (analysis/season_study/). Logs print counts only. Run by hand.
 
 on:
   workflow_dispatch:
     inputs:
       universes:
-        description: "Intraday-study caches to combine (space separated; each must have been built by intraday_study.yml)"
+        description: "Intraday-study caches to combine (space separated, from: cycle control broad; each must have been built by intraday_study.yml)"
         required: false
         default: "cycle control broad"
 
@@ -37,4 +40,5 @@ jobs:
           SECRETS_REPO_PAT: ${{ secrets.SECRETS_REPO_PAT }}
           SECRETS_REPO: ${{ secrets.SECRETS_REPO }}
           SEASON_UNIVERSES: ${{ github.event.inputs.universes || 'cycle control broad' }}
+          SEASON_EXTRACT_MIN: "120"      # one extract budget for all three caches (L07/L07b): leaves ~2 h of the 240-min timeout
         run: python -u scripts/season_study.py
