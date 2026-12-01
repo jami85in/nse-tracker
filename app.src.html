@@ -359,7 +359,7 @@ const RAW_BASE    = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_R
 // instead of requiring a manual file diff to find out. This exists because
 // PWA/service-worker caching has repeatedly made "is this actually deployed
 // yet" the hardest part of diagnosing issues in this app.
-const BUILD_VERSION = "2026-12-01.1";
+const BUILD_VERSION = "2026-12-01.2";
 
 // NSE trading calendar — keep in step with scripts/market_session.py.
 // Special sessions on a weekend (Diwali Muhurat) and weekday holidays.
@@ -1089,7 +1089,10 @@ function SqueezeCard({ stock, onInvest, rank, livePrice, zoneStats, relStrength,
           <div style={{ color: T.green, fontSize: 13, fontWeight: 700 }}>{curr(stock.target_price)}</div>
           {stock.target_price && price >= stock.target_price
             ? <div style={{ color: T.green, fontSize: 9 }}>✓ passed</div>
-            : stock.target_return_pct != null && <div style={{ color: T.green, fontSize: 9 }}>+{fmt(stock.target_return_pct)}%</div>}
+            : stock.target_price && price
+              ? <div style={{ color: T.green, fontSize: 9 }}>+{fmt((stock.target_price / price - 1) * 100, 1)}% from now
+                  {stock.target_return_pct != null && <span style={{ color: T.muted, display: "block" }}>+{fmt(stock.target_return_pct, 1)}% from entry</span>}</div>
+              : stock.target_return_pct != null && <div style={{ color: T.green, fontSize: 9 }}>+{fmt(stock.target_return_pct, 1)}% from entry</div>}
         </div>
       </div>
 
@@ -1308,11 +1311,16 @@ function BlastCard({ stock, rank, livePrice, stale }) {
           <span style={{ color: T.muted, fontSize: 11 }}>⏱ Holding period:</span>
           <span style={{ color: T.text, fontSize: 11, fontWeight: 700 }}>{stock.holding_period_days} day{stock.holding_period_days === 1 ? "" : "s"}</span>
           {stock.blast_triggered_date && (() => {
-            const daysSinceTrigger = Math.max(0, Math.round((new Date() - new Date(stock.blast_triggered_date)) / 86400000));
-            const daysLeft = Math.max(0, 10 - daysSinceTrigger);
+            // scan.py keeps a blast on the list while each evening's scan still detects it and drops it on the
+            // first scan that doesn't, once 10 calendar days (BLAST_RETENTION_DAYS) have passed since the trigger
+            // — so no removal day can be known ahead. The old 10-day countdown said "Removing today" for days.
+            const t = Date.parse(stock.blast_triggered_date);
+            if (!isFinite(t)) return null;
+            const n = Math.max(0, Math.round((Date.parse(istToday()) - t) / 86400000));
+            const dd = x => { const d = new Date(x); return `${d.getUTCDate()} ${CY_MONTHS[d.getUTCMonth()]}`; };
             return (
-              <span style={{ color: daysLeft <= 2 ? T.warn : T.muted, fontSize: 10, marginLeft: "auto" }}>
-                {daysLeft === 0 ? "Removing today" : `Removed from list in ${daysLeft}d`}
+              <span style={{ color: T.muted, fontSize: 10, marginLeft: "auto" }}>
+                Blast since {dd(t)} ({n} day{n === 1 ? "" : "s"}){n >= 10 ? " · stays while the scan still detects it" : ` · can drop off from ${dd(t + 10 * 86400000)} once the scan stops detecting it`}
               </span>
             );
           })()}
@@ -1323,7 +1331,7 @@ function BlastCard({ stock, rank, livePrice, stale }) {
         <Stat label="Exit Zone" value={curr(stock.pivot_r2)} color={T.blast} />
         <Stat label="BB Width" value={fmt(stock.bb_width) + "%"} color={T.muted} />
       </div>
-      <div style={{ color: T.muted, fontSize: 12, marginTop: 10, lineHeight: 1.5 }}>{stock.reason}</div>
+      <div style={{ color: T.muted, fontSize: 12, marginTop: 10, lineHeight: 1.5 }}>{String(stock.reason || "").replace(/(\d+) trading days/g, "$1 days")}</div>
     </div>
   );
 }
@@ -4032,11 +4040,12 @@ function picksSummary(list, asOf) {
   list.forEach(p => {
     // Nifty earns only while the pick's money was invested (the ledger's nifty_flows); older ledgers: the same flows
     const nf = p.nifty_flows;
+    const pAsOf = p._asOf || asOf;          // the pick's own ledger date (the Family view mixes three ledgers)
     (p.flows || []).forEach(([d, a]) => { mine.push([d, -a]); if (!nf) nifty.push([d, -a]); });
     (p.divs || []).forEach(([d, g]) => { mine.push([d, g]); if (!nf) nifty.push([d, g]); });
-    if (p.open && p.value) mine.push([asOf, p.value]);
+    if (p.open && p.value) mine.push([p._valDate || pAsOf, p.value]);   // a pick re-priced live is valued today
     if (nf) nf.forEach(([d, a]) => nifty.push([d, a]));
-    else if (p.nifty_end_value != null) nifty.push([p.open ? asOf : p.end, p.nifty_end_value]);
+    else if (p.nifty_end_value != null) nifty.push([p.open ? pAsOf : p.end, p.nifty_end_value]);
   });
   const closed = list.filter(p => !p.open);
   return {
@@ -4048,7 +4057,85 @@ function picksSummary(list, asOf) {
   };
 }
 
-function PickCard({ p, added }) {
+// ── Picks at live prices (owner, 1 Dec 2026: "Picks should have the live prices and the final refresh
+// that run in the evening") ──
+// The ledger values open picks at its own run's prices: a 13:30 run carried the previous close, even for a
+// stock bought that morning (it showed a profit at the previous close while it traded below it). So during the day
+// each open pick is re-priced here from the live feed (the prices the Portfolio tab uses): value = shares now
+// × live price, and P&L moves by the change in value only — the ledger's P&L is value + money out + dividends
+// − money in, and only the value term depends on the price. % is on the pick's capital. Closed picks are never
+// touched. Once the evening ledger run has that day's closing prices its own figures are used.
+// The Nifty side stays at the ledger run's close: the app has no live Nifty 50 price.
+// "YYYY-MM-DD HH:MM" IST from a ledger timestamp: "... IST" / "+05:30" as written, "Z" / other offsets
+// converted, and no zone at all read as UTC (the ledger runs on GitHub's UTC clock).
+function istStampOf(raw) {
+  if (!raw) return null;
+  const s = String(raw).trim();
+  const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})/.exec(s);
+  if (!m) return null;
+  if (/IST$/i.test(s) || /\+05:?30$/.test(s)) return `${m[1]} ${m[2]}`;
+  const t = Date.parse(/(Z|[+-]\d\d:?\d\d)$/i.test(s) ? s.replace(" ", "T") : `${s.replace(" ", "T")}Z`);
+  return isFinite(t) ? new Date(t + 5.5 * 3600000).toISOString().slice(0, 16).replace("T", " ") : null;
+}
+// Every ledger JSON (HUF and the family accounts) carries a top-level generated_at in UTC ("...Z").
+const ledgerRunStamp = (ledger, P) => istStampOf((ledger && ledger.generated_at) || (P && P.generated_at));
+// Are the ledger's pick figures the closing prices of its as_of day? Yes when the ledger was generated at or
+// after 15:30 IST on (or after) that day. Only a ledger without generated_at falls back to its Kite holdings
+// snapshot: that day's evening snapshot (one taken during the day still holds the previous close).
+function picksAtClose(ledger, P) {
+  const day = P && P.as_of;
+  if (!day) return false;
+  const run = ledgerRunStamp(ledger, P);
+  if (run) return run >= `${day} 15:30`;
+  const src = (ledger && ledger.sources) || {};
+  return !!src.holdings_snapshot && src.holdings_snapshot >= day && !src.holdings_intraday;
+}
+// One account's picks, open ones re-priced from today's live prices while the ledger isn't at today's close.
+// asofMap: symbol -> "YYYY-MM-DD HH:MM" IST of its live price (LIVE_PRICE_ASOF). Returns the picks (copies)
+// plus how many were re-priced, the latest live time used and the open picks left at the ledger price.
+function repricePicks(P, ledger, livePrices, asofMap, today) {
+  const asOf = (P && P.as_of) || "";
+  const atClose = picksAtClose(ledger, P);
+  const lp = livePrices || {}, am = asofMap || {};
+  const liveToday = Object.values(am).some(s => String(s).slice(0, 10) === today);
+  const liveMode = liveToday && (!atClose || today > asOf);
+  const out = { picks: [], live: 0, stamp: null, missing: [], atClose, liveMode, asOf };
+  ((P && P.picks) || []).forEach(p0 => {
+    const p = { ...p0, _asOf: asOf };
+    if (liveMode && p.open && p.qty_now > 0) {
+      const key = lp[p.symbol] != null ? p.symbol : `${p.symbol}-SM`;
+      const px = lp[key], st = String(am[key] || "");
+      if (typeof px === "number" && px > 0 && st.slice(0, 10) === today) {
+        const base = typeof p.value === "number" ? p.value : p.qty_now * (p.price || 0);
+        const value = p.qty_now * px;
+        p.ledger_price = p.price; p.ledger_pnl = p.pnl;
+        p.price = px; p.value = value;
+        p.pnl = (p.pnl || 0) + value - base;
+        if (p.capital) p.pnl_pct = (p.pnl / p.capital) * 100;
+        p._valDate = today; p._live = st;
+        out.live++;
+        if (!out.stamp || st > out.stamp) out.stamp = st;
+      } else {
+        p._noLive = true;            // keeps the ledger's price; the card says so
+        out.missing.push(p.symbol);
+      }
+    }
+    out.picks.push(p);
+  });
+  return out;
+}
+// The line under the Picks heading: what the prices are.
+function picksPriceLabel(runs) {
+  const live = runs.filter(r => r.live > 0);
+  if (live.length) {
+    const st = live.map(r => r.stamp).sort().pop();
+    return `Live prices ${st.slice(11, 16)} IST${st.slice(0, 10) !== istToday() ? ` on ${st.slice(0, 10)}` : ""} — the evening ledger run replaces them with closing prices`;
+  }
+  const days = [...new Set(runs.map(r => r.asOf).filter(Boolean))].sort();
+  const d = days.length ? days[0] : "—";
+  return runs.length && runs.every(r => r.atClose) ? `Closing prices ${d}` : `Prices from the ledger run of ${d}`;
+}
+function PickCard({ p, added, acct }) {
   const src = PICK_SRC[p.source] || PICK_SRC.signal;
   const edge = p.nifty_pnl != null ? p.pnl - p.nifty_pnl : null;
   const s = p.signal;
@@ -4058,12 +4145,13 @@ function PickCard({ p, added }) {
         <div style={{ minWidth: 0 }}>
           <span style={{ fontFamily: "monospace", fontWeight: 800, fontSize: 14, color: T.text }}>{p.symbol}</span>
           <span style={{ marginLeft: 8, fontSize: 10, fontWeight: 700, color: src.color, border: `1px solid ${src.color}66`, borderRadius: 10, padding: "1px 7px", whiteSpace: "nowrap" }}>{src.label}{added && p.source !== "manual" ? " · ✋ added" : ""}</span>
+          {acct && <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: T.text, border: `1px solid ${T.border}`, borderRadius: 10, padding: "1px 7px", whiteSpace: "nowrap" }}>{acct}</span>}
         </div>
         <span style={{ fontSize: 10, color: p.open ? T.green : T.muted, fontWeight: 700, whiteSpace: "nowrap" }}>{p.open ? "● OPEN" : "CLOSED"}</span>
       </div>
       <div style={{ color: T.muted, fontSize: 11, marginTop: 4, lineHeight: 1.5 }}>
         {p.start}{p.end ? ` → ${p.end}` : ""} · {p.days} day{p.days === 1 ? "" : "s"}
-        {p.open && p.qty_now ? ` · ${p.qty_now} sh @ ${rs(p.price)}` : ""}
+        {p.open && p.qty_now ? ` · ${p.qty_now} sh @ ${rs(p.price)}${p._live ? ` live ${p._live.slice(11, 16)}` : p._noLive ? ` (ledger price${p.price_date ? ` of ${p.price_date}` : ""}, no live price)` : ""}` : ""}
         {s && s.list === "cycles" ? <><br />Cycles: {s.grade ? `${s.grade.toLowerCase()} pattern · ` : ""}buy month {CY_MONTHS[(s.buy_month || 1) - 1]}{s.hold_months ? `, hold ~${s.hold_months} mo` : ""}{s.entry_price ? ` · usual low ${rs(s.entry_price)}` : ""}{p.first_buy_price ? ` · your first buy ${rs(p.first_buy_price)}` : ""}</>
          : s ? <><br />On the {LIST_NAME[s.list] || s.list} {s.seen}{s.entry_price ? ` · dashboard entry ${rs(s.entry_price)}` : ""}{p.first_buy_price ? ` · your first buy ${rs(p.first_buy_price)}` : ""}</>
            : <><br />{p.note || "added by you"}{p.first_buy_price ? ` · first buy ${rs(p.first_buy_price)}` : ""}</>}
@@ -4078,23 +4166,73 @@ function PickCard({ p, added }) {
   );
 }
 
-function DashboardPicks({ ledger }) {
+// Family view: the picks of every account, each tagged HUF / Wife / Mother, read from the accounts' own
+// ledgers and added up into one summary (owner, 1 Dec 2026: Wife's and Mother's picks weren't listed;
+// family_ledger.json carries no picks). Uses the copies already loaded this session where there are any.
+function useFamilyPickLedgers(on, stamp) {
+  const [st, setSt] = useState({ rows: null, err: null });
+  useEffect(() => {
+    if (!on) { setSt({ rows: null, err: null }); return; }
+    let live = true;
+    const pat = lsGet("ledger_pat", ""), repo = lsGet("ledger_repo", "jami85in/nse-tracker-secrets");
+    loadAccounts().then(accts => {
+      const ids = [...new Set(((accts && accts.length) ? accts.map(a => a.id) : ["huf"]).filter(id => id && id !== "family"))];
+      // read fresh each time the family ledger on screen changes (a phone keeps one session open for days, so a
+      // copy cached in the morning would show the 13:30 run's picks after the evening run); a cached copy only if the read fails
+      return Promise.all(ids.map(id => fetchLedger(repo, pat, id).then(d => { _ledgerByAcct[id] = d; return d; },
+          e => { if (_ledgerByAcct[id]) return _ledgerByAcct[id]; throw e; })
+        .then(d => ({ id, ledger: d }), e => ({ id, ledger: null, err: e.message }))));
+    }).then(rows => { if (live) setSt({ rows, err: null }); }, e => { if (live) setSt({ rows: [], err: e.message }); });
+    return () => { live = false; };
+  }, [on, stamp]);
+  return st;
+}
+
+function DashboardPicks({ ledger, livePrices }) {
   const [src, setSrc] = useState("all");
   const [st, setSt] = useState("all");
-  const P = ledger.returns && ledger.returns.picks;
-  if (!P) {
+  const family = !!(ledger.account && ledger.account.family);
+  const fam = useFamilyPickLedgers(family, family ? String(ledger.generated_at || "") : "");
+  const today = istToday();
+  // one part per account that has picks: { acct (tag in the Family view), P (ledger picks), run (re-priced) }
+  const parts = [], none = [];
+  if (family) {
+    (fam.rows || []).forEach(r => {
+      const P1 = r.ledger && r.ledger.returns && r.ledger.returns.picks;
+      if (P1) parts.push({ acct: acctShort(r.id), P: P1, run: repricePicks(P1, r.ledger, livePrices, LIVE_PRICE_ASOF, today) });
+      else none.push(acctShort(r.id) + (r.err ? ` (${r.err})` : ""));
+    });
+  } else {
+    const P1 = ledger.returns && ledger.returns.picks;
+    if (P1) parts.push({ acct: null, P: P1, run: repricePicks(P1, ledger, livePrices, LIVE_PRICE_ASOF, today) });
+  }
+  if (family && !fam.rows) return <div style={{ color: T.muted, textAlign: "center", padding: 40 }}>Loading each account's picks…</div>;
+  if (!parts.length) {
+    const other = family || (ledger.account && ledger.account.id && ledger.account.id !== "huf");
     return (
       <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 12, padding: 20, textAlign: "center", color: T.muted, fontSize: 12, lineHeight: 1.6 }}>
         <div style={{ fontSize: 30 }}>🎯</div>
-        Dashboard picks show up after the next ledger run (it runs every evening, or start it from GitHub → Actions → Ledger).
+        {other
+          ? `No dashboard picks for ${family ? "any account" : acctShort(ledger.account.id)} yet: this ledger doesn't list picks. They appear after the next Trade Ledger run that builds them (it runs every evening, or start it from GitHub → Actions → Ledger).`
+          : "Dashboard picks show up after the next ledger run (it runs every evening, or start it from GitHub → Actions → Ledger)."}
       </div>
     );
   }
-  const all = P.picks || [];
-  const asOf = P.as_of;
+  // one P-like object for the text below: settings from the first account, lists joined (and tagged)
+  const P = { ...parts[0].P,
+    since: parts.map(x => x.P.since).filter(Boolean).sort()[0] || parts[0].P.since,
+    manual: [...new Set(parts.flatMap(x => x.P.manual || []))],
+    excluded: [...new Set(parts.flatMap(x => x.P.excluded || []))],
+    not_counted: parts.flatMap(x => (x.P.not_counted || []).map(n => (x.acct ? { ...n, symbol: `${n.symbol} · ${x.acct}` } : n))),
+  };
+  const all = parts.flatMap(x => x.run.picks.map(p => (x.acct ? { ...p, _acct: x.acct } : p)));
+  const asOf = parts.map(x => x.P.as_of).filter(Boolean).sort()[0];
+  const runs = parts.map(x => x.run);
+  const priceLabel = picksPriceLabel(runs);
+  const missing = parts.flatMap(x => x.run.missing.map(s => (x.acct ? `${s} (${x.acct})` : s)));
   const isAdded = p => p.source === "manual" || (P.manual || []).includes(p.symbol);
   const list = all.filter(p => (src === "all" || (src === "manual" ? isAdded(p) : p.source === src)) && (st === "all" || (st === "open" ? p.open : !p.open)))
-    .sort((a, b) => (b.open - a.open) || b.start.localeCompare(a.start));
+    .sort((a, b) => (b.open - a.open) || b.start.localeCompare(a.start) || String(a._acct || "").localeCompare(String(b._acct || "")));
   const S = picksSummary(list, asOf);
   const ahead = S.npnl != null ? S.pnl - S.npnl : null;
   const counts = k => all.filter(p => (k === "manual" ? isAdded(p) : p.source === k)).length;
@@ -4108,7 +4246,10 @@ function DashboardPicks({ ledger }) {
   return (
     <div>
       <div style={{ color: T.muted, fontSize: 11, marginBottom: 10, lineHeight: 1.5 }}>
-        Stocks you bought on the dashboard's signals since {P.since} or from 🔄 Cycles in their buy window, plus the ones you added — each compared with the same rupees in Nifty 50 for exactly the days they were invested (buy to sale; a same-day trade counts one day). Prices as of {asOf}.
+        Stocks you bought on the dashboard's signals since {P.since} or from 🔄 Cycles in their buy window, plus the ones you added — each compared with the same rupees in Nifty 50 for exactly the days they were invested (buy to sale; a same-day trade counts one day). {priceLabel}.
+        {runs.some(r => r.live > 0) ? " The Nifty 50 side stays at the ledger's last close (there's no live Nifty price)." : ""}
+        {missing.length ? ` No live price for ${missing.join(", ")}: shown at the ledger's price.` : ""}
+        {family ? ` Family: ${parts.map(x => x.acct).join(" + ")} added together${none.length ? `; no picks yet for ${none.join(", ")}` : ""}.` : ""}
       </div>
       <div style={{ display: "flex", gap: 6, overflowX: "auto", scrollbarWidth: "none", paddingBottom: 4, marginBottom: 6 }}>
         {[["all", `All ${all.length}`], ["signal", `📡 Signals ${counts("signal")}`], ["cycles", `🔄 Cycles ${counts("cycles")}`], ["watchlist", `👀 Watchlist ${counts("watchlist")}`], ["manual", `✋ Added ${counts("manual")}`]].map(([id, l]) =>
@@ -4142,7 +4283,7 @@ function DashboardPicks({ ledger }) {
         </div>
       )}
 
-      {list.map(p => <PickCard key={`${p.symbol}-${p.start}`} p={p} added={isAdded(p)} />)}
+      {list.map(p => <PickCard key={`${p._acct || ""}-${p.symbol}-${p.start}`} p={p} added={isAdded(p)} acct={p._acct} />)}
       {list.length === 0 && <div style={{ color: T.muted, textAlign: "center", padding: 30, fontSize: 12 }}>No picks match.</div>}
 
       {(P.not_counted || []).length > 0 && (
@@ -4394,8 +4535,8 @@ function RangesPanel({ ledger, livePrices }) {
         </div>
         <div style={{ color: T.muted, fontSize: 11, marginTop: 6, lineHeight: 1.5 }}>
           {totalWk > 0 && totalLoss > 0 && (totalLoss / totalWk <= 104
-            ? <>Your unrealised loss is {rs(totalLoss)}; at this pace that's ≈ {Math.ceil(totalLoss / totalWk)} weeks of trading. </>
-            : <>Your unrealised loss is {rs(totalLoss)} — at this size the trades alone would take more than two years to cover it. </>)}
+            ? <>Your holdings in loss are down {rs(totalLoss)} together (losses only; gains on the others aren't netted off); at this pace that's ≈ {Math.ceil(totalLoss / totalWk)} weeks of trading. </>
+            : <>Your holdings in loss are down {rs(totalLoss)} together (losses only; gains on the others aren't netted off) — at this size the trades alone would take more than two years to cover it. </>)}
           {capital != null && totalWk > 0 && <>Needs about {rs(capital)} of cash for the buy orders. </>}
           This is the average from the past, not a promise: some weeks lose, and the worst trade for each stock is shown below.
         </div>
@@ -5407,6 +5548,50 @@ function CyclesPage({ holdings, positions, onRecordBuy }) {
   );
 }
 
+// ── New-build notice (audit 1 Dec 2026) ──
+// A phone kept running build 2026-11-28.1 for days: the page never reloads itself and ↻ / pull-to-refresh
+// only fetch data again. So every 10 minutes while the app is on screen, and whenever it comes back to the
+// foreground, read version.json ({"build": BUILD_VERSION}, a few bytes, written next to index.html by
+// scripts/build_dashboard.py) bypassing the cache; when a newer build is live, show a small banner that
+// reloads the page on tap. No version.json (404, or the source page run on its own): nothing happens.
+// Only a NEWER build counts: a CDN copy older than the running page must not offer a "reload" back to it.
+// Nothing else is touched (localStorage stays).
+function buildIsNewer(a, b) {
+  const pa = /^(\d{4}-\d{2}-\d{2})\.(\d+)$/.exec(a || ""), pb = /^(\d{4}-\d{2}-\d{2})\.(\d+)$/.exec(b || "");
+  if (!pa || !pb) return false;
+  return pa[1] !== pb[1] ? pa[1] > pb[1] : Number(pa[2]) > Number(pb[2]);
+}
+function NewBuildBanner() {
+  const [v, setV] = useState(null);
+  useEffect(() => {
+    let on = true, busy = false;
+    const check = async () => {
+      if (busy || document.visibilityState === "hidden") return;
+      busy = true;
+      try {
+        const res = await fetch(`./version.json?t=${Date.now()}`, { cache: "no-store" });
+        const sv = res.ok ? String(((await res.json()) || {}).build || "") : "";
+        if (on && sv && buildIsNewer(sv, BUILD_VERSION)) setV(sv);
+      } catch {} finally { busy = false; }
+    };
+    const onVis = () => { if (document.visibilityState === "visible") check(); };
+    const first = setTimeout(check, 20 * 1000);          // after the first data load, not during it
+    const every = setInterval(check, 10 * 60 * 1000);
+    document.addEventListener("visibilitychange", onVis);
+    return () => { on = false; clearTimeout(first); clearInterval(every); document.removeEventListener("visibilitychange", onVis); };
+  }, []);
+  if (!v) return null;
+  // refresh the browser's cached copy of the page first, so the reload doesn't come back with the old build
+  const reload = async () => { try { await fetch(window.location.href.split("#")[0], { cache: "reload" }); } catch {} window.location.reload(); };
+  return (
+    <div role="button" onClick={reload}
+      style={{ position: "fixed", left: 12, right: 12, bottom: "calc(84px + env(safe-area-inset-bottom))", zIndex: 1000, background: T.accent, color: "#000",
+        borderRadius: 10, padding: "10px 14px", fontSize: 13, fontWeight: 800, textAlign: "center", cursor: "pointer", boxShadow: "0 4px 16px #0008" }}>
+      🔄 New version {v} — tap to reload
+    </div>
+  );
+}
+
 function App() {
   const [tab, setTab] = useState("scanner");
   const [loading, setLoading] = useState(false);
@@ -5867,6 +6052,7 @@ function App() {
         <div style={{ minWidth: 0 }}>
           <span style={{ color: T.accent, fontWeight: 800, fontSize: 16, letterSpacing: -0.3 }}>⚡ NSE Tracker</span>
           <span style={{ color: T.muted, fontSize: 9, marginLeft: 6, opacity: 0.6 }}>build {BUILD_VERSION}</span>
+          <NewBuildBanner />
           <div style={{ color: T.muted, fontSize: 10, marginTop: 1, display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
             {scanData && <Pill label={(scanData.market_mood || "").split(/\s+—\s+/)[0]} />}
             {scanData?.scan_time && <span>scan {scanLabel(scanData.scan_time)}</span>}
@@ -6484,7 +6670,7 @@ function App() {
               {/* ── Dashboard picks vs Nifty 50 (the full trade list now sits at the bottom of Portfolio) ── */}
               {portfolioTab === "picks" && (
                 <LedgerGate state={ledgerState} what="Dashboard picks" onOpenLedger={() => setPortfolioTab("ledger")}>
-                  {d => <DashboardPicks ledger={d} />}
+                  {d => <DashboardPicks ledger={d} livePrices={livePrices} />}
                 </LedgerGate>
               )}
               {portfolioTab === "trades_manual" && (
@@ -6556,19 +6742,20 @@ function App() {
                           when it's actually needed. Content is always expanded (no tap-to-open
                           step) after tap-to-expand didn't reliably register on mobile — this
                           removes that whole class of failure rather than debugging it blind. */}
+                      {/* Only when a browser price source was actually tried (PRICE_PROXY_URL set) for a stock that isn't
+                          suspended: with no proxy the box only ever said "No sources were even attempted", e.g. under
+                          BALASORE (audit 1 Dec 2026). Prices come from prices_live.json; a stock with none keeps its ledger price. */}
                       {holdings.some(h => !(livePrices[h.symbol] || livePrices[`${h.symbol}-SM`])
+                          && !((appLedger?.holdings || []).find(x => x.symbol === h.symbol) || {}).suspended
                           && !scanLookup(scanData?.blast_stocks, h.symbol)
                           && !scanLookup(scanData?.squeeze_stocks, h.symbol)
-                          && !scanLookup(scanData?.watchlist_stocks, h.symbol)) && priceDebug && (
+                          && !scanLookup(scanData?.watchlist_stocks, h.symbol)) && priceDebug && priceDebug.debug.length > 0 && (
                         <div style={{ background: T.card, border: `1px solid ${T.warn}44`, borderRadius: 10, padding: 12, marginBottom: 14 }}>
                           <div style={{ color: T.warn, fontSize: 11, fontWeight: 700, marginBottom: 10 }}>
                             🔍 Price fetch diagnostics — some holdings have no price
                           </div>
                           <div style={{ fontSize: 10, color: T.muted, fontFamily: "monospace", lineHeight: 1.6 }}>
                             <div style={{ marginBottom: 6 }}>Last attempt: {priceDebug.at} · requested {priceDebug.requested.length} symbols</div>
-                            {priceDebug.debug.length === 0 && (
-                              <div style={{ color: T.red }}>No sources were even attempted (debug array empty) — PRICE_PROXY_URL check or an early return may be skipping all sources.</div>
-                            )}
                             {priceDebug.debug.map((d, i) => (
                               <div key={i} style={{ marginBottom: 8, paddingBottom: 8, borderBottom: i < priceDebug.debug.length-1 ? `1px solid ${T.border}` : "none" }}>
                                 <div style={{ color: T.text, fontWeight: 700 }}>{d.source} {d.status != null ? `(HTTP ${d.status})` : ""}</div>
