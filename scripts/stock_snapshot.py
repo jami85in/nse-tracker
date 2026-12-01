@@ -14,8 +14,14 @@ Data
   * PRIVATE release "minute-YYYY-MM"  minute-YYYY-MM-DD.parquet  one file per day (from 23 Nov 2026)
   * PRIVATE release "minute-history"  minute-hist-YYYY-MM.parquet one file per month (Feb 2015 on; adjusted to
             their fetch date for splits/bonuses, daily files are not)
+  * PRIVATE release "daily-kite"      daily-kite-YYYY.parquet (symbol,date,open,high,low,close,volume,fetched_on):
+            Kite day candles (scripts/minute_bars.py daily): the official close and the WHOLE day's volume incl. the
+            closing auction. Used, when present, for the day's volume, the volume ratio and its baseline, and the
+            close that the minute fields compare with; a row whose close is > 0.5% off the public close (Kite adjusted
+            it for a later split/bonus as of fetched_on) is ignored and noted.
   * PRIVATE release "daily-history"   daily-from-minute.parquet (symbol,date,open,high,low,close,nbars,turnover,...)
-            used only for the 20-session volume baseline where a session has no minute file (volume ≈ turnover/close)
+            used only for the 20-session volume baseline where a session has neither daily-kite nor a minute file
+            (volume ≈ turnover/close)
 Columns of the minute files: symbol, time (IST, minute start), open, high, low, close, volume (scripts/minute_bars.py).
 
 Definitions (fixed; see also the "definitions" block written into the JSON)
@@ -24,7 +30,12 @@ Definitions (fixed; see also the "definitions" block written into the JSON)
     (intraday_study.ca_events); the window's OHLC is shown as traded.
   * Minute fields use candles 09:15-15:29 IST with finite positive prices; a minute whose close is >10% from its
     11-minute median is a bad print (its prices are ignored, its volume kept), as intraday_study.grid().
-  * volume = sum of minute volumes; turnover = sum(volume x minute close) (as daily-history); VWAP = sum(volume x
+  * Closing auction (scripts/market_session.py): from 3 Aug 2026 to 4 Dec 2026 F&O stocks stop continuous trading at
+    15:15 and their close comes from the 15:15-15:35 auction, so their last minute candle is 15:14. Such a day (last
+    candle exactly the stock's F&O continuous-trading end minus one minute) is a closing-auction day, not incomplete.
+    auction_volume = daily-kite volume - sum of minute volumes on those days (it also holds any post-close-session
+    trades); volume_not_in_minutes is the same difference on every day with both.
+  * volume = daily-kite volume when present, else the sum of minute volumes (minute.volume always the latter); turnover = sum(volume x minute close) (as daily-history); VWAP = sum(volume x
     (high+low+close)/3) / volume.
   * ATR14 (Wilder) and the 20-session volume average are taken over the sessions BEFORE the day (not inflated by it).
   * 5-minute and 15-minute buckets are aligned to 09:15. Breakout = first minute whose high trades above the prior
@@ -65,6 +76,7 @@ SPIKE = isd.SPIKE
 MIN_BARS, LATE_LAST = 60, 360         # a full day: >= 60 candles and the last candle at/after 15:15
 SYM_RE = re.compile(r"^[A-Z0-9][A-Z0-9&\-_.]{0,29}$")
 DAILY_TAG, DAILY_BARS = "daily-history", "daily-from-minute.parquet"
+DK_TAG, DK_TOL = "daily-kite", 0.005  # Kite day candles; a close > 0.5% off the public close = adjusted later, ignored
 
 
 # ── small helpers ────────────────────────────────────────────────────────────
@@ -92,6 +104,20 @@ def hhmm(m):
         return None
     t = 9 * 60 + 15 + int(m)
     return f"{t // 60:02d}:{t % 60:02d}"
+
+
+def closing_auction_day(day, A):
+    """True when the stock's last minute candle is the last minute of F&O continuous trading on a day when F&O
+    stocks stop before the market close (closing auction, 3 Aug - 4 Dec 2026): the day is complete, its close and
+    the rest of its volume come from the auction."""
+    import market_session as ms
+    if A is None or A.get("last") is None:
+        return False
+    d = dt.date.fromisoformat(day)
+    end_fo, end_all = ms.continuous_end(d, True), ms.continuous_end(d, False)
+    if end_fo is None or end_fo >= end_all:
+        return False
+    return A["last"] == end_fo.hour * 60 + end_fo.minute - (9 * 60 + 15) - 1
 
 
 def parse_config(env=None):
@@ -420,33 +446,37 @@ def needed_dates(series, rows):
     return series["dates"][lo:rows[-1] + 1]
 
 
-def baseline(series, i, days_min, dh_vol):
-    """Average volume of the BASE_N sessions before row i: minute volume where available, else daily-history
-    turnover/close. Returns (avg, n_minute, n_dh, n_missing)."""
-    vals, nm, nd, nx = [], 0, 0, 0
+def baseline(series, i, days_min, dh_vol, dk_vol=None):
+    """Average volume of the BASE_N sessions before row i: daily-kite volume (whole day) where available, else
+    minute volume, else daily-history turnover/close. Returns (avg, n_daily_kite, n_minute, n_dh, n_missing)."""
+    vals, nk, nm, nd, nx = [], 0, 0, 0, 0
+    dk_vol = dk_vol or {}
     for d in series["dates"][max(0, i - BASE_N):i]:
-        if d in days_min:
+        if d in dk_vol:
+            vals.append(dk_vol[d]); nk += 1
+        elif d in days_min:
             vals.append(days_min[d]); nm += 1
         elif d in dh_vol:
             vals.append(dh_vol[d]); nd += 1
         else:
             nx += 1
     avg = float(np.mean(vals)) if len(vals) >= BASE_MIN else None
-    return avg, nm, nd, nx
+    return avg, nk, nm, nd, nx
 
 
-def base_source(nm, nd):
-    if nm and not nd:
-        return "minute"
-    if nd and not nm:
-        return "daily-history turnover/close"
-    if nm and nd:
-        return f"mixed ({nm} minute, {nd} daily-history turnover/close)"
-    return None
+def base_source(nm, nd, nk=0):
+    parts = [(nk, "daily-kite"), (nm, "minute"), (nd, "daily-history turnover/close")]
+    used = [(n, lbl) for n, lbl in parts if n]
+    if not used:
+        return None
+    if len(used) == 1:
+        return used[0][1]
+    return "mixed (" + ", ".join(f"{n} {lbl}" for n, lbl in used) + ")"
 
 
-def analyse_symbol(sym, end, days, public, nifty, minutes, dh, status):
-    """One symbol's report. `minutes`: {date: cleaned day}, `dh`: {date: approx volume} (daily-history)."""
+def analyse_symbol(sym, end, days, public, nifty, minutes, dh, status, dk=None):
+    """One symbol's report. `minutes`: {date: cleaned day}, `dh`: {date: approx volume} (daily-history),
+    `dk`: {date: {close, volume, fetched_on}} (daily-kite)."""
     status.setdefault(sym, [])
 
     def add(text, level="error"):
@@ -468,6 +498,21 @@ def analyse_symbol(sym, end, days, public, nifty, minutes, dh, status):
         add("corporate-action jump in the window or its baseline: earlier prices adjusted for indicators; "
                       "minute-history volumes are adjusted to their fetch date, daily files are not", "note")
     vol_by_day = {d: day_volume(A) for d, A in minutes.items() if A["n"] >= MIN_BARS}
+    # daily-kite rows that agree with the official (as-traded) public close; others were adjusted by Kite later
+    pub_close = dict(zip(public["dates"], public["C"]))
+    dk_ok, dk_bad = {}, 0
+    for d, K in (dk or {}).items():
+        c = pub_close.get(d)
+        if c is None or K.get("close") is None or not K["close"] > 0 or K.get("volume") is None:
+            continue
+        if abs(K["close"] / c - 1) > DK_TOL:
+            dk_bad += 1
+        else:
+            dk_ok[d] = K
+    if dk_bad:
+        add(f"daily-kite close differs from the official close by more than {DK_TOL:.1%} on {dk_bad} day(s) (Kite adjusted "
+            "them for a later split/bonus): those days use minute volumes", "note")
+    dk_vol = {d: float(K["volume"]) for d, K in dk_ok.items()}
     nifty_days = set(nifty["dates"]) if nifty is not None else set()
     sessions = []
     for i in rows:
@@ -486,21 +531,41 @@ def analyse_symbol(sym, end, days, public, nifty, minutes, dh, status):
              "atr14_prior": r(atr_prev), "range_vs_atr14": r((H - L) / atr_prev, 2) if atr_prev else None,
              "close_position": r((C - L) / (H - L), 2) if H > L else None}
         A = minutes.get(d)
+        K = dk_ok.get(d)
+        close_day = float(K["close"]) if K else C          # official close (daily-kite when present)
+        s["closing_auction_day"] = False
         if A is None or A["n"] == 0:
             add(f"{d}: no 1-minute data (file not archived or symbol absent)")
             s["minute"] = None
-            s["volume_source"] = None
         else:
-            if not (A["n"] >= MIN_BARS and A["last"] is not None and A["last"] >= LATE_LAST):
+            full = A["n"] >= MIN_BARS and A["last"] is not None and A["last"] >= LATE_LAST
+            cas = A["n"] >= MIN_BARS and closing_auction_day(d, A)
+            s["minute"] = minute_metrics(A, ph, close_day)
+            if cas:
+                s["closing_auction_day"] = True
+                s["minute"]["full_day"] = True
+                add(f"{d}: closing-auction day (last candle {hhmm(A['last'])}: F&O continuous trading ends 15:15, the "
+                    f"official close and the rest of the volume come from the auction)"
+                    + ("" if K else "; no daily-kite row, so the volume misses the auction"), "note")
+            elif not full:
                 add(f"{d}: 1-minute data incomplete ({A['n']} candles)")
-            s["minute"] = minute_metrics(A, ph, C)
-            s["volume_source"] = "minute"
-        avg, nm, nd, nx = baseline(public, i, vol_by_day, dh)
-        vol = s["minute"]["volume"] if s["minute"] else None
+        mvol = s["minute"]["volume"] if s["minute"] else None
+        s["minute_volume"] = mvol
+        if K:
+            s["volume"], s["volume_source"] = int(K["volume"]), "daily-kite"
+            s["daily_kite"] = {"close": r(K["close"]), "volume": int(K["volume"]), "fetched_on": K.get("fetched_on")}
+        else:
+            s["volume"], s["volume_source"] = mvol, ("minute" if mvol is not None else None)
+            s["daily_kite"] = None
+        diff = int(K["volume"]) - mvol if K and mvol is not None else None
+        s["volume_not_in_minutes"] = diff
+        s["auction_volume"] = diff if s["closing_auction_day"] else None
+        avg, nk, nm, nd, nx = baseline(public, i, vol_by_day, dh, dk_vol)
+        vol = s["volume"]
         s["volume_avg20"] = r(avg, 0)
         s["volume_vs_avg20"] = r(vol / avg, 2) if vol is not None and avg else None
-        s["volume_baseline_source"] = base_source(nm, nd)
-        s["volume_baseline_sessions"] = {"minute": nm, "daily_history": nd, "missing": nx}
+        s["volume_baseline_source"] = base_source(nm, nd, nk)
+        s["volume_baseline_sessions"] = {"daily_kite": nk, "minute": nm, "daily_history": nd, "missing": nx}
         if avg is None:
             add(f"{d}: volume baseline has fewer than {BASE_MIN} of {BASE_N} sessions", "note")
         s["context"] = context(a, ind, i, nifty)
@@ -587,12 +652,12 @@ def markdown(doc):
         if not st["sessions"]:
             L += ["No sessions could be analysed.", ""]
             continue
-        L += ["| date | close | % chg | gap % | range/ATR | close pos | volume | vol/avg20 | turnover ₹cr | VWAP | close vs VWAP % | 1st 30m % | last 60m % | high at | low at |",
-              "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+        L += ["| date | close | % chg | gap % | range/ATR | close pos | volume | auction vol | vol/avg20 | turnover ₹cr | VWAP | close vs VWAP % | 1st 30m % | last 60m % | high at | low at |",
+              "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
         for s in st["sessions"]:
             m = s.get("minute") or {}
             L.append(f"| {s['date']} | {fmt(s['close'])} | {fmt(s['pct_change'])} | {fmt(s['gap_pct'])} | "
-                     f"{fmt(s['range_vs_atr14'])} | {fmt(s['close_position'])} | {fmt(m.get('volume'))} | "
+                     f"{fmt(s['range_vs_atr14'])} | {fmt(s['close_position'])} | {fmt(s.get('volume'))} | {fmt(s.get('auction_volume'))} | "
                      f"{fmt(s['volume_vs_avg20'])} | {fmt(m.get('turnover_cr'))} | {fmt(m.get('vwap'))} | "
                      f"{fmt(m.get('close_vs_vwap_pct'))} | {fmt(m.get('first30_share_pct'), 1)} | "
                      f"{fmt(m.get('last60_share_pct'), 1)} | {m.get('time_of_high') or '—'} | {m.get('time_of_low') or '—'} |")
@@ -629,11 +694,19 @@ DEFINITIONS = {
     "ohlc_pct_gap": "public data/backtest/raw_ohlc (official daily bars, as traded); pct_change and gap vs the prior public close",
     "range_vs_atr14": "(high-low) / Wilder ATR14 of the 14 sessions before the day (adjusted series, scaled to the day's prices)",
     "close_position": "(close-low)/(high-low), public bar; 1 = closed at the high",
-    "volume": "sum of 1-minute volumes 09:15-15:29 (private minute archive), shares",
-    "volume_vs_avg20": "volume / mean volume of the 20 sessions before the day (>= 15 needed); per baseline session the minute "
-                       "volume, else daily-history turnover / close (approximate shares); see volume_baseline_source",
+    "volume": "the day's whole volume from daily-kite (Kite day candle, incl. the closing auction) when present, else the sum "
+              "of 1-minute volumes 09:15-15:29; minute.volume / minute_volume is always the minute sum; see volume_source",
+    "volume_vs_avg20": "volume / mean volume of the 20 sessions before the day (>= 15 needed); per baseline session the daily-kite "
+                       "volume, else the minute volume, else daily-history turnover / close (approximate shares); see "
+                       "volume_baseline_source (a mixed baseline compares whole-day with minute-only volumes)",
+    "closing_auction_day": "F&O stock on a day when F&O continuous trading ended at 15:15 (3 Aug - 4 Dec 2026) and its last minute "
+                           "candle is 15:14: complete, the official close comes from the 15:15-15:35 auction; the last-60-minute "
+                           "window then holds 45 minutes of trading",
+    "auction_volume": "closing-auction days: daily-kite volume - sum of minute volumes (includes any post-close-session trades); "
+                      "volume_not_in_minutes = the same difference on any day with both",
     "turnover": "sum(minute volume x minute close), rupees (same as daily-history)",
-    "vwap": "sum(volume x (high+low+close)/3) / volume over the day's minutes; close_vs_vwap uses the official close",
+    "vwap": "sum(volume x (high+low+close)/3) / volume over the day's minutes; close_vs_vwap uses the official close "
+            "(daily-kite close when present, else the public close)",
     "first30_last60": "volume 09:15-09:44 and 14:30-15:29, and their share of the day",
     "time_of_high_low": "minute of the day's highest high / lowest low in the 1-minute data (bad prints ignored)",
     "top_5min_bursts": "the three largest 5-minute volume buckets (aligned to 09:15); price_move_pct = last price at the bucket's end vs "
@@ -650,9 +723,10 @@ DEFINITIONS = {
 }
 
 
-def assemble(syms, end, days, publics, nifty, minutes, dh, general, sources_note):
+def assemble(syms, end, days, publics, nifty, minutes, dh, general, sources_note, dk=None):
     status = {}
-    stocks = [analyse_symbol(s, end, days, publics.get(s), nifty, minutes.get(s, {}), dh.get(s, {}), status)
+    dk = dk or {}
+    stocks = [analyse_symbol(s, end, days, publics.get(s), nifty, minutes.get(s, {}), dh.get(s, {}), status, dk.get(s, {}))
               for s in syms]
     if nifty is None:
         general.append({"level": "error", "text": "Nifty 50 file missing: relative strength and Nifty % not computed"})
@@ -668,6 +742,9 @@ def assemble(syms, end, days, publics, nifty, minutes, dh, general, sources_note
 
 SOURCES_NOTE = {
     "public_daily": "Daily OHLC without volume: public data/backtest/raw_ohlc/<SYM>.json (Sep 2020 on).",
+    "daily_kite": "Daily OHLC with the official close and whole-day share volume incl. the closing auction: private release "
+                  "daily-kite, daily-kite-YYYY.parquet (Kite day candles, Feb 2015 on, updated after each session; adjusted "
+                  "for splits/bonuses as of each row's fetched_on).",
     "daily_history": "Daily OHLC with turnover (rupees, from 1-minute data; volume ≈ turnover/close): private release daily-history, "
                      "daily-from-minute.parquet (Feb 2015 on; rebuilt weekly, so the latest days may be missing).",
     "minute": "Exact share volume per minute: private 1-minute archive (minute-history months Feb 2015 on; daily files from "
@@ -712,6 +789,26 @@ class Source:
             return None
         return p
 
+    def daily_kite(self, year):
+        """Local path of daily-kite-<year>.parquet (downloaded if remote), or None."""
+        name = f"daily-kite-{year}.parquet"
+        if self.local_dir is not None:
+            p = os.path.join(self.local_dir, name)
+            return p if os.path.exists(p) else None
+        if self.rel is None:
+            return None
+        assets = self._assets(DK_TAG)
+        a = assets.get(name) or assets.get("tmp-" + name)      # tmp-: a replace interrupted before its rename
+        if a is None:
+            return None
+        os.makedirs(WORK, exist_ok=True)
+        p = os.path.join(WORK, name)
+        try:
+            self.rel.download(a, p)
+        except Exception:
+            return None                     # optional source: the caller notes it, volumes fall back to minutes
+        return p
+
     def daily_history(self):
         if self.local_dir is not None or self.rel is None:
             return self.local_daily if self.local_daily and os.path.exists(self.local_daily) else None
@@ -725,7 +822,7 @@ class Source:
 
 
 def collect(src, syms, publics, end, days, use_hist, counts, general):
-    """-> minutes {sym: {date: cleaned day}}, dh {sym: {date: approx volume}}."""
+    """-> minutes {sym: {date: cleaned day}}, dh {sym: {date: approx volume}}, dk {sym: {date: daily-kite row}}."""
     want = {}
     for s in syms:
         p = publics.get(s)
@@ -761,8 +858,30 @@ def collect(src, syms, publics, end, days, use_hist, counts, general):
             take(p, {d for d in missing if d[:7] == ym})
             if src.local_dir is None:
                 os.remove(p)
+    # daily-kite: official close + whole-day volume, one file per year
+    dk = {s: {} for s in syms}
+    if want:
+        import pyarrow as pa, pyarrow.parquet as pq, pyarrow.compute as pc
+        dates = sorted(want)
+        for y in range(int(dates[0][:4]), int(dates[-1][:4]) + 1):
+            p = src.daily_kite(y)
+            if p is None:
+                general.append({"level": "note", "text": f"daily-kite {y} not available: volumes from 1-minute candles "
+                                                         "(they miss the closing auction of F&O stocks)"})
+                continue
+            t = pq.read_table(p, columns=["symbol", "date", "close", "volume", "fetched_on"])
+            t = t.filter(pc.is_in(pc.cast(t.column("symbol"), pa.string()), value_set=pa.array(syms, type=pa.string())))
+            counts["daily_kite_files"] += 1
+            for row in t.to_pylist():
+                d = str(row["date"])[:10]
+                if row["symbol"] in dk and d in want and row["symbol"] in want[d]:
+                    dk[row["symbol"]][d] = {"close": row["close"], "volume": row["volume"],
+                                            "fetched_on": str(row["fetched_on"])[:10] if row["fetched_on"] else None}
+                    counts["daily_kite_rows"] += 1
+            if src.local_dir is None:
+                os.remove(p)
     general.extend({"level": "error", "text": t} for t in src.failed)
-    # sessions in a window still without minutes -> fall back for the baseline
+    # sessions in a window still without minutes or daily-kite -> fall back for the baseline
     need_dh = False
     for s in syms:
         p = publics.get(s)
@@ -770,7 +889,7 @@ def collect(src, syms, publics, end, days, use_hist, counts, general):
             continue
         rows = window_rows(p, end, days)
         for d in needed_dates(p, rows):
-            if d not in minutes[s] or minutes[s][d]["n"] < MIN_BARS:
+            if d not in dk[s] and (d not in minutes[s] or minutes[s][d]["n"] < MIN_BARS):
                 need_dh = True
     dh = {s: {} for s in syms}
     if need_dh:
@@ -788,16 +907,17 @@ def collect(src, syms, publics, end, days, use_hist, counts, general):
                 if row.close and row.close > 0 and np.isfinite(row.turnover) and row.turnover > 0:
                     dh[str(row.symbol)][d] = float(row.turnover) / float(row.close)
     counts["minute_days_missing"] = sum(1 for s in syms for d in want if s in want[d] and d not in minutes[s])
-    return minutes, dh
+    return minutes, dh, dk
 
 
 def run(syms, end, days, use_hist, src, data_dir):
-    counts = {"minute_day_files": 0, "minute_month_files": 0, "daily_history_rows": 0, "minute_days_missing": 0}
+    counts = {"minute_day_files": 0, "minute_month_files": 0, "daily_history_rows": 0, "minute_days_missing": 0,
+              "daily_kite_files": 0, "daily_kite_rows": 0}
     general = []
     publics = {s: load_public(os.path.join(data_dir, "backtest", "raw_ohlc", f"{s}.json")) for s in syms}
     nifty = load_public(os.path.join(data_dir, "backtest", "raw_indices", "Nifty_50.json"))
-    minutes, dh = collect(src, syms, publics, end, days, use_hist, counts, general)
-    doc = assemble(syms, end, days, publics, nifty, minutes, dh, general, SOURCES_NOTE)
+    minutes, dh, dk = collect(src, syms, publics, end, days, use_hist, counts, general)
+    doc = assemble(syms, end, days, publics, nifty, minutes, dh, general, SOURCES_NOTE, dk)
     return doc, counts
 
 
@@ -820,11 +940,14 @@ def write_outputs(doc, rel=None, out_local=None):
 def log_counts(doc, counts):
     n_sess = sum(len(s["sessions"]) for s in doc["stocks"])
     n_min = sum(1 for s in doc["stocks"] for x in s["sessions"] if x.get("minute"))
+    n_cas = sum(1 for s in doc["stocks"] for x in s["sessions"] if x.get("closing_auction_day"))
     n_iss = sum(len(v) for v in doc["data_status"]["by_symbol"].values()) + len(doc["data_status"]["general"])
     print(f"Symbols: {len(doc['symbols'])}; sessions analysed: {n_sess} ({n_min} with 1-minute data); "
           f"minute files read: {counts['minute_day_files']} daily + {counts['minute_month_files']} monthly; "
           f"stock-days without minute data: {counts['minute_days_missing']}; "
-          f"daily-history rows used: {counts['daily_history_rows']}; data notes: {n_iss}.")
+          f"daily-history rows used: {counts['daily_history_rows']}; "
+          f"daily-kite files read: {counts.get('daily_kite_files', 0)}, rows used: {counts.get('daily_kite_rows', 0)}; "
+          f"closing-auction days: {n_cas}; data notes: {n_iss}.")
 
 
 def main():

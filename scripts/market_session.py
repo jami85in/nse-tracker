@@ -9,7 +9,7 @@ must hold every NSE weekday holiday of the current year, and next year's
 before 1 January (notify.py warns from 15 December). Normal days are Monday–Friday 09:15–15:30 IST. Exchange special
 sessions on other days (Diwali Muhurat trading, budget-day Saturdays, mock or
 special live sessions) go in SPECIAL_SESSIONS; weekday exchange holidays go in
-HOLIDAYS.
+HOLIDAYS. F&O-eligible stocks also have a closing auction (CAS_PHASES, continuous_end(), closing_auction()).
 
 Why this exists: on Sunday 8 Nov 2026 (Muhurat trading, 14:20–15:30) the Kite
 price loop started fine after the daily login, but prices_kite.py treated
@@ -68,6 +68,45 @@ def is_open(now=None):
     now = now or datetime.datetime.now(IST)
     s = session(now.date())
     return bool(s) and s[0] <= now <= s[1]
+
+
+# Closing Auction Session (CAS) for F&O-eligible stocks: their official close comes from a call auction after
+# continuous trading, not from the last 30 minutes' VWAP. Kite's 1-minute candles cover continuous trading only, so
+# for these stocks the minute archive ends before the auction and has no auction print (the official close and the
+# full-day volume incl. the auction are in Kite's "day" candles: scripts/minute_bars.py daily).
+# start date: (continuous trading of F&O stocks ends, auction start, auction end), IST; each phase runs until the next.
+CAS_PHASES = {
+    "2026-08-03": ("15:15", "15:15", "15:35"),   # phase 1: F&O stocks stop continuous trading at 15:15
+    "2026-12-07": ("15:30", "15:30", "15:40"),   # from 7 Dec 2026: continuous trading back to 15:30, auction after it
+}
+
+
+def cas_phase(day):
+    """(continuous_end, auction_start, auction_end) as 'HH:MM' for F&O stocks on `day`, or None before the CAS."""
+    key = day.isoformat()
+    starts = [k for k in sorted(CAS_PHASES) if k <= key]
+    return CAS_PHASES[starts[-1]] if starts else None
+
+
+def continuous_end(day, fo_eligible):
+    """When continuous trading ends on `day` (IST datetime) for an F&O-eligible stock or another stock; None if NSE
+    is closed. Special sessions keep their own close. The minute candles of that stock end one minute earlier
+    (a candle is stamped with its start minute): 15:14 for F&O stocks from 3 Aug to 4 Dec 2026, 15:29 otherwise."""
+    s = session(day)
+    if not s:
+        return None
+    if not fo_eligible or day.isoformat() in SPECIAL_SESSIONS:
+        return s[1]
+    ph = cas_phase(day)
+    return min(s[1], _hm(day, ph[0])) if ph else s[1]
+
+
+def closing_auction(day):
+    """(start, end) IST datetimes of the F&O closing auction on `day`, or None (no session / before the CAS)."""
+    s, ph = session(day), cas_phase(day)
+    if not s or not ph or day.isoformat() in SPECIAL_SESSIONS:
+        return None
+    return _hm(day, ph[1]), _hm(day, ph[2])
 
 
 if __name__ == "__main__":
