@@ -359,7 +359,7 @@ const RAW_BASE    = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_R
 // instead of requiring a manual file diff to find out. This exists because
 // PWA/service-worker caching has repeatedly made "is this actually deployed
 // yet" the hardest part of diagnosing issues in this app.
-const BUILD_VERSION = "2026-12-01.2";
+const BUILD_VERSION = "2026-12-02.1";
 
 // NSE trading calendar — keep in step with scripts/market_session.py.
 // Special sessions on a weekend (Diwali Muhurat) and weekday holidays.
@@ -3036,7 +3036,7 @@ function cyBandReliability(stocks) {
   return out;
 }
 
-function CycleDetail({ symbol, summaryRow, held, onClose, sizeNote, onBuy, longRow, longMeta }) {
+function CycleDetail({ symbol, summaryRow, held, onClose, sizeNote, onBuy, longRow, longMeta, sig, livePrice, pricesStale }) {
   const [d, setD] = useState(null);
   const [err, setErr] = useState(null);
   useEffect(() => {
@@ -3096,6 +3096,8 @@ function CycleDetail({ symbol, summaryRow, held, onClose, sizeNote, onBuy, longR
                 })()}
               </div>
             </div>
+
+            {d.grade === "STRONG" ? <CySignalsPanel symbol={symbol} sig={sig} livePrice={livePrice} pricesStale={pricesStale} /> : <CySection title="📡 Signals & levels"><div style={{ color: T.muted, fontSize: 12 }}>Levels, volume pace and WATCH alerts are built for STRONG cycle stocks only.</div></CySection>}
 
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(120px, 1fr))", gap: 8, marginBottom: 12 }}>
               <CyStat label="Worked" value={cyFrac(d.best.hit, d.best.n)} sub="years positive" color={T.accent} />
@@ -3228,6 +3230,150 @@ function CycleDetail({ symbol, summaryRow, held, onClose, sizeNote, onBuy, longR
         )}
       </div>
     </div>
+  );
+}
+
+// ── Signals & levels (Cycles tab, 2 Dec 2026) ─────────────────────────────────
+// Per stock: levels for the session (prior-day / 20-day / 55-day / 52-week highs, tested resistance, tight-base top)
+// vs the live price, today's volume pace (today's volume / the stock's usual volume by this time of day), squeeze,
+// RSI, EMAs, relative strength vs Nifty, the accumulation flag, recent level breaks and whether they held, today's
+// WATCH alerts and (once research-04 lands) the stock's backtest of each break. From the PRIVATE files
+// market/cycle_signals.json (nightly, scripts/cycle_signals.py) and market/cycle_signals_today.json (price loop),
+// read with the read-only key like the Ledger; without the key or the files the panel says so and the tab works as before.
+const CS_LEVELS = [["h52w", "52-week high"], ["h55", "55-day high"], ["res", "Tested resistance"], ["h20", "20-day high"], ["base", "Tight-base top"], ["pdh", "Prior-day high"]];
+const CS_NAME = { h20: "20-day high", h55: "55-day high", h52w: "52-week high", res: "tested resistance", base: "tight-base top", pdh: "prior-day high", vol: "volume 3x+ normal", combo: "level + 2x volume" };
+// The nightly file (~0.3 MB) is read at most every 30 minutes; today's small file on each refresh.
+let _csNight = null, _csNightAt = 0, _csPromise = null, _csAt = 0;
+function loadCycleSignals(force = false) {
+  const pat = lsGet("ledger_pat", "");
+  if (!pat) return Promise.resolve({ nightly: null, today: null, err: null, nokey: true });
+  if (!force && _csPromise && Date.now() - _csAt < 110000) return _csPromise;
+  const repo = lsGet("ledger_repo", "jami85in/nse-tracker-secrets");
+  const opt = p => ghGet(repo, pat, p).catch(e => (e.notFound ? null : Promise.reject(e)));
+  _csAt = Date.now();
+  if (!_csNight || Date.now() - _csNightAt > 1800000) {
+    _csNightAt = Date.now();
+    _csNight = opt("market/cycle_signals.json").catch(e => { _csNight = null; throw e; });
+  }
+  const p = Promise.all([_csNight, opt("market/cycle_signals_today.json")])
+    .then(([nightly, today]) => ({ nightly: nightly && nightly.stocks ? nightly : null, today: today && Array.isArray(today.signals) ? today : null, err: null }))
+    .catch(e => { if (_csPromise === p) _csPromise = null; return { nightly: null, today: null, err: e.message }; });
+  _csPromise = p;
+  return p;
+}
+function useCycleSignals() {
+  const [st, setSt] = useState({ loading: true });
+  useEffect(() => {
+    let on = true;
+    const go = force => loadCycleSignals(force).then(x => { if (on) setSt(x); });
+    go(false);
+    const t = setInterval(() => { if (nseMarketOpenNow()) go(true); }, 120000);   // live pace and alerts during the session
+    return () => { on = false; clearInterval(t); };
+  }, []);
+  return st;
+}
+const csX = v => (typeof v === "number" ? `${v >= 10 ? v.toFixed(0) : v.toFixed(1)}x` : "—");
+const csOrd = n => { const v = Math.round(n), t = v % 100; return `${v}${t >= 11 && t <= 13 ? "th" : ["th", "st", "nd", "rd"][v % 10] || "th"}`; };
+const csToday = sig => (sig && sig.today && sig.today.date === istToday() ? sig.today : null);
+// Price to compare with the levels: the live price when it belongs to the session the levels are for, else the
+// nightly close (the levels are then the next session's).
+function csPrice(st, livePrice, pricesStale) {
+  if (typeof livePrice === "number" && !pricesStale && st && st.levels_for === istToday()) return { p: livePrice, live: true };
+  return { p: st ? st.close : null, live: false };
+}
+function csResearch(st, sigKey) {
+  const w = st && st.season && st.season.window;
+  const r = st && st.research && st.research[sigKey] && w ? st.research[sigKey][w] : null;
+  if (!r || !r.n) return null;
+  const rule = r.pick && r.pick !== "ALL" ? ` with ${r.pick}` : "";
+  return `${w === "W" ? "buy-window" : "in-season"} breaks${rule}: ${r.n}, won ${r.won} (+5% before −3% in 5 days)${r.oos_n ? ` · since 2023 ${r.oos_n}, won ${r.oos_won}` : ""}${typeof r.net_pct === "number" ? ` · avg ${cyPct(r.net_pct)}` : ""}`;
+}
+// One line for a Cycles card: nearest level above, volume, squeeze/RSI, today's alerts.
+function CySignalsLine({ symbol, sig, livePrice, pricesStale }) {
+  const st = sig && sig.nightly && sig.nightly.stocks[symbol];
+  if (!st || !st.levels) return null;
+  const td = csToday(sig);
+  const { p } = csPrice(st, livePrice, pricesStale);
+  const live = td && td.live && td.live[symbol];
+  const alerts = td ? td.signals.filter(x => x.symbol === symbol) : [];
+  const above = CS_LEVELS.filter(([k]) => k !== "pdh" && typeof st.levels[k] === "number" && typeof p === "number" && st.levels[k] > p)
+    .sort((a, b) => st.levels[a[0]] - st.levels[b[0]])[0];
+  const ind = st.ind || {};
+  const bits = [];
+  if (above) bits.push(`${CS_NAME[above[0]]} ${cyRs(st.levels[above[0]])} (+${((st.levels[above[0]] / p - 1) * 100).toFixed(1)}%)`);
+  if (live && typeof live.pace === "number") bits.push(`vol ${csX(live.pace)} usual today`);
+  else if (st.volume && typeof st.volume.last_ratio === "number") bits.push(`vol ${csX(st.volume.last_ratio)} avg last session`);
+  if (ind.bb_squeeze) bits.push("squeeze");
+  if (typeof ind.rsi14 === "number") bits.push(`RSI ${ind.rsi14.toFixed(0)}`);
+  if (st.accumulation && st.accumulation.flag) bits.push("accumulation");
+  return (
+    <div style={{ color: T.muted, fontSize: 11, marginTop: 3 }}>
+      📡 {bits.join(" · ") || "no level above the price"}
+      {alerts.length > 0 && <span style={{ color: T.warn, fontWeight: 700 }}> · 🔔 {alerts.map(a => `${CS_NAME[a.signal] || a.signal} ${a.at === "open" ? "at open" : a.at}`).join(", ")} (WATCH)</span>}
+    </div>
+  );
+}
+function CySignalsPanel({ symbol, sig, livePrice, pricesStale }) {
+  if (!sig || sig.loading) return <CySection title="📡 Signals & levels"><div style={{ color: T.muted, fontSize: 12 }}>Loading…</div></CySection>;
+  if (sig.nokey) return <CySection title="📡 Signals & levels"><div style={{ color: T.muted, fontSize: 12 }}>Levels, volume and today's alerts need the read-only key (save it on the Portfolio tab).</div></CySection>;
+  if (sig.err) return <CySection title="📡 Signals & levels"><div style={{ color: T.red, fontSize: 12 }}>{sig.err}</div></CySection>;
+  const st = sig.nightly && sig.nightly.stocks[symbol];
+  if (!st) return <CySection title="📡 Signals & levels"><div style={{ color: T.muted, fontSize: 12 }}>{sig.nightly ? "Only STRONG cycle stocks have signals." : "No signals file yet: the “Cycle signals” workflow builds it after each evening's price update."}</div></CySection>;
+  if (!st.levels) return <CySection title="📡 Signals & levels"><div style={{ color: T.muted, fontSize: 12 }}>No levels for this stock in the latest build{(st.notes || []).length ? ` (${st.notes[0]})` : ""}.</div></CySection>;
+  const td = csToday(sig);
+  const { p, live: isLive } = csPrice(st, livePrice, pricesStale);
+  const lt = td && td.live && td.live[symbol];
+  const alerts = td ? td.signals.filter(x => x.symbol === symbol) : [];
+  const ind = st.ind || {};
+  const tested = st.research && Object.keys(st.research).length > 0;
+  const alertsTested = alerts.length > 0 && alerts.every(a => csResearch(st, a.signal));
+  const note = tested
+    ? "Watch signals, not buy signals. “past …” lines: research-04 backtest (enter after the first cross, +5% target before a −3% stop within 5 sessions, after costs); levels without one are untested."
+    : "Watch signals, not buy signals. UNTESTED: research-04's backtest of each break for this stock isn't in yet.";
+  const row = (label, value, color) => (
+    <div style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "4px 0", borderTop: `1px solid ${T.border}`, fontSize: 12 }}>
+      <span style={{ color: T.muted }}>{label}</span><span style={{ color: color || T.text, textAlign: "right" }}>{value}</span>
+    </div>
+  );
+  return (
+    <CySection title="📡 Signals & levels" note={`${st.season ? st.season.label[0].toUpperCase() + st.season.label.slice(1) + " · " : ""}levels for ${cyDate(st.levels_for)} from bars to ${cyDate(st.levels_as_of)} · ${isLive ? `live ${cyRs(p)}` : `close ${cyRs(p)}`}${tested ? "" : " · UNTESTED"}${st.levels_for && st.levels_for < istToday() ? ` · ⚠ OUT OF DATE (file built ${(sig.nightly.generated_at || "?").slice(0, 10)})` : ""}`}>
+      {alerts.length > 0 && (
+        <div style={{ background: T.warnDim, border: `1px solid ${T.warn}55`, borderRadius: 8, padding: "6px 8px", marginBottom: 8, fontSize: 12, color: T.warn }}>
+          🔔 Today: {alerts.map((a, i) => <span key={i}>{i ? " · " : ""}{CS_NAME[a.signal] || a.signal}{a.level ? ` ${cyRs(a.level)}` : ""} {a.at === "open" ? "at the open (gap)" : `at ${a.at}`}{typeof a.pace === "number" ? ` (vol ${csX(a.pace)})` : ""}</span>)} — WATCH{alertsTested ? "" : " (untested)"}
+        </div>
+      )}
+      <div style={{ fontSize: 11, color: T.muted, marginBottom: 4 }}>Levels vs {isLive ? "the live price" : "the last close"}</div>
+      {CS_LEVELS.filter(([k]) => typeof st.levels[k] === "number").map(([k, label]) => {
+        const L = st.levels[k], d = typeof p === "number" ? (L / p - 1) * 100 : null;
+        const broken = d != null && d < 0;
+        const rs = csResearch(st, k);
+        return (
+          <div key={k} style={{ padding: "4px 0", borderTop: `1px solid ${T.border}`, fontSize: 12 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+              <span style={{ color: T.muted }}>{label}</span>
+              <span style={{ color: broken ? T.green : T.text }}>{cyRs(L)} <span style={{ color: T.muted }}>{d == null ? "" : broken ? `· price ${((p / L - 1) * 100).toFixed(1)}% above${isLive ? " (broken today)" : ""}` : `· +${d.toFixed(1)}% away`}</span></span>
+            </div>
+            {rs && <div style={{ color: T.muted, fontSize: 10, textAlign: "right" }}>past {rs}</div>}
+          </div>
+        );
+      })}
+      <div style={{ fontSize: 11, color: T.muted, margin: "10px 0 4px" }}>Volume</div>
+      {row("Today's pace", lt && typeof lt.pace === "number" ? `${csX(lt.pace)} its usual volume by ${lt.at}` : (td ? "not yet (from 09:30, live prices needed)" : "no session data today"), lt && lt.pace >= 3 ? T.warn : null)}
+      {(st.volume && st.volume.days || []).length > 0 && row("Last sessions vs 20-day avg", st.volume.days.map(v => `${cyDate(v.date).replace(/ \d\d$/, "")} ${csX(v.ratio)}${typeof v.ret_pct === "number" ? ` (${cyPct(v.ret_pct)})` : ""}`).join(" · "))}
+      {row("Accumulation (3 sessions)", st.accumulation && st.accumulation.flag ? `yes, ${cyDate(st.accumulation.date)}: ${csX(st.accumulation.ratio)} volume, flat, close above VWAP` : st.accumulation && st.accumulation.flag === false ? "no" : "—", st.accumulation && st.accumulation.flag ? T.green : null)}
+      <div style={{ fontSize: 11, color: T.muted, margin: "10px 0 4px" }}>Indicators{ind.date ? ` (close ${cyDate(ind.date)})` : ""}</div>
+      {row("Bollinger squeeze", typeof ind.bb_width_pctile_6m === "number" ? `${ind.bb_squeeze ? "yes · " : "no · "}width ${ind.bb_width_pct}% · ${csOrd(ind.bb_width_pctile_6m)} percentile of 6 months` : "—", ind.bb_squeeze ? T.accent : null)}
+      {row("RSI 14", typeof ind.rsi14 === "number" ? ind.rsi14.toFixed(0) : "—", ind.rsi14 >= 70 ? T.warn : null)}
+      {row("EMA 20 / 50", typeof ind.close_vs_ema20_pct === "number" ? `${ind.above_ema20 ? "above" : "below"} EMA20 (${cyPct(ind.close_vs_ema20_pct)}) · ${ind.above_ema50 ? "above" : "below"} EMA50 (${cyPct(ind.close_vs_ema50_pct)})${ind.ema20_above_ema50 != null ? ` · EMA20 ${ind.ema20_above_ema50 ? ">" : "<"} EMA50` : ""}` : "—")}
+      {row("vs Nifty 50", typeof ind.rs_vs_nifty_5d_pp === "number" ? `5 days ${ind.rs_vs_nifty_5d_pp > 0 ? "+" : ""}${ind.rs_vs_nifty_5d_pp.toFixed(1)} pts · 20 days ${typeof ind.rs_vs_nifty_20d_pp === "number" ? `${ind.rs_vs_nifty_20d_pp > 0 ? "+" : ""}${ind.rs_vs_nifty_20d_pp.toFixed(1)} pts` : "—"}` : "—")}
+      <div style={{ fontSize: 11, color: T.muted, margin: "10px 0 4px" }}>Level breaks, last 10 sessions</div>
+      {(st.breaks || []).length === 0 ? <div style={{ color: T.muted, fontSize: 12 }}>None.</div> : st.breaks.slice().reverse().map((b, i) =>
+        row(`${cyDate(b.date)} · ${CS_NAME[b.level] || b.level} ${cyRs(b.price)}`, `${b.style === "gap" ? "gap open" : "intraday cross"} · ${b.status}`, b.held ? T.green : T.red))}
+      <div style={{ color: T.muted, fontSize: 10, marginTop: 8, lineHeight: 1.4 }}>
+        {note} Phone alerts (one per stock and signal a day) come for STRONG stocks from the month before the buy month to the sell month: first break today of the 20-day, 55-day or 52-week high or tested resistance, or volume 3x+ its usual for the time of day.
+        {sig.nightly && sig.nightly.generated_at ? ` Built ${sig.nightly.generated_at}.` : ""}
+      </div>
+    </CySection>
   );
 }
 
@@ -5307,7 +5453,7 @@ function CycleBuyModal({ row, sizeNote, onClose, onConfirm }) {
   );
 }
 
-function CyclesPage({ holdings, positions, onRecordBuy }) {
+function CyclesPage({ holdings, positions, onRecordBuy, livePrices, pricesStale }) {
   const [data, setData] = useState(null);
   const [err, setErr] = useState(null);
   const [view, setView] = useState("buy");  // calendar is one tap away
@@ -5326,6 +5472,8 @@ function CyclesPage({ holdings, positions, onRecordBuy }) {
     fetchCycles("summary.json").then(setData).catch(e => setErr(e.message));
     fetchCyclesLong().then(x => setLong(x && x.stocks ? x : null));
   }, []);
+  const sig = useCycleSignals();               // private levels / volume / today's WATCH alerts (optional)
+  const lp = sym => (livePrices && typeof livePrices[sym] === "number" ? livePrices[sym] : null);
 
   const ledgerSyms = (() => { try { return JSON.parse(lsGet("ledger_symbols", "[]")) || []; } catch { return []; } })();
   const held = new Set([
@@ -5521,6 +5669,7 @@ function CyclesPage({ holdings, positions, onRecordBuy }) {
                 {(() => { const tg = tl.phase !== "OFF_SEASON" && cyTarget(s.median, s.cycle_return, s.last_close, s.as_of, tl.phase === "IN_SEASON" || tl.phase === "SELL_WINDOW" ? s.phase : null); return tg ? <> · median seasonal target ≈ {cyRs(tg.price)} {tg.room >= 0 ? `(+${tg.room.toFixed(0)}% to go from the ${tg.asof} close)` : `(already ${(-tg.room).toFixed(0)}% past it at the ${tg.asof} close)`}</> : null; })()}
                 {low && <> · <span style={{ color: low.color }}>{low.text}</span></>}
               </div>
+              {s.grade === "STRONG" && <CySignalsLine symbol={s.symbol} sig={sig} livePrice={lp(s.symbol)} pricesStale={pricesStale} />}
               {smallNote(s) && <div style={{ color: T.warn, fontSize: 11, marginTop: 3 }}>⚠ {smallNote(s)}</div>}
               {onRecordBuy && (
                 <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 8 }}>
@@ -5541,7 +5690,8 @@ function CyclesPage({ holdings, positions, onRecordBuy }) {
 
       {open && <CycleDetail symbol={open} summaryRow={rowFor(open)} held={held.has(open)} sizeNote={rowFor(open) ? smallNote(rowFor(open)) : null}
         onBuy={onRecordBuy && rowFor(open) ? () => setBuying(rowFor(open)) : null} onClose={() => setOpen(null)}
-        longRow={long ? long.stocks[open] || null : null} longMeta={long} />}
+        longRow={long ? long.stocks[open] || null : null} longMeta={long}
+        sig={sig} livePrice={lp(open)} pricesStale={pricesStale} />}
       {buying && <CycleBuyModal row={buying} sizeNote={smallNote(buying)} onClose={() => setBuying(null)}
         onConfirm={pos => { setBuying(null); setOpen(null); onRecordBuy(pos); }} />}
     </div>
@@ -6793,7 +6943,7 @@ function App() {
           )}
 
           {tab === "cycles" && (
-            <CyclesPage holdings={holdings} positions={positions} onRecordBuy={handleConfirmInvest} />
+            <CyclesPage holdings={holdings} positions={positions} onRecordBuy={handleConfirmInvest} livePrices={livePrices} pricesStale={pricesStale} />
           )}
 
           {tab === "guide" && (
