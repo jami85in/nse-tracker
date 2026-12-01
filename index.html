@@ -352,7 +352,7 @@ const GITHUB_USER = "jami85in";
 const GITHUB_REPO = "nse-tracker";
 const GITHUB_API = `https://api.github.com/repos/${GITHUB_USER}/${GITHUB_REPO}/contents/data`;
 const RAW_BASE = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_REPO}/main/data`;
-const BUILD_VERSION = "2026-11-28.1";
+const BUILD_VERSION = "2026-12-01.1";
 const NSE_SPECIAL_SESSIONS = { "2026-11-08": [14 * 60 + 20, 15 * 60 + 30, "Muhurat trading"] };
 const NSE_HOLIDAYS = { "2026-11-10": "Diwali Balipratipada", "2026-11-24": "Guru Nanak Jayanti", "2026-12-25": "Christmas" };
 function nseMarketOpenNow() {
@@ -1867,6 +1867,41 @@ async function fetchCycles(path) {
   if (!res.ok) throw new Error(res.status === 404 ? "Cycle data not generated yet — run the “Seasonal Cycles” workflow once." : `Failed to load cycles (${res.status})`);
   return res.json();
 }
+let _cyLong = null;
+function fetchCyclesLong() {
+  if (!_cyLong) _cyLong = fetch(`${RAW_BASE}/cycles_long.json?t=${Date.now()}`).then((r) => r.ok ? r.json() : null).catch(() => null);
+  return _cyLong;
+}
+const cyYear = (d) => d ? d.slice(0, 4) : "";
+const cyMktN = (lv) => Array.isArray(lv.by_year) ? lv.by_year.filter((r) => Array.isArray(r) && typeof r[2] === "number").length : lv.n;
+function cyLongText(L, tag) {
+  const lv = L && L.live;
+  if (!lv || !lv.n) return null;
+  return `Since ${cyYear(L.first_date)}${tag || ""}: worked ${cyFrac(lv.hit, lv.n)} yrs · median ${cyPct(lv.median, 0)} · worst ${cyPct(lv.worst, 0)} · beat market ${cyFrac(lv.beat_rate, cyMktN(lv))}`;
+}
+function cySeasonLabel(y, e, h) {
+  const x = y * 12 + (e - 1) + h;
+  return `${CY_MONTHS[e - 1]} ${y} – ${CY_MONTHS[x % 12]} ${Math.floor(x / 12)}`;
+}
+function CyLongSection({ L, meta, best, tabGrade, tabFirst }) {
+  if (!L) return null;
+  const lv = L.live, lg = L.long;
+  const tabFrom = tabFirst || meta && meta.tab_history_from || null;
+  const same = lg && best && lg.entry === best.entry && lg.hold === best.hold;
+  return /* @__PURE__ */ React.createElement(
+    CySection,
+    {
+      title: `🕰️ Since ${cyYear(L.first_date)} (deep view)`,
+      note: `The same buy/sell window scored over every season of the longer history: daily bars built from the 1-minute archive, from ${cyDate(L.first_date)}. The grade at the top is unchanged; it uses the history from ${cyDate(tabFrom)}.`
+    },
+    lv ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { style: { color: T.text, fontSize: 13, lineHeight: 1.6, marginBottom: 8 } }, cyWindowText(lv), ": worked ", /* @__PURE__ */ React.createElement("b", null, cyFrac(lv.hit, lv.n)), " years · median ", /* @__PURE__ */ React.createElement("b", { style: { color: T.green } }, cyPct(lv.median, 0)), " · worst ", /* @__PURE__ */ React.createElement("b", { style: { color: T.red } }, cyPct(lv.worst, 0)), " · beat market ", cyFrac(lv.beat_rate, cyMktN(lv)), " · grade on this history ", /* @__PURE__ */ React.createElement("b", { style: { color: CY_GRADE[lv.grade_on_long] || T.muted } }, lv.grade_on_long)), /* @__PURE__ */ React.createElement("div", { style: { overflowX: "auto" } }, /* @__PURE__ */ React.createElement("table", { style: { borderCollapse: "collapse", fontSize: 11, width: "100%", minWidth: 300 } }, /* @__PURE__ */ React.createElement("thead", null, /* @__PURE__ */ React.createElement("tr", { style: { color: T.muted, textAlign: "left" } }, ["Season", "Stock", "Market", ""].map((h) => /* @__PURE__ */ React.createElement("th", { key: h, style: { padding: "4px 6px", fontWeight: 600 } }, h)))), /* @__PURE__ */ React.createElement("tbody", null, (Array.isArray(lv.by_year) ? lv.by_year : []).filter(Array.isArray).map(([y, r, m]) => {
+      const start = `${y}-${String(lv.entry).padStart(2, "0")}`;
+      const extra = tabFrom && start < tabFrom.slice(0, 7);
+      return /* @__PURE__ */ React.createElement("tr", { key: y, style: { borderTop: `1px solid ${T.border}` } }, /* @__PURE__ */ React.createElement("td", { style: { padding: "6px", color: T.text, fontWeight: 700 } }, cySeasonLabel(y, lv.entry, lv.hold)), /* @__PURE__ */ React.createElement("td", { style: { padding: "6px", color: typeof r === "number" && r > 0 ? T.green : T.red, fontWeight: 700 } }, cyPct(r, 0)), /* @__PURE__ */ React.createElement("td", { style: { padding: "6px", color: T.muted } }, cyPct(m, 0)), /* @__PURE__ */ React.createElement("td", { style: { padding: "6px", color: T.muted, fontSize: 10 } }, extra ? "not in tab's grade" : ""));
+    }))))) : /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, fontSize: 12 } }, "This window has too few complete seasons in the longer history to score."),
+    lg && /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, fontSize: 12, marginTop: 8, lineHeight: 1.5 } }, same ? /* @__PURE__ */ React.createElement(React.Fragment, null, "On the whole history the same code picks the same window; grade ", /* @__PURE__ */ React.createElement("b", { style: { color: CY_GRADE[L.long_grade] || T.muted } }, L.long_grade), L.long_grade !== tabGrade ? ` (the tab says ${tabGrade})` : "", ".") : /* @__PURE__ */ React.createElement(React.Fragment, null, "On the whole history the same code would pick ", cyWindowText(lg), " (hold ~", lg.hold, " months): worked ", cyFrac(lg.hit, lg.n), " · median ", cyPct(lg.median, 0), " · worst ", cyPct(lg.worst, 0), " · grade ", /* @__PURE__ */ React.createElement("b", { style: { color: CY_GRADE[L.long_grade] || T.muted } }, L.long_grade), "."), " ", "For deep analysis only: the buy/sell cues on this tab still come from the grade at the top.")
+  );
+}
 function CyStat({ label, value, sub, color }) {
   return /* @__PURE__ */ React.createElement("div", { style: { background: T.surface, border: `1px solid ${T.border}`, borderRadius: 8, padding: "8px 10px" } }, /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, fontSize: 10, textTransform: "uppercase", letterSpacing: 0.4 } }, label), /* @__PURE__ */ React.createElement("div", { style: { color: color || T.text, fontWeight: 800, fontSize: 15, marginTop: 2 } }, value), sub && /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, fontSize: 10, marginTop: 1 } }, sub));
 }
@@ -1891,7 +1926,7 @@ function cyBandReliability(stocks) {
   });
   return out;
 }
-function CycleDetail({ symbol, summaryRow, held, onClose, sizeNote, onBuy }) {
+function CycleDetail({ symbol, summaryRow, held, onClose, sizeNote, onBuy, longRow, longMeta }) {
   const [d, setD] = useState(null);
   const [err, setErr] = useState(null);
   useEffect(() => {
@@ -1928,7 +1963,7 @@ function CycleDetail({ symbol, summaryRow, held, onClose, sizeNote, onBuy }) {
   })), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 3, marginTop: 4 } }, d.month_stats.map((m) => /* @__PURE__ */ React.createElement("div", { key: m.month, style: { flex: 1, textAlign: "center" } }, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 10, color: m.month === d.best.entry ? T.accent : m.month === d.best.exit ? T.blast : T.text, fontWeight: m.month === d.best.entry || m.month === d.best.exit ? 800 : 500 } }, CY_MONTHS[m.month - 1][0]), /* @__PURE__ */ React.createElement("div", { style: { fontSize: 9, color: T.muted } }, m.up_rate != null ? `${Math.round(m.up_rate * 100)}%` : ""))))), /* @__PURE__ */ React.createElement(CySection, { title: "🗓️ Month-by-month returns", note: "Each cell is that month's return. The current month is partial." }, /* @__PURE__ */ React.createElement("div", { style: { overflowX: "auto" } }, /* @__PURE__ */ React.createElement("table", { style: { borderCollapse: "collapse", fontSize: 10, width: "100%", minWidth: 520 } }, /* @__PURE__ */ React.createElement("thead", null, /* @__PURE__ */ React.createElement("tr", null, /* @__PURE__ */ React.createElement("th", { style: { color: T.muted, textAlign: "left", padding: 3 } }, "Year"), CY_MONTHS.map((m, i) => /* @__PURE__ */ React.createElement("th", { key: m, style: { color: i + 1 === d.best.entry ? T.accent : i + 1 === d.best.exit ? T.blast : T.muted, padding: 3, fontWeight: 600 } }, m)))), /* @__PURE__ */ React.createElement("tbody", null, years.map((y) => /* @__PURE__ */ React.createElement("tr", { key: y }, /* @__PURE__ */ React.createElement("td", { style: { color: T.text, padding: 3, fontWeight: 700 } }, y), d.heatmap[y].map((v, i) => /* @__PURE__ */ React.createElement("td", { key: i, style: { background: cyHeat(v), color: T.text, textAlign: "center", padding: "4px 2px", border: `1px solid ${T.bg}` } }, typeof v === "number" ? v.toFixed(0) : "")))))))), /* @__PURE__ */ React.createElement(CySection, { title: "🔁 Cycle history", note: "For each year: the low around the usual bottom month, the high that followed, then the slide into the next year's low. 'Window' is the buy/sell window's return that year vs the market." }, /* @__PURE__ */ React.createElement("div", { style: { overflowX: "auto" } }, /* @__PURE__ */ React.createElement("table", { style: { borderCollapse: "collapse", fontSize: 11, width: "100%", minWidth: 560 } }, /* @__PURE__ */ React.createElement("thead", null, /* @__PURE__ */ React.createElement("tr", { style: { color: T.muted, textAlign: "left" } }, ["Year", "Low", "High", "Rally", "Next low", "Fall", "Window", "Market"].map((h) => /* @__PURE__ */ React.createElement("th", { key: h, style: { padding: "4px 6px", fontWeight: 600 } }, h)))), /* @__PURE__ */ React.createElement("tbody", null, d.cycles.map((c) => {
     const by = (d.best.by_year || []).find((r) => r.year === c.year);
     return /* @__PURE__ */ React.createElement("tr", { key: c.year, style: { borderTop: `1px solid ${T.border}` } }, /* @__PURE__ */ React.createElement("td", { style: { padding: "6px", color: T.text, fontWeight: 700 } }, c.year), /* @__PURE__ */ React.createElement("td", { style: { padding: "6px", color: T.text } }, cyRs(c.trough), /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, fontSize: 10 } }, cyDate(c.trough_date))), /* @__PURE__ */ React.createElement("td", { style: { padding: "6px", color: T.text } }, cyRs(c.peak), /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, fontSize: 10 } }, cyDate(c.peak_date))), /* @__PURE__ */ React.createElement("td", { style: { padding: "6px", color: T.green, fontWeight: 700 } }, cyPct(c.rally, 0)), /* @__PURE__ */ React.createElement("td", { style: { padding: "6px", color: T.text } }, c.next_trough ? /* @__PURE__ */ React.createElement(React.Fragment, null, cyRs(c.next_trough), /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, fontSize: 10 } }, cyDate(c.next_trough_date))) : /* @__PURE__ */ React.createElement("span", { style: { color: T.muted } }, "pending")), /* @__PURE__ */ React.createElement("td", { style: { padding: "6px", color: T.red, fontWeight: 700 } }, cyPct(c.decline, 0)), /* @__PURE__ */ React.createElement("td", { style: { padding: "6px", color: by && by.ret > 0 ? T.green : T.red } }, by ? cyPct(by.ret, 0) : "—"), /* @__PURE__ */ React.createElement("td", { style: { padding: "6px", color: T.muted } }, by ? cyPct(by.market, 0) : "—"));
-  }))))), d.alternatives && d.alternatives.length > 0 && /* @__PURE__ */ React.createElement(CySection, { title: "🔀 Other windows that also worked", note: "Ranked below the main window because they beat the market less consistently or by less." }, d.alternatives.map((w, i) => /* @__PURE__ */ React.createElement("div", { key: i, style: { display: "flex", justifyContent: "space-between", gap: 8, padding: "6px 0", borderTop: i ? `1px solid ${T.border}` : "none", fontSize: 12 } }, /* @__PURE__ */ React.createElement("span", { style: { color: T.text } }, cyWindowText(w), " ", /* @__PURE__ */ React.createElement("span", { style: { color: T.muted } }, "(", w.hold, " mo)")), /* @__PURE__ */ React.createElement("span", { style: { color: T.muted, textAlign: "right" } }, "up ", cyFrac(w.hit, w.n), " · beat mkt ", cyFrac(w.beat_rate, w.n), /* @__PURE__ */ React.createElement("br", null), "med ", /* @__PURE__ */ React.createElement("b", { style: { color: T.green } }, cyPct(w.median, 0)), " · vs mkt ", cyPct(w.excess_median, 0))))), (d.corporate_actions.length > 0 || d.warnings.length > 0) && /* @__PURE__ */ React.createElement(CySection, { title: "ℹ️ Data notes" }, d.corporate_actions.map((a) => /* @__PURE__ */ React.createElement("div", { key: a.date, style: { color: T.muted, fontSize: 12 } }, "Split/bonus adjusted on ", cyDate(a.date), " (prices before it × ", a.factor, ")")), d.warnings.map((w, i) => /* @__PURE__ */ React.createElement("div", { key: i, style: { color: T.warn, fontSize: 12, marginTop: 4 } }, "⚠ ", w))), /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, fontSize: 11, lineHeight: 1.5 } }, "History from ", cyDate(d.first_date), " — about ", d.best.n, ' cycles. With so few years some patterns appear by chance, so the "Test" box shows whether the pattern picked from earlier years also worked in the latest year. Patterns break when something big changes (results, regulation, market regime). Not investment advice.'))));
+  }))))), d.alternatives && d.alternatives.length > 0 && /* @__PURE__ */ React.createElement(CySection, { title: "🔀 Other windows that also worked", note: "Ranked below the main window because they beat the market less consistently or by less." }, d.alternatives.map((w, i) => /* @__PURE__ */ React.createElement("div", { key: i, style: { display: "flex", justifyContent: "space-between", gap: 8, padding: "6px 0", borderTop: i ? `1px solid ${T.border}` : "none", fontSize: 12 } }, /* @__PURE__ */ React.createElement("span", { style: { color: T.text } }, cyWindowText(w), " ", /* @__PURE__ */ React.createElement("span", { style: { color: T.muted } }, "(", w.hold, " mo)")), /* @__PURE__ */ React.createElement("span", { style: { color: T.muted, textAlign: "right" } }, "up ", cyFrac(w.hit, w.n), " · beat mkt ", cyFrac(w.beat_rate, w.n), /* @__PURE__ */ React.createElement("br", null), "med ", /* @__PURE__ */ React.createElement("b", { style: { color: T.green } }, cyPct(w.median, 0)), " · vs mkt ", cyPct(w.excess_median, 0))))), /* @__PURE__ */ React.createElement(CyLongSection, { L: longRow, meta: longMeta, best: d.best, tabGrade: d.grade, tabFirst: d.first_date }), (d.corporate_actions.length > 0 || d.warnings.length > 0) && /* @__PURE__ */ React.createElement(CySection, { title: "ℹ️ Data notes" }, d.corporate_actions.map((a) => /* @__PURE__ */ React.createElement("div", { key: a.date, style: { color: T.muted, fontSize: 12 } }, "Split/bonus adjusted on ", cyDate(a.date), " (prices before it × ", a.factor, ")")), d.warnings.map((w, i) => /* @__PURE__ */ React.createElement("div", { key: i, style: { color: T.warn, fontSize: 12, marginTop: 4 } }, "⚠ ", w))), /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, fontSize: 11, lineHeight: 1.5 } }, "History from ", cyDate(d.first_date), " — about ", d.best.n, ' cycles. With so few years some patterns appear by chance, so the "Test" box shows whether the pattern picked from earlier years also worked in the latest year. Patterns break when something big changes (results, regulation, market regime). Not investment advice.'))));
 }
 function lsGet(k, d) {
   try {
@@ -3168,8 +3203,10 @@ function CyclesPage({ holdings, positions, onRecordBuy }) {
     } catch (e) {
     }
   };
+  const [long, setLong] = useState(null);
   useEffect(() => {
     fetchCycles("summary.json").then(setData).catch((e) => setErr(e.message));
+    fetchCyclesLong().then((x) => setLong(x && x.stocks ? x : null));
   }, []);
   const ledgerSyms = (() => {
     try {
@@ -3324,6 +3361,14 @@ function CyclesPage({ holdings, positions, onRecordBuy }) {
       /* @__PURE__ */ React.createElement("div", { style: { color: ph.color === T.muted ? T.text : ph.color, fontSize: 14, fontWeight: 800, marginTop: 6 } }, act.main),
       /* @__PURE__ */ React.createElement("div", { style: { color: T.text, fontSize: 12, marginTop: 1 } }, act.sub),
       /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, fontSize: 12, marginTop: 3, lineHeight: 1.5 } }, "Worked ", /* @__PURE__ */ React.createElement("b", { style: { color: T.text } }, cyFrac(s.hit, s.n)), " yrs · median ", /* @__PURE__ */ React.createElement("b", { style: { color: T.green } }, cyPct(s.median, 0)), " · beat market ", cyFrac(s.beat_rate, s.n), s.wf_worked === true && /* @__PURE__ */ React.createElement("span", { style: { color: T.green } }, " · ✓ held in latest test"), s.wf_worked === false && /* @__PURE__ */ React.createElement("span", { style: { color: T.red } }, " · ✗ failed latest test")),
+      (() => {
+        const L = long && long.stocks[s.symbol];
+        const weaker = !!(L && L.live && typeof L.live.hit === "number" && L.live.hit < (s.hit || 0) - 1e-9);
+        const t = cyLongText(L, weaker ? " (weaker)" : "");
+        if (!t) return null;
+        const g2 = L.live.grade_on_long;
+        return /* @__PURE__ */ React.createElement("div", { style: { color: weaker ? T.warn : T.muted, fontSize: 11, marginTop: 2 } }, t, g2 && g2 !== s.grade ? ` · grade ${g2}` : "");
+      })(),
       /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, fontSize: 11, marginTop: 3 } }, cyRs(s.last_close), " · ", cyPct(s.pct_from_52w_high, 0), " from 52w high", cyCr(s.mcap_cr) ? ` · mcap ${cyCr(s.mcap_cr)}` : "", typeof s.cycle_return === "number" && tl.phase !== "OFF_SEASON" && /* @__PURE__ */ React.createElement(React.Fragment, null, " · this cycle so far ", cyPct(s.cycle_return, 0)), (() => {
         const tg = tl.phase !== "OFF_SEASON" && cyTarget(s.median, s.cycle_return, s.last_close, s.as_of, tl.phase === "IN_SEASON" || tl.phase === "SELL_WINDOW" ? s.phase : null);
         return tg ? /* @__PURE__ */ React.createElement(React.Fragment, null, " · median seasonal target ≈ ", cyRs(tg.price), " ", tg.room >= 0 ? `(+${tg.room.toFixed(0)}% to go from the ${tg.asof} close)` : `(already ${(-tg.room).toFixed(0)}% past it at the ${tg.asof} close)`) : null;
@@ -3349,7 +3394,9 @@ function CyclesPage({ holdings, positions, onRecordBuy }) {
       held: held.has(open),
       sizeNote: rowFor(open) ? smallNote(rowFor(open)) : null,
       onBuy: onRecordBuy && rowFor(open) ? () => setBuying(rowFor(open)) : null,
-      onClose: () => setOpen(null)
+      onClose: () => setOpen(null),
+      longRow: long ? long.stocks[open] || null : null,
+      longMeta: long
     }
   ), buying && /* @__PURE__ */ React.createElement(
     CycleBuyModal,
