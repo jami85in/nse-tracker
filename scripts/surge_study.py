@@ -61,6 +61,11 @@ pattern library (31 conditions: 4,991 patterns; 3,303 can be on for E/I); a per-
 the surge right after (breakouts.csv, results.json "breakouts"). The universe file is pinned to a public commit
 (SURGE_SUMMARY_COMMIT). Outputs: results.json, headline.json, per_stock.csv.gz, patterns_pooled.csv.gz,
 breakouts.csv, summary.md.
+r5 (2 Dec 2026, post-run reviews L12/L16; no r4 number changes): trades.csv.gz (every IS/OOS trade of DUMP_VARIANTS'
+own picks, shared pattern and ALL, and of the breakout styles with n >= 20 in refitS|W and refit|W), robustness.json
+(OOS by year, Nifty regime, turnover tier; without the best 3 trades / best stock; top stock and month shares) and a
+date-matched random test of the pooled own picks (p_dateblock in results.json perm_own_picks; summary.md section
+"Date-matched random").
 Not financial advice; nothing here trades.
 """
 import csv, datetime as dt, hashlib, io, json, math, os, shutil, sys, time, warnings
@@ -75,7 +80,8 @@ import cycles_long as cl              # noqa: E402  (adjusted_bars, unadj_from_s
 import minute_daily as md             # noqa: E402  (daily-history names and parquet reader)
 
 OUT_DIR = "analysis/research-04"
-N_OUT = 6                            # results.json, headline.json, per_stock.csv.gz, patterns_pooled.csv.gz, breakouts.csv, summary.md
+N_OUT = 8                            # results.json, headline.json, per_stock.csv.gz, patterns_pooled.csv.gz, breakouts.csv, summary.md,
+                                     # trades.csv.gz, robustness.json (r5)
 SUMMARY_FILE = os.environ.get("SURGE_SUMMARY") or None     # tests / manual override of the pinned universe file
 SUMMARY_PATH = "data/cycles/summary.json"
 # The STRONG list (and the tab's seasons) change weekly; any change re-keys the cache shards (a full archive re-read).
@@ -158,6 +164,16 @@ N_PERM = 40 if FAST else 200
 SEED = 20261201
 ROOM_MIN = 0.12
 DROPPED = {}                         # symbols left out of the analysis and why (private results.json only)
+# r5 (2 Dec 2026, post-run reviews L12/L16): robustness outputs only; every r4 number is unchanged.
+# trades.csv.gz = every IS and OOS trade of these rules; robustness.json = OOS splits of each rule (robustness()).
+DUMP_VARIANTS = PRIMARY_VARIANTS + tuple(f"refit|S|{d}|{e}" for d in ("I", "B-H55", "B-H20") for e in EXITS) + ("refit|W|E|H5",)
+DUMP_BRK_KEYS, DUMP_BRK_MIN_N = ("refitS|W", "refit|W"), 20   # breakout styles with n >= 20 in the IS or OOS row
+TRADES_MAX_BYTES = 45e6     # r5 review: trades.csv.gz above this is not uploaded (est. 8-10 MB; contents API limit 100 MB)
+TIERS = ("<5", "5-20", "20-100", ">100", "unknown")          # median daily turnover (Rs cr) of the 250 sessions before
+OOS_YEARS = (2023, 2024, 2025, 2026)
+OUTCOMES = ("target", "stop", "time")
+TRADE_COLS = ["rule_kind", "variant_or_row", "symbol", "entry_date", "entry_time", "exit_date", "period", "net_pct",
+              "stress_pct", "outcome", "nifty_above_ema50", "turnover_tier", "window"]
 
 # Conditions: (key, description). Thresholds fixed in advance (brief research-04). "today" = the decision-time
 # values (E: the whole day; I: candles to 14:59, volume compared with the prior sessions' volume to 14:59).
@@ -1305,6 +1321,44 @@ def shuffled(rng, cand, blocks, sig, jump, o, R, D):
     return cnt, sn, ss
 
 
+def dateblock_perm(pools, actual_mean, seed, R=None, chunk=50):
+    """r5 (L12/L16): date-matched random for the pooled own picks. Each draw keeps the own picks' OOS signal dates:
+    every own trade on date t is replaced by a trade of a stock drawn at random (without replacement on that date)
+    among all the variant's stocks whose day t is an OOS candidate (in the window, a valid trade; for B a break day of
+    that level), the own stock included. Same-date clustering across stocks (market moves) is thus kept in the null,
+    which the per-stock shuffle (shuffled) ignores. No one-at-a-time rule across dates in a draw. p = (1 + draws with
+    mean >= actual) / (1 + draws). pools = [(dates, net, stress, own flag)] per stock; own seeded stream."""
+    R = N_PERM if R is None else R
+    if not pools:
+        return {"p_dateblock": None}
+    dts = np.concatenate([p[0] for p in pools]).astype("datetime64[D]").astype(np.int64)
+    net = np.concatenate([p[1] for p in pools]).astype(float)
+    sig = np.concatenate([p[3] for p in pools]).astype(bool)
+    keep = np.isin(dts, dts[sig])                          # only dates with an own trade matter
+    dts, net, sig = dts[keep], net[keep], sig[keep]
+    n_own = int(sig.sum())
+    if n_own == 0:
+        return {"p_dateblock": None}
+    ub, binv = np.unique(dts, return_inverse=True)
+    sizes = np.bincount(binv)
+    kb = np.bincount(binv, weights=sig.astype(float)).astype(int)
+    start = np.cumsum(sizes) - sizes
+    blk = np.repeat(np.arange(len(ub)), sizes)             # block of each sorted position
+    sel = (np.arange(len(dts)) - start[blk]) < kb[blk]
+    rng = np.random.default_rng([seed, 2 ** 31 - 1, 5])    # not [seed, si] (those streams feed the r4 draws)
+    dm = []
+    for c0 in range(0, R, chunk):
+        r = min(chunk, R - c0)
+        srt = np.argsort(rng.random((r, len(dts))) + 2.0 * binv[None, :], axis=1)
+        dm.append(net[srt[:, sel]].mean(1))
+    dm = np.concatenate(dm) if dm else np.zeros(0)
+    return {"p_dateblock": round(float((1 + (dm >= actual_mean - 1e-12).sum()) / (1 + len(dm))), 4),
+            "dateblock_mean_net_pct": round(float(dm.mean()) * 100, 4),
+            "dateblock_p95_net_pct": round(float(np.quantile(dm, 0.95)) * 100, 4), "dateblock_draws": int(len(dm)),
+            "dateblock_dates": int(len(ub)), "dateblock_mean_eligible_per_date": round(float(sizes.mean()), 2),
+            "dateblock_no_alt_share": round(float(kb[kb == sizes].sum()) / n_own, 4)}   # own trades on dates with no other candidate
+
+
 # ── statistics helpers ──────────────────────────────────────────────────────────────────────────────────────
 def sstats(a):
     """dict from one [NF] sum vector (means in %)."""
@@ -1563,6 +1617,7 @@ def analyse_variant(recs, ctx, stocks, A, every, src, win, dec, ex, seed):
     rows_out = []
     perm_own = np.zeros((N_PERM, 3)); perm_sh = np.zeros((N_PERM, 3))
     own_tr, sh_tr = [], []                                 # (signal dates, net) of the actual OOS trades
+    db_pool = []                                           # r5: (dates, net, stress, own-trade flag) of OOS candidates
     rand_tot = np.zeros((N_RAND, 3))
     for si, s in enumerate(stocks):
         c, rec = ctx[s], recs[s]
@@ -1597,6 +1652,9 @@ def analyse_variant(recs, ctx, stocks, A, every, src, win, dec, ex, seed):
             rand_tot += np.c_[cnt, sn, ss]
             cnt, sn, ss = shuffled(rng, cand, se["anchor"][cand], sig, o["jump"], o, N_PERM, len(cand_m))
             perm_own += np.c_[cnt, sn, ss]
+        if len(cand):                                      # r5 review: every stock's OOS candidates are eligible (the
+            db_pool.append((rec["days"][cand], o["net"][cand], o["stress"][cand],   # docstring), not only stocks with a pick
+                            sig if pk[si] >= 0 else np.zeros(len(cand), bool)))
         if sp >= 0 and len(cand):
             _, td = chain((pattern_row(fc, sp) & c["base_ok"][dec] & se[win])[None, :], o["jump"])
             sig = np.isin(cand, td)
@@ -1628,6 +1686,11 @@ def analyse_variant(recs, ctx, stocks, A, every, src, win, dec, ex, seed):
     res["own_picks_pooled_oos"] = {**sstats(own), **_ct(own_tr)}
     res["shared_oos_clustered"] = _ct(sh_tr)
     res["perm_own_picks"] = perm_p(own, perm_own)
+    if res["perm_own_picks"] is not None:                  # r5: date-matched random (own stream; the draws above unchanged)
+        try:
+            res["perm_own_picks"].update(dateblock_perm(db_pool, own[F_NET] / own[F_N], seed))
+        except Exception as e:
+            res["perm_own_picks"].update({"p_dateblock": None, "dateblock_error": type(e).__name__})
     res["perm_shared"] = perm_p(pooled[sp, 1], perm_sh) if sp >= 0 else None
     with np.errstate(invalid="ignore", divide="ignore"):
         res["random_pooled_oos_net_pct"] = round(float(np.nanmean(np.where(rand_tot[:, 0] > 0, rand_tot[:, 1] / np.where(rand_tot[:, 0] > 0, rand_tot[:, 0], 1), np.nan))) * 100, 4) if (rand_tot[:, 0] > 0).any() else None
@@ -1925,6 +1988,162 @@ def trigger_check(recs, ctx):
     return out
 
 
+# ── r5: trade lists and robustness splits (private outputs; the log gets counts only) ───────────────────────────
+_TIER_CACHE = {}
+
+
+def turnover_tier(rec):
+    """Per day: index into TIERS of the median daily turnover over the 250 sessions before (as the stress slippage)."""
+    k = (rec["sym"], len(rec["days"]))
+    if k not in _TIER_CACHE:
+        tm = trailing_median(rec["ds"]["turnover"]) / 1e7
+        with np.errstate(invalid="ignore"):
+            t = np.where(tm < 5, 0, np.where(tm < 20, 1, np.where(tm < 100, 2, 3)))
+        _TIER_CACHE[k] = np.where(np.isfinite(tm), t, 4).astype(np.int8)
+    return _TIER_CACHE[k]
+
+
+def trade_block(kind, label, rec, c, o, dec, win, td):
+    """The trades whose signal days are td (one rule, one stock) as a column block."""
+    td = np.asarray(td, np.int64)
+    if not len(td):
+        return None
+    if dec == "E":
+        ed, em, xd = td + 1, np.zeros(len(td), np.int64), o["jump"][td]
+    else:
+        ed = td
+        em = (rec["brk"][dec[2:]]["ent"][td] if dec.startswith("B-") else np.full(len(td), M_ENT_I)).astype(np.int64)
+        xd = o["jump"][td] - 1
+    out_ = np.where(o["stop"][td], 1, np.where(o["time"][td], 2, 0)).astype(np.int8)
+    return {"kind": kind, "label": label, "sym": rec["sym"], "win": win, "entry": rec["days"][ed], "emin": em,
+            "exit": rec["days"][xd], "per": c["per"][td].astype(np.int8), "net": o["net"][td], "stress": o["stress"][td],
+            "outcome": out_, "nifty": c["cond"][dec][td, CI["nifty>ema50"]], "tier": turnover_tier(rec)[td]}
+
+
+def variant_trades(recs, ctx, stocks, pk, sp, src, win, dec, ex, vname):
+    """Own picks (MIN_TRADES), the shared pattern and ALL (one at a time), chained exactly as run_variant does."""
+    blocks = []
+    for si, s in enumerate(stocks):
+        c, rec = ctx[s], recs[s]
+        o = rec["out"][(dec, ex)]
+        base = c["base_ok"][dec] & c["season"][src][win]
+        if not base.any():
+            continue
+        fc = full_cond(c, src, dec)
+        for kind, p in (("own", pk[si]), ("shared", sp), ("alldays", 0)):
+            if p is None or p < 0:
+                continue
+            _, td = chain((pattern_row(fc, p) & base)[None, :], o["jump"])
+            b = trade_block(kind, vname, rec, c, o, dec, win, td)
+            if b is not None:
+                blocks.append(b)
+    return blocks
+
+
+def breakout_trades(recs, ctx, universe, breakouts):
+    """Breakout styles with n >= DUMP_BRK_MIN_N (IS or OOS row) in DUMP_BRK_KEYS, chained as breakout_report does."""
+    blocks = []
+    for key in DUMP_BRK_KEYS:
+        src, win = key.split("|")
+        for lvl in LEVELS:
+            groups = (((breakouts or {}).get(key) or {}).get(lvl) or {}).get("groups") or {}
+            keep = [gi for gi, (gk, _, _) in enumerate(BRK_GROUPS)
+                    if max(((groups.get(gk) or {}).get(p) or {}).get("n") or 0 for p in ("is", "oos")) >= DUMP_BRK_MIN_N]
+            if not keep:
+                continue
+            dec = f"B-{lvl}"
+            for sym in universe:
+                c = ctx.get(sym)
+                if c is None or src not in c["season"]:
+                    continue
+                rec = recs[sym]
+                o = rec["out"][(dec, PRIMARY_EXIT)]
+                ci_ = np.where(c["base_ok"][dec] & c["season"][src][win])[0]
+                if not len(ci_):
+                    continue
+                G = brk_groups(rec["brk"][lvl], c)[:, ci_]
+                rs_, pos = chain(G, np.searchsorted(ci_, o["jump"][ci_]))
+                for gi in keep:
+                    b = trade_block("breakout", f"{key}|{lvl}|{BRK_GROUPS[gi][0]}", rec, c, o, dec, win,
+                                    np.sort(ci_[pos[rs_ == gi]]))
+                    if b is not None:
+                        blocks.append(b)
+    return blocks
+
+
+def trades_csv_gz(blocks):
+    """trades.csv.gz bytes (TRADE_COLS), streamed block by block."""
+    import gzip
+    bio = io.BytesIO()
+    with gzip.GzipFile(fileobj=bio, mode="wb", mtime=0) as gz:
+        gz.write((",".join(TRADE_COLS) + "\n").encode())
+        for b in blocks:
+            et = [f"{9 + (15 + m) // 60:02d}:{(15 + m) % 60:02d}" for m in b["emin"].tolist()]
+            pre = f"{b['kind']},{b['label']},{b['sym']},"
+            lines = [f"{pre}{e},{t},{x},{'oos' if p else 'is'},{n * 100:.4f},{st * 100:.4f},{OUTCOMES[k]},{'true' if nf else 'false'},{TIERS[tr]},{b['win']}\n"
+                     for e, t, x, p, n, st, k, nf, tr in zip(b["entry"].astype(str).tolist(), et, b["exit"].astype(str).tolist(),
+                                                             b["per"].tolist(), b["net"].tolist(), b["stress"].tolist(),
+                                                             b["outcome"].tolist(), b["nifty"].tolist(), b["tier"].tolist())]
+            gz.write("".join(lines).encode())
+    return bio.getvalue()
+
+
+def _rstats(net, stress):
+    n = len(net)
+    if not n:
+        return {"n": 0}
+    return {"n": int(n), "net_pct": round(float(np.mean(net)) * 100, 4), "stress_pct": round(float(np.mean(stress)) * 100, 4),
+            "pos_rate": round(float((net > 0).mean()), 4)}
+
+
+def robustness(blocks):
+    """Per rule (rule_kind, variant_or_row): IS and OOS stats; OOS split by entry year, Nifty regime at the decision
+    and turnover tier; OOS mean without the best 3 trades and without the best stock (highest summed OOS net); the top
+    stock's share of the summed OOS P&L; distinct OOS entry months and the top months' shares. Shares of P&L are None
+    when the summed OOS P&L is <= 0 (no positive total to share)."""
+    rules = {}
+    for b in blocks:
+        rules.setdefault((b["kind"], b["label"]), []).append(b)
+    out = []
+    for (kind, label), bl in rules.items():
+        cat = {k: np.concatenate([b[k] for b in bl]) for k in ("entry", "per", "net", "stress", "nifty", "tier")}
+        sym = np.concatenate([np.full(len(b["net"]), b["sym"], dtype=object) for b in bl])
+        r = {"rule_kind": kind, "variant_or_row": label, "window": bl[0]["win"],
+             "is": _rstats(cat["net"][cat["per"] == 0], cat["stress"][cat["per"] == 0])}
+        m = cat["per"] == 1
+        net, st, ent, nf, tr, sy = cat["net"][m], cat["stress"][m], cat["entry"][m], cat["nifty"][m], cat["tier"][m], sym[m]
+        r["oos"] = _rstats(net, st)
+        yr = ent.astype("datetime64[Y]").astype(int) + 1970
+        r["oos_by_year"] = {str(y): _rstats(net[yr == y], st[yr == y]) for y in sorted(set(OOS_YEARS) | set(yr.tolist()))}
+        r["oos_by_nifty_regime"] = {"nifty_above_ema50": _rstats(net[nf], st[nf]), "nifty_below_ema50": _rstats(net[~nf], st[~nf])}
+        r["oos_by_turnover_tier"] = {TIERS[i]: _rstats(net[tr == i], st[tr == i]) for i in range(len(TIERS))}
+        tot = float(net.sum())
+        r["oos_pnl_sum_pct"] = round(tot * 100, 4)
+        r["oos_mean_drop_best3_pct"] = round(float(np.sort(net)[:-3].mean()) * 100, 4) if len(net) > 3 else None
+        if len(net):
+            us, inv = np.unique(sy.astype(str), return_inverse=True)
+            ssum = np.bincount(inv, weights=net)
+            top = int(np.lexsort((us, -ssum))[0])
+            rest = inv != top
+            r["oos_top_stock"] = {"symbol": str(us[top]), "trades": int((~rest).sum()), "pnl_sum_pct": round(float(ssum[top]) * 100, 4),
+                                  "share_of_pnl": round(float(ssum[top]) / tot, 4) if tot > 0 else None}
+            r["oos_drop_best_stock"] = _rstats(net[rest], st[rest])
+            r["oos_stocks"] = int(len(us))
+            mo = ent.astype("datetime64[M]")
+            um, minv = np.unique(mo, return_inverse=True)
+            mc, msum = np.bincount(minv), np.bincount(minv, weights=net)
+            a, b_ = int(np.argmax(mc)), int(np.argmax(msum))
+            r["oos_months"] = int(len(um))
+            r["oos_top_month_by_trades"] = {"month": str(um[a]), "trades": int(mc[a]), "share_of_trades": round(float(mc[a]) / len(net), 4)}
+            r["oos_top_month_by_pnl"] = {"month": str(um[b_]), "pnl_sum_pct": round(float(msum[b_]) * 100, 4),
+                                         "share_of_pnl": round(float(msum[b_]) / tot, 4) if tot > 0 else None}
+        else:
+            r.update({"oos_top_stock": None, "oos_drop_best_stock": {"n": 0}, "oos_stocks": 0, "oos_months": 0,
+                      "oos_top_month_by_trades": None, "oos_top_month_by_pnl": None})
+        out.append(r)
+    return out
+
+
 def study(paths, syms, summary, nifty_rows, bars_df, cal_df, daily_sources):
     import pyarrow.parquet as pq
     t0 = time.monotonic()
@@ -1974,6 +2193,7 @@ def study(paths, syms, summary, nifty_rows, bars_df, cal_df, daily_sources):
     variants, per_stock_rows, pooled_rows = {}, [], []
     t2 = time.monotonic()
     vi = 0
+    dump, dump_err = [], None                              # r5: trade blocks for trades.csv.gz / robustness.json
     for src in SOURCES:
         for win in WINDOWS:
             for dec in DECISIONS:
@@ -1992,6 +2212,12 @@ def study(paths, syms, summary, nifty_rows, bars_df, cal_df, daily_sources):
                         pooled_rows.append([vname] + row)
                     sens = res.pop("_picks_sens")
                     A_ = res.pop("_A"); st_ = res.pop("_stocks")
+                    if vname in DUMP_VARIANTS and dump_err is None:   # r5 trade list (private trades.csv.gz)
+                        try:
+                            dump += variant_trades(recs, ctx, st_, sens[MIN_TRADES], (res["shared"].get("all") or {}).get("id", -1),
+                                                   src, win, dec, ex, vname)
+                        except Exception as e:
+                            dump_err = type(e).__name__
                     rb = {r["symbol"]: r for r in res["per_stock"]}
                     for m, pk in sens.items():
                         for si, s in enumerate(st_):
@@ -2020,6 +2246,24 @@ def study(paths, syms, summary, nifty_rows, bars_df, cal_df, daily_sources):
     breakouts, brk_rows = breakout_report(recs, ctx, universe, SEED)
     timings["breakouts_s"] = round(time.monotonic() - t3, 1)
     log(f"Breakout report: {len(brk_rows)} rows. {timings['breakouts_s']} s")
+    t4 = time.monotonic()                                  # r5: kept out of results.json's timings (r4 keys unchanged)
+    robust = None
+    if dump_err is None:
+        try:
+            dump += breakout_trades(recs, ctx, universe, breakouts)
+            robust = {"generated_at": None, "rules": robustness(dump),
+                      "fields": {"splits": "OOS trades only; year = entry year; nifty regime = Nifty 50 above its EMA50 at the "
+                                           "decision (the nifty>ema50 condition); turnover tier = median daily turnover of the 250 "
+                                           "sessions before the signal (Rs cr; unknown = fewer than 20 sessions)",
+                                 "stats": "n, net_pct and stress_pct = mean per trade after costs (%), pos_rate = share with net > 0",
+                                 "own": f"own picks at min trades {MIN_TRADES}", "shared": "the variant's shared pattern",
+                                 "alldays": "every in-window candidate day, one trade at a time",
+                                 "breakout": f"breakout styles with n >= {DUMP_BRK_MIN_N} (IS or OOS) in {', '.join(DUMP_BRK_KEYS)}"}}
+        except Exception as e:
+            dump_err = type(e).__name__
+    log(f"Trade list: {sum(len(b['net']) for b in dump) if dump_err is None else 0} trades, "
+        f"{len(robust['rules']) if robust else 0} rules{'' if dump_err is None else ' (failed: ' + dump_err + ')'}. "
+        f"{round(time.monotonic() - t4, 1)} s")
     stocks_meta = {s: {"days": int(len(r["days"])), "from": str(r["days"][0]), "to": str(r["days"][-1]),
                        "ca_events": r["ca_events"], "spike_bars": r["spikes"], "partial_close_days": r["partial_days"],
                        "early_close_days": r["early_close_days"], "session_link_breaks": r["link_breaks"],
@@ -2098,6 +2342,7 @@ def study(paths, syms, summary, nifty_rows, bars_df, cal_df, daily_sources):
                    "season refit does not remove. Thousands of patterns were tried: read every in-sample number as "
                    "optimistic and judge only the out-of-sample columns. Not financial advice."),
     }
+    res["_r5"] = {"trades": dump if dump_err is None else None, "robust": robust, "error": dump_err}   # popped in main
     return res, per_stock_rows, pooled_rows, brk_rows
 
 
@@ -2240,7 +2485,31 @@ def markdown(res, h):
         L.append("")
     L += ["", "## Conditions", ""] + [f"- `{k}`: {d}" for k, d in CONDS]
     L += ["", "Trigger check (30 Nov 2026, end of day): " + json.dumps(res["trigger_check"]), ""]
+    L += dateblock_section(res, h)
     return "\n".join(L)
+
+
+def dateblock_section(res, h):
+    """r5: appended after the r4 summary (whose text is unchanged)."""
+    L = ["", "## Date-matched random", "",
+         "Own picks pooled OOS vs random trades on the SAME signal dates: each own trade replaced by a stock drawn at random "
+         f"among those that were OOS candidates on that date ({N_PERM} draws; dateblock_perm). It keeps the same-date "
+         "clustering across stocks that the per-stock shuffle (perm p) ignores, so p (date-matched) is the fairer test. "
+         "Trade lists: trades.csv.gz; splits by year / Nifty regime / turnover / stock / month: robustness.json.", "",
+         "Eligible / date = candidates per own-trade date; no-alt = share of own trades on dates where no other stock was a "
+         "candidate (those draws equal the own trade, so p tends to 1 there: the test has little power when eligible / date is near 1).", "",
+         "| variant | own OOS n / net % | perm p (per-stock shuffle) | date-matched random mean % (p95) | p (date-matched) | eligible / date (no-alt) |",
+         "|---|---|---|---|---|---|"]
+    for v in h["variants"]:
+        pp = res["variants"][v].get("perm_own_picks") or {}
+        if not pp:
+            continue
+        po = res["variants"][v]["own_picks_pooled_oos"]
+        L.append(f"| {v}{' ' + PRIMARY_LABEL if v in PRIMARY_VARIANTS else ''} | {po.get('n', '')} / {fmt(po.get('net_pct'))} | "
+                 f"{fmt(pp.get('p_value'), 3)} | {fmt(pp.get('dateblock_mean_net_pct'))} ({fmt(pp.get('dateblock_p95_net_pct'))}) | "
+                 f"{fmt(pp.get('p_dateblock'), 3)} | {fmt(pp.get('dateblock_mean_eligible_per_date'))} ({fmt(pp.get('dateblock_no_alt_share'))}) |")
+    L.append("")
+    return L
 
 
 def load_daily_history(rel):
@@ -2337,6 +2606,7 @@ def main():
     res["universe_pin"] = pin
     res["cache"] = rep
     res["extraction"] = info                                # counts only (files read / unreadable / shards)
+    r5 = res.pop("_r5", None) or {}
     bad_v = sum(1 for r in res["variants"].values() if "error" in r)
     out_local = os.environ.get("SURGE_OUT")
     priv = None if local else rel.priv
@@ -2374,6 +2644,25 @@ def main():
     put("patterns_pooled.csv.gz", gzip.compress(to_csv(POOLED_COLS, pool_rows), mtime=0), "research-04 surge study: pooled patterns")
     put("breakouts.csv", to_csv(BRK_COLS, brk_rows), "research-04 surge study: level breakouts")
     put("summary.md", mdb, "research-04 surge study: summary")
+    if r5.get("trades") is not None and r5.get("robust") is not None:   # r5 robustness outputs
+        r5["robust"]["generated_at"] = res["generated_at"]
+        put("robustness.json", isd.to_json(r5["robust"]), "research-04 surge study: robustness splits")
+        try:                                               # r5 review: a gzip/memory failure or an oversized file costs this file only
+            tz = trades_csv_gz(r5["trades"])
+        except Exception as e:
+            tz = None
+            log(f"::error::trades.csv.gz not built ({type(e).__name__}); the other files are written")
+        if tz is not None and len(tz) > TRADES_MAX_BYTES:
+            log(f"::error::trades.csv.gz is {len(tz) / 1e6:.1f} MB (cap {TRADES_MAX_BYTES / 1e6:.0f} MB): not written")
+            tz = None
+        if tz is None:
+            failed.append("trades.csv.gz")
+        else:
+            put("trades.csv.gz", tz, "research-04 surge study: trade list")
+            log(f"Trade list file {len(tz) / 1e6:.1f} MB.")
+    else:
+        failed += ["trades.csv.gz", "robustness.json"]
+        log(f"::error::trade list / robustness not written ({r5.get('error')}); the other files are written")
     log(f"Done: {res['stocks_prepared']} stocks, {len(res['variants'])} variants ({bad_v} failed), {len(pool_rows)} pooled rows, "
         f"{len(ps_rows)} per-stock rows; results.json {len(rj) / 1e6:.1f} MB; {N_OUT - len(failed)}/{N_OUT} files written. "
         f"Total {round(time.monotonic() - t0)} s")
