@@ -1,0 +1,72 @@
+name: Crash study (what came before every 10% fall)
+
+# Research-03 (scripts/crash_study.py): finds every >=10% fall of the Sensex (1997+) and Nifty 50 (2007+),
+# scores a pre-registered grid of indicators (Yahoo + FRED + Fed/GPR CSVs + the public daily archive for
+# breadth) before each fall, the family warning count, walk-forward / leave-one-episode-out checks, the
+# exit-and-rebuy trade in QUANTITY after charges and tax, and an event study of shocks (data/crash_study/events.csv).
+# Raw downloads are cached in the PRIVATE repo (analysis/crash_study/raw/); all outputs go to the PRIVATE repo
+# (analysis/crash_study/). Logs print counts only. Run by hand. Not financial advice.
+
+on:
+  workflow_dispatch:
+    inputs:
+      cache_only:
+        description: "Skip downloads and use the private raw cache (if Yahoo/FRED are failing)"
+        required: false
+        default: "false"
+        type: choice
+        options: ["false", "true"]
+      bases:
+        description: "Indices to study (comma separated): sensex, nifty"
+        required: false
+        default: "sensex,nifty"
+      events:
+        description: "Events file in this repo (date,event|name,category,india_specific,source_url|source)"
+        required: false
+        default: "data/crash_study/events.csv"
+      allow_partial:
+        description: "Analyse the bases that loaded even if a requested base index is missing or truncated (default: stop, write nothing)"
+        required: false
+        default: "false"
+        type: choice
+        options: ["false", "true"]
+      probe:
+        description: "Fetch-only probe: per-series counts and first/last dates, refresh the raw cache, no analysis"
+        required: false
+        default: "false"
+        type: choice
+        options: ["false", "true"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crash-study
+  cancel-in-progress: false
+
+jobs:
+  study:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - run: |
+          pip install --quiet yfinance pandas numpy xlrd
+          pip freeze | grep -iE '^(yfinance|pandas|numpy|xlrd|curl.cffi|requests)==' || true   # versions only, to pin after the first good run
+      - name: Run the study
+        env:
+          SECRETS_REPO_PAT: ${{ secrets.SECRETS_REPO_PAT }}
+          SECRETS_REPO: ${{ secrets.SECRETS_REPO }}
+          CRASH_CACHE_ONLY: ${{ github.event.inputs.cache_only == 'true' && '1' || '0' }}
+          CRASH_PROBE: ${{ github.event.inputs.probe == 'true' && '1' || '0' }}
+          CRASH_ALLOW_PARTIAL: ${{ github.event.inputs.allow_partial == 'true' && '1' || '0' }}
+          CRASH_FETCH_BUDGET_S: "1500"
+          CRASH_BASES: ${{ github.event.inputs.bases || 'sensex,nifty' }}
+          CRASH_EVENTS: ${{ github.event.inputs.events || 'data/crash_study/events.csv' }}
+          CRASH_BREADTH_DIRS: "data/backtest/raw_ohlc_hist,data/backtest/raw_ohlc"
+        run: python -u scripts/crash_study.py

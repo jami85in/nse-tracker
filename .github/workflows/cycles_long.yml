@@ -1,0 +1,69 @@
+name: Seasonal Cycles - long history (2015 on, deep analysis)
+
+# Builds daily bars for every NSE stock from the PRIVATE 1-minute archive (Feb 2015 on) and keeps them in the
+# private repo (release "daily-history", for deep analysis), then reruns the Cycles tab's own cycle code on that
+# longer history and writes statistics only to data/cycles_long.json for the dashboard's "Since 2015" view.
+# The Cycles tab's grades (data/cycles/, cycles.yml) are NOT changed by this workflow.
+# First run reads all ~147 archive files and may need two runs (it saves progress and resumes); later runs read
+# only new files. Logs print counts only; no prices or bars are written to this public repo.
+
+on:
+  schedule:
+    - cron: "47 5 * * 6"   # Saturday 11:17 IST, after cycles.yml (09:47 IST)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nse-cycles-long
+  cancel-in-progress: false
+
+jobs:
+  long:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - run: pip install --quiet pyarrow pandas numpy
+
+      - name: Daily bars from the 1-minute archive (private)
+        id: daily
+        env:
+          SECRETS_REPO_PAT: ${{ secrets.SECRETS_REPO_PAT }}
+          SECRETS_REPO: ${{ secrets.SECRETS_REPO }}
+          DAILY_BUILD_MIN: "280"
+        run: python -u scripts/minute_daily.py
+
+      - name: Cycles on the long history (statistics only)
+        if: ${{ steps.daily.outputs.complete == '1' }}
+        env:
+          SECRETS_REPO_PAT: ${{ secrets.SECRETS_REPO_PAT }}
+          SECRETS_REPO: ${{ secrets.SECRETS_REPO }}
+        run: |
+          git pull --quiet --ff-only origin main || true    # the newest data/cycles/summary.json (the build may take hours)
+          python -u scripts/cycles_long.py
+
+      - name: Commit data/cycles_long.json
+        if: ${{ steps.daily.outputs.complete == '1' }}
+        run: |
+          git config user.name "nse-tracker-bot"
+          git config user.email "actions@github.com"
+          git add data/cycles_long.json
+          git diff --staged --quiet && { echo "cycles_long.json unchanged."; exit 0; }
+          git commit -m "cycles-long: $(date -u +'%Y-%m-%d')"
+          for i in 1 2 3 4 5; do
+            git pull --rebase origin main && git push && exit 0
+            git rebase --abort 2>/dev/null || true
+            sleep $((i * 15))
+          done
+          echo "::error::push failed after 5 tries"; exit 1
+
+      - name: Not complete yet
+        if: ${{ steps.daily.outputs.complete != '1' }}
+        run: |
+          echo "::warning::The daily set is not complete yet (time budget or an unreadable file); data/cycles_long.json was not refreshed. Run this workflow again to continue."
+          if [ "${{ steps.daily.outputs.bad }}" != "0" ]; then echo "::error::${{ steps.daily.outputs.bad }} source file(s) could not be read"; exit 1; fi
