@@ -1501,7 +1501,8 @@ second-guess the math. Your job is ONLY to:
    meets the criteria (tighter BB + stronger stoch turn = HIGH)
 2. Write one concise 12-word reason per stock referencing the actual numbers.
    For BLAST stocks, reference the return_since_entry and holding_period_days
-   figures (e.g. "up 8.2% over 6 trading days since squeeze entry") since
+   figures (e.g. "up 8.2% over 6 days since squeeze entry"; holding_period_days
+   are calendar days, so never write "trading days") since
    that's the realized performance so far.
 3. Give an overall one-line market_mood (BULLISH/NEUTRAL/BEARISH) based on
    how many squeeze vs blast setups are present

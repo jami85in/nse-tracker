@@ -24,9 +24,14 @@ and the "text/babel" / size checks fail the build rather than ship it.
 
 index.html is generated: don't upload it by hand — edit app.src.html.
 
+It also writes version.json next to the output, {"build": "<BUILD_VERSION>"}: the page polls that tiny
+file to offer a reload when a newer build is live (a phone otherwise keeps running an old build for days).
+It is written only after index.html has been replaced, so it never names a build that isn't served.
+
 Usage: python scripts/build_dashboard.py [src] [out]   (defaults: app.src.html index.html)
 Needs node + npx (esbuild is fetched by npx, pinned below).
 """
+import json
 import os
 import re
 import subprocess
@@ -96,7 +101,10 @@ def main():
     tmp_out = out + ".tmp"
     open(tmp_out, "w", encoding="utf-8").write(page)
     os.replace(tmp_out, out)
-    print(f"Built {out} from {src}: build {ver.group(1)}, {len(html.encode()):,} -> {len(page.encode()):,} bytes")
+    vfile = os.path.join(os.path.dirname(out) or ".", "version.json")
+    open(vfile + ".tmp", "w", encoding="utf-8").write(json.dumps({"build": ver.group(1)}) + "\n")
+    os.replace(vfile + ".tmp", vfile)
+    print(f"Built {out} from {src}: build {ver.group(1)}, {len(html.encode()):,} -> {len(page.encode()):,} bytes; wrote {vfile}")
 
 
 if __name__ == "__main__":
