@@ -1,0 +1,52 @@
+name: Stock snapshot (last few sessions, 1-minute volume + daily indicators)
+
+# For a few stocks and their last N sessions up to an end date: price action, volume from the PRIVATE 1-minute
+# archive (vs the 20-session average, VWAP, bursts, breakout above the prior high) and daily context indicators
+# (scripts/stock_snapshot.py). Writes analysis/stock_snapshot/<end_date>.json and summary.md to the PRIVATE repo.
+# Logs print counts only. No Kite calls. Run by hand. If a needed file is missing (e.g. today's 1-minute file is
+# archived only after ~16:17 IST), everything available is still written and the job fails with a clear message.
+# Run after ~19:15 IST: today's Nifty 50 bar (Nifty %, relative strength) lands at ~19:11 IST (index_collect.yml).
+
+on:
+  workflow_dispatch:
+    inputs:
+      symbols:
+        description: "NSE symbols, comma or space separated"
+        required: false
+        default: "ABB,SCHAEFFLER"
+      end_date:
+        description: "Last session to include (YYYY-MM-DD). Empty = today (IST)"
+        required: false
+        default: ""
+      days:
+        description: "Number of sessions up to the end date (1-30)"
+        required: false
+        default: "6"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stock-snapshot
+  cancel-in-progress: false
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - run: pip install --quiet pyarrow pandas numpy
+      - name: Build the snapshot
+        env:
+          SECRETS_REPO_PAT: ${{ secrets.SECRETS_REPO_PAT }}
+          SECRETS_REPO: ${{ secrets.SECRETS_REPO }}
+          SNAP_SYMBOLS: ${{ github.event.inputs.symbols }}
+          SNAP_END: ${{ github.event.inputs.end_date }}
+          SNAP_DAYS: ${{ github.event.inputs.days }}
+        run: python -u scripts/stock_snapshot.py
