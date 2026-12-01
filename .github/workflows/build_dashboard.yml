@@ -35,12 +35,12 @@ jobs:
       - name: Compile app.src.html into index.html
         run: python scripts/build_dashboard.py app.src.html index.html
 
-      - name: Commit index.html
+      - name: Commit index.html and version.json
         run: |
           git config user.name "nse-tracker-bot"
           git config user.email "actions@github.com"
-          git add index.html
-          if git diff --staged --quiet; then echo "index.html unchanged."; exit 0; fi
+          git add index.html version.json
+          if git diff --staged --quiet; then echo "index.html and version.json unchanged."; exit 0; fi
           VER=$(grep -o 'BUILD_VERSION = "[^"]*"' index.html | head -1 | cut -d'"' -f2)
           git commit -q -m "dashboard: build ${VER}"
           for try in 1 2 3; do
