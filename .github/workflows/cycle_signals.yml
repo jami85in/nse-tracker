@@ -1,0 +1,60 @@
+name: Cycle signals (levels, volume profile, indicators for STRONG cycle stocks)
+
+# Nightly, after the daily OHLC refresh: scripts/cycle_signals.py builds, for every STRONG seasonal-cycle stock,
+# the levels for the next session (20/55/250-session highs, tested resistance, tight-base top), the indicators
+# (squeeze, RSI, EMAs, relative strength), recent volume and level breaks, the accumulation flag and a time-of-day
+# volume profile from the PRIVATE 1-minute archive and daily-kite volumes. Writes the PRIVATE file
+# market/cycle_signals.json, which the price loop's WATCH alerts (scripts/notify.py) and the dashboard's Cycles tab
+# read. No Kite calls; logs print counts only. A run that finds the file already built for the latest session
+# (with its 1-minute data and the same research-04 files) exits at once, so the extra starts below cost a minute.
+# Started when "NSE Daily OHLC Refresh" finishes (it runs after the minute archive); the schedules are backups,
+# often hours late on GitHub.
+
+on:
+  workflow_run:
+    workflows: ["NSE Daily OHLC Refresh"]
+    types: [completed]
+  schedule:
+    - cron: "41 15 * * 1-5"   # 21:11 IST, backup
+    - cron: "23 1 * * 2-6"    # 06:53 IST next morning, backup before the open
+  workflow_dispatch:
+    inputs:
+      end_date:
+        description: "Last session to use (YYYY-MM-DD). Empty = the latest in the daily bars"
+        required: false
+        default: ""
+      force:
+        description: "Rebuild even if today's file is already built"
+        required: false
+        default: "false"
+        type: choice
+        options: ["false", "true"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cycle-signals
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - run: pip install --quiet pyarrow pandas numpy
+      - name: Build market/cycle_signals.json (private)
+        env:
+          SECRETS_REPO_PAT: ${{ secrets.SECRETS_REPO_PAT }}
+          SECRETS_REPO: ${{ secrets.SECRETS_REPO }}
+          CS_END: ${{ github.event.inputs.end_date }}
+          CS_FORCE: ${{ github.event.inputs.force == 'true' && '1' || '0' }}
+          CS_WORK: ${{ runner.temp }}/cycle_signals
+          SNAP_WORK: ${{ runner.temp }}/cycle_signals
+        run: python -u scripts/cycle_signals.py
