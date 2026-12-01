@@ -1,0 +1,919 @@
+#!/usr/bin/env python3
+"""cycle_signals.py — level and volume breakout signals for the STRONG seasonal-cycle stocks.
+
+Two parts, one set of definitions:
+
+1. NIGHTLY (python scripts/cycle_signals.py; .github/workflows/cycle_signals.yml, after the daily OHLC refresh):
+   for EVERY STRONG stock in data/cycles/summary.json it writes the PRIVATE file market/cycle_signals.json
+   (Kite-derived volumes, so private; statistics only, no bars):
+     levels for the next session (prior-day high, prior 20/55/250-session highs, tested resistance, tight-base top)
+     and the last close's distance to each; Bollinger width and its 6-month percentile (squeeze), RSI14, EMA20/50
+     position, 5/20-session relative strength vs Nifty 50 (scripts/stock_snapshot.py does these); the last 3
+     sessions' volume vs their 20-session average (daily-kite volume where present, else 1-minute sums) with the day
+     return and close vs VWAP; the accumulation flag; level breaks of the last 10 sessions (gap or cross, held or
+     failed); the season status; and a time-of-day volume profile (median cumulative 1-minute volume at the end of
+     each 15-minute bucket over the last 20 sessions, closing-auction aware); plus research-04 stats when present.
+   A missing input does not stop the run: what can be computed is written, data_status says what is missing.
+
+2. INTRADAY (live_alerts(), called by scripts/notify.py every price-loop round): for the alert universe (STRONG
+   stocks in their buy window or season: the month before the buy month through the sell month) the FIRST crossing
+   today of the 20-day, 55-day and 52-week highs and tested resistance (a gap open counts at the open), volume running
+   >= 3x the stock's profile for the time of day, and "level + 2x volume". notify.py sends at most one ntfy alert per
+   stock per signal per day (its private state file) and one ping per stock per round. Levels come from the public
+   daily bars in the checkout (data/backtest/raw_ohlc, split/bonus-adjusted as cycles.py); the day's open/high/volume
+   from the same Kite quote call as the prices (scripts/prices_kite.py writes them to a runner-local file, never to
+   the repo), so this adds no Kite requests. Today's signals and volume pace go to the PRIVATE file
+   market/cycle_signals_today.json for the dashboard's Cycles tab.
+
+Definitions (fixed)
+  * Levels use sessions BEFORE the day only, on cycles.py-adjusted bars. 20/55/52-week high = highest high of the prior
+    20 / 55 / 250 sessions (needs that many). Tested resistance = the lowest prior-60-session high that was touched
+    (another session's high within 1%) on 2+ sessions at least 5 sessions apart, with no close above it in those 60
+    sessions and above the previous close (research-04 RES). Tight-base top = prior 10-session high when that
+    10-session range <= 1.5x ATR14 (Wilder, research-04 BASE). Prior-day high is shown, not alerted.
+  * A break = today's high above the level; gap = today's open above it.
+  * Volume pace = today's cumulative volume (Kite quote) / the profile's expected cumulative volume at that time
+    (linear between 15-minute bucket ends); no verdict in the first 15 minutes, nor after the stock's continuous
+    trading ends (F&O stocks: 15:15 from 3 Aug to 4 Dec 2026, scripts/market_session.py). Profile buckets use only
+    sessions whose continuous trading reached the bucket's end, and need 10 such sessions. Kite's day volume also
+    holds the pre-open trades, which the 1-minute candles may not: the pace reads slightly high early in the day.
+  * Accumulation = any of the last 3 sessions with volume >= 3x its 20-session average, |day return| < 1% and the
+    close above the day's VWAP (1-minute data).
+  * A recent break is the first session of a run of sessions above that level; held = closed above it that day and on
+    every session since; failed = a close back below.
+  * Season: buy window = the month before the buy month, the buy month and the first 10 days after (research-04);
+    in season = after that to the month before the sell month; sell month; else out of season (panel, no alerts).
+  * research-04 (PRIVATE analysis/research-04/per_stock.csv[.gz], breakouts.csv): decision B (enter after the first
+    cross of the level), +5% target / -3% stop within 5 sessions, min 8 trades, refitS > refit > tab seasons.
+    Shown only when present; until then alerts and the panel say "untested".
+
+Alert texts carry no quantity or cost. Logs print counts only (no symbols, prices or volumes).
+Env: SECRETS_REPO_PAT, SECRETS_REPO, CS_WORK (default /tmp/cycle_signals), CS_DATA (default data), CS_END (YYYY-MM-DD).
+Local test: python scripts/cycle_signals.py --local <minute dir> <data dir> <out dir> [prev json|-] [research dir|-]
+"""
+import csv, datetime as dt, gzip, io, json, math, os, sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
+OUT_PATH = "market/cycle_signals.json"
+TODAY_PATH = "market/cycle_signals_today.json"
+R04_DIR = "analysis/research-04"
+MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+ALERT_LEVELS = ("h52w", "h55", "res", "h20")          # most significant first
+ALL_LEVELS = ("pdh", "h20", "h55", "h52w", "res", "base")
+BREAK_LEVELS = ("h20", "h55", "h52w", "res", "base")
+LEVEL_NAME = {"pdh": "prior-day high", "h20": "20-day high", "h55": "55-day high", "h52w": "52-week high",
+              "res": "tested resistance", "base": "tight-base top"}
+LEVEL_WIN = {"h20": 20, "h55": 55, "h52w": 250}
+RES_WIN, RES_TOL, RES_SEP = 60, 0.01, 5
+BASE_WIN, BASE_ATR_X, ATR_N = 10, 1.5, 14
+BUCKET, NB = 15, 25                                   # 25 buckets of 15 minutes, 09:15-15:30
+PROFILE_N, PROFILE_MIN = 20, 10
+PACE_X, COMBO_X, PACE_FROM_MIN = 3.0, 2.0, 15
+ACC_X, ACC_RET = 3.0, 1.0
+PREV_TOL = 0.003                                      # last daily close vs Kite's previous close
+BREAK_DAYS = 10
+R04_LEVEL = {"h20": "H20", "h55": "H55", "h52w": "52W", "res": "RES"}
+R04_SRC = ("refitS", "refit", "tab")
+R04_EXIT, R04_MIN = "T5S3", "8"
+SIGNALS = ALERT_LEVELS + ("vol", "combo")
+WORK = os.environ.get("CS_WORK", "/tmp/cycle_signals")
+DATA = os.environ.get("CS_DATA", "data")
+RECORD_EVERY = 600                                    # seconds between pace-only writes of the today file
+
+
+def _num(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+
+
+def rnd(x, n=2):
+    return round(float(x), n) + 0.0 if _num(x) else None
+
+
+def rupees(v):
+    return f"₹{v:,.2f}" if v < 1000 else f"₹{v:,.0f}" if v >= 10000 else f"₹{v:,.1f}"
+
+
+# ── season ───────────────────────────────────────────────────────────────────
+def season(s, day):
+    """{status, window, label} of a summary row on `day`; None if its entry/hold are unusable.
+    status: buy_window | in_season | sell_month | out; window: "W" (buy window) / "S" (season) / None."""
+    e, hold = s.get("entry"), s.get("hold")
+    if not isinstance(e, int) or isinstance(e, bool) or not 1 <= e <= 12 or not isinstance(hold, int) or hold < 1:
+        return None
+    x = s.get("exit") if isinstance(s.get("exit"), int) and 1 <= s.get("exit") <= 12 else (e - 1 + hold) % 12 + 1
+    span = f"{MONTHS[e - 1]}–{MONTHS[x - 1]}"
+    since = (day.month - e) % 12
+    if since == 11 or since == 0 or (since == 1 and day.day <= 10):
+        return {"status": "buy_window", "window": "W", "label": f"in buy window ({span})"}
+    if since < hold:
+        return {"status": "in_season", "window": "S", "label": f"in season ({span})"}
+    if since == hold:
+        return {"status": "sell_month", "window": "S", "label": f"in its sell month ({span})"}
+    return {"status": "out", "window": None, "label": f"out of season (buy window {MONTHS[(e - 2) % 12]}–{MONTHS[e - 1]})"}
+
+
+def strong_rows(summary):
+    return [s for s in (summary or []) if isinstance(s, dict) and s.get("grade") == "STRONG"
+            and isinstance(s.get("symbol"), str) and s["symbol"]]
+
+
+def universe(summary, day):
+    """STRONG stocks that get alerts on `day`: buy window, in season or sell month."""
+    out = []
+    for s in strong_rows(summary):
+        se = season(s, day)
+        if se and se["status"] != "out":
+            out.append(s["symbol"])
+    return out
+
+
+# ── daily bars and levels (pure Python: the price loop has no numpy) ─────────
+CA_DATES = {}                 # symbol -> split/bonus ex-dates found by daily_bars (1-minute volumes are not adjusted)
+
+
+def daily_bars(sym, data_dir=None):
+    """Public daily bars of a symbol, cycles.py-cleaned and split/bonus-adjusted; [] if missing."""
+    import cycles as C
+    raw = C.load_json(os.path.join(data_dir or DATA, "backtest", "raw_ohlc", f"{sym}.json"), []) or []
+    bars = C.clean_bars(raw)
+    if not bars:
+        return []
+    bars, ev, _ = C.adjust_corporate_actions(bars, sym)
+    CA_DATES[sym] = [e["date"] for e in ev]
+    return bars
+
+
+def _atr_last(bars, n=ATR_N):
+    """Wilder-style ATR (ewm alpha 1/n, seeded with the first true range, as research-04) at the last bar."""
+    a = None
+    for i, b in enumerate(bars):
+        tr = b["h"] - b["l"] if i == 0 else max(b["h"] - b["l"], abs(b["h"] - bars[i - 1]["c"]), abs(b["l"] - bars[i - 1]["c"]))
+        a = tr if a is None else a + (tr - a) / n
+    return a
+
+
+def levels(bars):
+    """Levels for the session after `bars` (all bars are before it). Missing ones are None."""
+    out = {k: None for k in ALL_LEVELS}
+    if not bars:
+        return out
+    out["pdh"] = bars[-1]["h"]
+    for k, w in LEVEL_WIN.items():
+        if len(bars) >= w:
+            out[k] = max(b["h"] for b in bars[-w:])
+    if len(bars) >= RES_WIN:
+        win = bars[-RES_WIN:]
+        H = [b["h"] for b in win]
+        cmax = max(b["c"] for b in win)
+        pc = bars[-1]["c"]
+        best = None
+        for hj in H:
+            if hj < cmax or hj <= pc or (best is not None and hj >= best):
+                continue
+            near = [k for k, hk in enumerate(H) if abs(hk / hj - 1) <= RES_TOL]
+            if len(near) >= 2 and near[-1] - near[0] >= RES_SEP:
+                best = hj
+        out["res"] = best
+    if len(bars) > ATR_N + 1 and len(bars) >= BASE_WIN:
+        w = bars[-BASE_WIN:]
+        top, bot = max(b["h"] for b in w), min(b["l"] for b in w)
+        atr = _atr_last(bars)
+        if atr and top - bot <= BASE_ATR_X * atr:
+            out["base"] = top
+    return out
+
+
+def recent_breaks(bars, n=BREAK_DAYS):
+    """Level breaks of the last n sessions of `bars` (oldest first): the first session of each run above a level."""
+    out = []
+    if len(bars) < 2:
+        return out
+    start = max(1, len(bars) - n)
+    lv_prev = levels(bars[:start - 1]) if start >= 2 else {k: None for k in ALL_LEVELS}
+    for i in range(start, len(bars)):
+        lv = levels(bars[:i])
+        b = bars[i]
+        for k in BREAK_LEVELS:
+            L = lv.get(k)
+            if L is None or not b["h"] > L:
+                continue
+            Lp = lv_prev.get(k)
+            if Lp is not None and bars[i - 1]["h"] > Lp:
+                continue                                  # a continuation of yesterday's break
+            later = [x["c"] for x in bars[i:]]
+            held = all(c > L for c in later)
+            out.append({"date": b["date"], "level": k, "price": rnd(L), "style": "gap" if b["o"] > L else "cross",
+                        "close_above": bool(b["c"] > L), "held": held,
+                        "status": "held" if held else ("failed the same day" if not b["c"] > L else "failed later")})
+        lv_prev = lv
+    return out
+
+
+def dist_pct(level, price):
+    return rnd((level / price - 1) * 100, 2) if _num(level) and _num(price) and price > 0 else None
+
+
+# ── volume profile and pace ──────────────────────────────────────────────────
+def _minute_index(day, t):
+    import market_session as M
+    s = M.session(day)
+    return int(round((t - s[0]).total_seconds() / 60)) if s else None
+
+
+def pace_expected(cum, minutes):
+    """Expected cumulative volume `minutes` after the open from 25 bucket-end values (None where unknown)."""
+    if not cum or len(cum) != NB or minutes is None:
+        return None
+    e = max(0.0, min(float(minutes), NB * BUCKET))
+    b = int(e // BUCKET)
+    if b >= NB:
+        return cum[-1] if _num(cum[-1]) else None
+    lo = 0.0 if b == 0 else cum[b - 1]
+    hi = cum[b]
+    if not _num(lo) or not _num(hi):
+        return None
+    return lo + (hi - lo) * (e - b * BUCKET) / BUCKET
+
+
+def pace_now(profile, volume, now, fo):
+    """Today's volume pace (x the profile at this time), or None (no profile / volume, too early, or after the stock's
+    continuous trading)."""
+    import market_session as M
+    if not profile or not _num(volume) or volume < 0:
+        return None
+    day = now.date()
+    s = M.session(day)
+    if not s:
+        return None
+    end = M.continuous_end(day, bool(fo))
+    if now > end:
+        return None
+    e = (now - s[0]).total_seconds() / 60
+    if e < PACE_FROM_MIN:
+        return None
+    exp = pace_expected(profile.get("cum"), e)
+    if not exp or exp <= 0:
+        return None
+    return volume / exp
+
+
+# ── research-04 stats ────────────────────────────────────────────────────────
+def _f(x):
+    try:
+        v = float(x)
+        return v if math.isfinite(v) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def r04_seasons(summary_doc):
+    """{symbol: (entry, hold)} of the STRONG rows, as research-04 writes season_entry / season_hold."""
+    return {s["symbol"]: (str(s.get("entry")), str(s.get("hold"))) for s in strong_rows((summary_doc or {}).get("stocks"))}
+
+
+def load_research(get_bytes, seasons=None):
+    """research-04 per-stock and pooled breakout stats, or None when neither file exists.
+    get_bytes(relative path) -> bytes or None. Returns {"files": [...], "per_stock": {sym: {sig: {win: stats}}},
+    "pooled": {sig: {win: stats}}}."""
+    files, per, pooled = [], {}, {}
+    raw = None
+    for name in ("per_stock.csv", "per_stock.csv.gz"):
+        try:
+            raw = get_bytes(f"{R04_DIR}/{name}")
+        except Exception:
+            raw = None
+        if raw:
+            if name.endswith(".gz") or raw[:2] == b"\x1f\x8b":
+                raw = gzip.decompress(raw)
+            files.append(name)
+            break
+    inv = {v: k for k, v in R04_LEVEL.items()}
+    if raw:
+        best = {}
+        for row in csv.DictReader(io.StringIO(raw.decode("utf-8", "replace"))):
+            parts = (row.get("variant") or "").split("|")
+            if len(parts) != 4 or parts[3] != R04_EXIT or str(row.get("min_trades", "")).strip() != R04_MIN:
+                continue
+            src, win, dec = parts[0], parts[1], parts[2]
+            if src not in R04_SRC or win not in ("W", "S") or not dec.startswith("B-") or dec[2:] not in inv:
+                continue
+            sym, sig = (row.get("symbol") or "").strip(), inv[dec[2:]]
+            isn, oon = _f(row.get("is_n")) or 0, _f(row.get("oos_n")) or 0
+            if not sym or not (row.get("pick") or "").strip() or isn + oon <= 0:
+                continue
+            if seasons is not None and (str(row.get("season_entry") or "").strip(),
+                                        str(row.get("season_hold") or "").strip()) != seasons.get(sym):
+                continue                                  # another season's window: not this stock's buy window / season
+            k = (sym, sig, win)
+            rank = R04_SRC.index(src)
+            if k in best and best[k] <= rank:
+                continue
+            best[k] = rank
+            isw, oow = _f(row.get("is_win")) or 0, _f(row.get("oos_win")) or 0
+            isr, oor = _f(row.get("is_net_pct")), _f(row.get("oos_net_pct"))
+            n = int(round(isn + oon))
+            nets = [(v, m) for v, m in ((isr, isn), (oor, oon)) if v is not None and m]
+            per.setdefault(sym, {}).setdefault(sig, {})[win] = {
+                "source": src, "pick": row["pick"].strip(), "n": n, "won": int(round(isw * isn + oow * oon)),
+                "net_pct": rnd(sum(v * m for v, m in nets) / sum(m for _, m in nets), 2) if nets else None,
+                "oos_n": int(round(oon)), "oos_won": int(round(oow * oon)), "oos_net_pct": rnd(oor, 2),
+                "held_oos": str(row.get("held", "")).strip().lower() == "true"}
+    try:
+        braw = get_bytes(f"{R04_DIR}/breakouts.csv")
+    except Exception:
+        braw = None
+    if braw:
+        files.append("breakouts.csv")
+        best = {}
+        for row in csv.DictReader(io.StringIO(braw.decode("utf-8", "replace"))):
+            sw = (row.get("season_window") or "").split("|")
+            if len(sw) != 2 or sw[0] not in R04_SRC or sw[1] not in ("W", "S") or row.get("level") not in inv:
+                continue
+            if (row.get("group") or "") != "all" or (row.get("period") or "").lower() != "oos":
+                continue
+            sig, win, rank = inv[row["level"]], sw[1], R04_SRC.index(sw[0])
+            if best.get((sig, win), 99) <= rank:
+                continue
+            best[(sig, win)] = rank
+            n = _f(row.get("n"))
+            pooled.setdefault(sig, {})[win] = {
+                "source": sw[0], "n": int(n) if n else 0, "win": rnd(_f(row.get("win")), 3),
+                "net_pct": rnd(_f(row.get("net_pct")), 2), "stocks": int(_f(row.get("stocks")) or 0),
+                "beats_random": str(row.get("beats_random", "")).strip().lower() == "true"}
+    if not files:
+        return None
+    return {"files": files, "per_stock": per, "pooled": pooled}
+
+
+def research_line(st, sig, window):
+    """One alert line from a stock's research block, or None."""
+    r = (((st or {}).get("research") or {}).get(sig) or {}).get(window)
+    if not r or not r.get("n"):
+        return None
+    where = "buy-window" if window == "W" else "in-season"
+    what = LEVEL_NAME.get(sig, sig).replace(" ", "-")
+    rule = "" if r.get("pick") in (None, "", "ALL") else f" with {r['pick']}"
+    s = f"past {where} {what} breaks{rule}: {r['n']}, won {r['won']} (+5% before −3%)"
+    if r.get("oos_n"):
+        s += f"; since 2023: {r['oos_n']}, won {r['oos_won']}"
+    return s
+
+
+# ── intraday: alerts ─────────────────────────────────────────────────────────
+INFO = {}                     # alert key -> details, for merge_round() (same process as live_alerts)
+LOCAL_TODAY = os.path.join(os.environ.get("RUNNER_TEMP") or "/tmp", "cycle-signals-today.json")
+QUOTES_FILE = os.path.join(os.environ.get("RUNNER_TEMP") or "/tmp", "nse-live-quotes.json")
+
+
+def _prev_session(day):
+    import market_session as M
+    d = day - dt.timedelta(days=1)
+    for _ in range(15):
+        if d.weekday() < 5 and d.isoformat() not in M.HOLIDAYS:
+            return d
+        d -= dt.timedelta(days=1)
+    return None
+
+
+def read_quotes(updated_at, path=None):
+    """Today's open/high/volume per symbol from prices_kite.py's runner-local file, only if it belongs to the same
+    price round as prices_live.json; {} otherwise."""
+    try:
+        q = json.load(open(path or QUOTES_FILE))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(q, dict) or q.get("updated_at") != updated_at or not isinstance(q.get("q"), dict):
+        return {}
+    return q["q"]
+
+
+def live_signals(summary, live, quotes, nightly, now, data_dir=None, bars_fn=None):
+    """Detections for this round: ({symbol: [signal dict]}, {symbol: live dict}, status counts).
+    Only regular sessions; levels need the daily history up to the previous session at Kite's previous close."""
+    import market_session as M
+    day = now.date()
+    s_ = M.session(day)
+    st = {"universe": 0, "priced": 0, "levels_ok": 0, "levels_stale": 0, "profiles": 0, "quotes": 0}
+    if not s_ or s_[2] != "regular session":
+        return {}, {}, st
+    prices, prev = live.get("prices") or {}, live.get("prev_close") or {}
+    upd = str(live.get("updated_at") or "")
+    at = upd[11:16] or now.strftime("%H:%M")
+    want = _prev_session(day)
+    nst = (nightly or {}).get("stocks") or {}
+    bars_fn = bars_fn or (lambda sym: daily_bars(sym, data_dir))
+    found, livemap = {}, {}
+    for s in strong_rows(summary):
+        sym = s["symbol"]
+        se = season(s, day)
+        if not se:
+            continue
+        p = prices.get(sym)
+        q = quotes.get(sym) if isinstance(quotes, dict) else None
+        ns = nst.get(sym) or {}
+        fo = ns.get("fo")
+        vol = q.get("volume") if isinstance(q, dict) else None
+        pace = pace_now(ns.get("profile"), vol, now, fo)
+        if _num(p):
+            livemap[sym] = {"price": p, "pace": rnd(pace, 2), "at": at}
+        if se["status"] == "out":
+            continue
+        st["universe"] += 1
+        if not _num(p) or p <= 0:
+            continue
+        st["priced"] += 1
+        st["quotes"] += 1 if q else 0
+        st["profiles"] += 1 if ns.get("profile") else 0
+        if now > M.continuous_end(day, bool(fo)):
+            continue                                       # auction / after the close: nothing new to call
+        sigs = []
+        try:
+            bars = [b for b in bars_fn(sym) if b["date"] < day.isoformat()]
+        except Exception:
+            bars = []
+        pc = prev.get(sym)
+        lv = None
+        if bars and want and bars[-1]["date"] >= want.isoformat() and _num(pc) and pc > 0 \
+                and abs(bars[-1]["c"] / pc - 1) <= PREV_TOL:
+            lv = levels(bars)
+            st["levels_ok"] += 1
+        else:
+            st["levels_stale"] += 1
+            if bars and want and bars[-1]["date"] >= want.isoformat() and _num(pc) and pc > 0 \
+                    and abs(bars[-1]["c"] / pc - 1) > 0.15:
+                pace = None                                # a split/bonus today: no volume verdict on old share counts
+        hi = max(p, q["high"]) if isinstance(q, dict) and _num(q.get("high")) else p
+        op = q.get("open") if isinstance(q, dict) and _num(q.get("open")) and q["open"] > 0 else None
+        broke = []
+        for k in ALERT_LEVELS:
+            L = (lv or {}).get(k)
+            if _num(L) and hi > L:
+                gap = op is not None and op > L
+                broke.append(k)
+                sigs.append({"signal": k, "level": rnd(L), "gap": gap, "at": "open" if gap else at})
+        if pace is not None and pace >= PACE_X:
+            sigs.append({"signal": "vol", "at": at})
+        if broke and pace is not None and pace >= COMBO_X:
+            sigs.append({"signal": "combo", "at": at, "levels": broke})
+        if sigs:
+            for x in sigs:
+                x.update({"price": p, "pace": rnd(pace, 2)})
+            found[sym] = sigs
+            livemap[sym]["levels"] = {k: rnd(v) for k, v in (lv or {}).items() if v is not None}
+    return found, livemap, st
+
+
+def _alert_texts(sym, sigs, ctx):
+    """(title, body) for one stock's signals of this round (one or several)."""
+    se, ns, p, at = ctx["season"], ctx["nightly"], ctx["price"], ctx["at"]
+    pace = next((x.get("pace") for x in sigs if x.get("pace") is not None), None)
+    lv = [x for x in sigs if x["signal"] in ALERT_LEVELS]
+    lv.sort(key=lambda x: ALERT_LEVELS.index(x["signal"]))
+    kinds = {x["signal"] for x in sigs}
+    stats = [research_line(ns, x["signal"], se["window"]) for x in lv]
+    stats = [x for x in stats if x]
+    tested = bool(lv) and len(stats) == len(lv) and "vol" not in kinds and all(
+        ((((ns or {}).get("research") or {}).get(x["signal"]) or {}).get(se["window"]) or {}).get("pick") == "ALL" for x in lv)
+    tag = "WATCH" if tested else "WATCH (untested)"
+    parts = []
+    if lv:
+        groups = []                                    # levels at the same price are named together
+        for x in lv:
+            if groups and abs(groups[-1][1] - x["level"]) < 1e-6:
+                groups[-1][0].append(LEVEL_NAME[x["signal"]])
+            else:
+                groups.append(([LEVEL_NAME[x["signal"]]], x["level"]))
+        names = [(" and ".join(g[0]) if len(g[0]) > 1 else g[0][0]) + f" {rupees(g[1])}" for g in groups]
+        joined = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+        gap_all = all(x["gap"] for x in lv)
+        parts.append(f"{sym} {'opened above' if gap_all else 'broke'} its {joined}" + (" (gap)" if gap_all else f" at {at}"))
+        first = lv[0]
+        rel = (p / first["level"] - 1) * 100
+        now_txt = (f"now {rupees(p)} ({rel:+.1f}% vs the {LEVEL_NAME[first['signal']]})" if p > first["level"]
+                   else f"back below it now at {rupees(p)}")
+    else:
+        parts.append(f"{sym} volume running {pace:.1f}x normal for this time ({at})")
+        now_txt = None
+    if lv and pace is not None:
+        parts.append(f"volume {pace:.1f}x normal for this time")
+    elif lv and "combo" in kinds:
+        pass
+    parts.append(se["label"])
+    if (ctx.get("wf_worked") is False):
+        parts.append("✗ failed its latest cycle test")
+    body = f"{tag} · " + " · ".join(parts) + "."
+    if now_txt:
+        body += f" {now_txt[0].upper() + now_txt[1:]}."
+    if "combo" in kinds and not lv:
+        body = (f"{tag} · {sym} volume now {pace:.1f}x normal for this time ({at}) after breaking a level earlier today "
+                f"({', '.join(LEVEL_NAME[k] for k in next(x for x in sigs if x['signal'] == 'combo')['levels'])}) · "
+                f"{se['label']}.")
+    if stats:
+        body += " " + "; ".join(s_[0].upper() + s_[1:] for s_ in stats) + "."
+    body += " Not a buy signal on its own."
+    if lv:
+        extra = f" (+{len(lv) - 1} more)" if len(lv) > 1 else ""
+        hot = " + volume" if pace is not None and pace >= COMBO_X else ""
+        title = f"👀 {sym} {'opened above' if all(x['gap'] for x in lv) else 'broke'} its {LEVEL_NAME[lv[0]['signal']]}{extra}{hot} · {tag.replace(' (untested)', ', untested')}"
+    elif "vol" in kinds:
+        title = f"👀 {sym} volume {pace:.1f}x normal · {tag.replace(' (untested)', ', untested')}"
+    else:
+        title = f"👀 {sym} level + volume {pace:.1f}x · {tag.replace(' (untested)', ', untested')}"
+    return title, body
+
+
+def live_alerts(summary, live, nightly, now, quotes=None, data_dir=None, bars_fn=None):
+    """notify.py entry point: ([(key, title, body, priority, tags)], detections, livemap, status).
+    One alert per stock and signal; notify.py drops those already sent today and merge_round() joins one stock's
+    new ones into a single ping."""
+    if quotes is None:
+        quotes = read_quotes(str(live.get("updated_at") or ""))
+    found, livemap, st = live_signals(summary, live, quotes, nightly, now, data_dir, bars_fn)
+    rows = {s["symbol"]: s for s in strong_rows(summary)}
+    nst = (nightly or {}).get("stocks") or {}
+    at = str(live.get("updated_at") or "")[11:16] or now.strftime("%H:%M")
+    out = []
+    INFO.clear()
+    for sym, sigs in found.items():
+        ctx = {"season": season(rows[sym], now.date()), "nightly": nst.get(sym) or {}, "price": sigs[0]["price"],
+               "at": at, "wf_worked": rows[sym].get("wf_worked")}
+        for x in sigs:
+            key = f"sig:{sym}:{x['signal']}"
+            INFO[key] = (sym, x, ctx)
+            title, body = _alert_texts(sym, [x], ctx)
+            out.append((key, title, body, 3, "eyes"))
+    return out, found, livemap, st
+
+
+def merge_round(new):
+    """One ping per stock per round: a stock's new sig:* alerts become one alert whose key lists them; returns
+    (alerts, {merged key: member keys}) for notify.py's delivered-members bookkeeping."""
+    by = {}
+    for a in new:
+        if a[0].startswith("sig:") and a[0] in INFO:
+            by.setdefault(INFO[a[0]][0], []).append(a)
+    members, first = {}, {}
+    for sym, group in by.items():
+        if len(group) < 2:
+            continue
+        sigs = [INFO[a[0]][1] for a in group]
+        ctx = INFO[group[0][0]][2]
+        title, body = _alert_texts(sym, sigs, ctx)
+        key = f"sig:{sym}:" + "+".join(x["signal"] for x in sigs)
+        members[key] = [a[0] for a in group]
+        first[group[0][0]] = (key, title, body, 3, "eyes")
+    gone = {k for v in members.values() for k in v}
+    out = []
+    for a in new:                                    # the merged alert takes its first member's place
+        if a[0] in first:
+            out.append(first[a[0]])
+        elif a[0] not in gone:
+            out.append(a)
+    return out, members
+
+
+# ── intraday: today's record (private) ───────────────────────────────────────
+def _merge_today(old, today, found, livemap, st, now):
+    doc = old if isinstance(old, dict) and old.get("date") == today else {"date": today, "signals": [], "live": {}}
+    have = {(x.get("symbol"), x.get("signal")) for x in doc.get("signals") or [] if isinstance(x, dict)}
+    sigs = [x for x in doc.get("signals") or [] if isinstance(x, dict)]
+    for sym, lst in found.items():
+        for x in lst:
+            if (sym, x["signal"]) not in have:
+                sigs.append(dict(x, symbol=sym, first_seen=now.strftime("%H:%M")))
+                have.add((sym, x["signal"]))
+    doc["signals"] = sigs
+    lv = doc.get("live") if isinstance(doc.get("live"), dict) else {}
+    lv.update(livemap)
+    doc["live"] = lv
+    doc["status"] = st
+    doc["updated_at"] = now.strftime("%Y-%m-%d %H:%M IST")
+    doc["note"] = ("WATCH signals, untested until research-04 stats exist; not buy signals. pace = today's volume / the "
+                   "stock's usual volume by this time of day.")
+    return doc
+
+
+def record_today(priv, found, livemap, st, now):
+    """Keep today's detections (first-seen times) on the runner and in the private repo: written when a new signal
+    appears, else at most every RECORD_EVERY seconds. Never raises."""
+    today = now.date().isoformat()
+    try:
+        loc = json.load(open(LOCAL_TODAY))
+    except (OSError, ValueError):
+        loc = {}
+    if not isinstance(loc, dict) or loc.get("date") != today:
+        loc = {"date": today, "signals": [], "live": {}, "_written": 0}
+    n0 = len(loc.get("signals") or [])
+    loc = _merge_today(loc, today, found, livemap, st, now)
+    new_sig = len(loc["signals"]) > n0
+    due = new_sig or now.timestamp() - float(loc.get("_written") or 0) >= RECORD_EVERY
+    wrote = False
+    if due and priv is not None and getattr(priv, "ok", False):
+        try:
+            old, sha = priv.get_json(TODAY_PATH, None)
+            doc = _merge_today(old if isinstance(old, dict) else None, today, {}, {}, st, now)
+            have = {(x.get("symbol"), x.get("signal")) for x in doc["signals"]}
+            doc["signals"] += [x for x in loc["signals"] if (x.get("symbol"), x.get("signal")) not in have]
+            doc["live"].update(loc.get("live") or {})
+            priv.put_json(TODAY_PATH, doc, f"cycle signals {today}", sha, retries=1)
+            loc["signals"] = doc["signals"]
+            loc["_written"] = now.timestamp()
+            wrote = True
+        except Exception as e:
+            print(f"::warning::cycle signals record not saved ({type(e).__name__})")
+    try:
+        with open(LOCAL_TODAY + ".tmp", "w") as f:
+            json.dump(loc, f)
+        os.replace(LOCAL_TODAY + ".tmp", LOCAL_TODAY)
+    except OSError:
+        pass
+    return wrote
+
+
+NIGHTLY_CACHE = os.path.join(os.environ.get("RUNNER_TEMP") or "/tmp", "cycle-signals-nightly.json")
+
+
+def nightly_doc(priv, now, max_age=1800):
+    """The nightly market/cycle_signals.json, cached on the runner for max_age seconds; None if unavailable."""
+    try:
+        c = json.load(open(NIGHTLY_CACHE))
+        if now.timestamp() - float(c.get("_fetched", 0)) < max_age and c.get("_day") == now.date().isoformat():
+            return c.get("doc")
+    except (OSError, ValueError, AttributeError):
+        pass
+    doc, box = None, {}
+
+    def _get():
+        try:
+            box["doc"] = priv.get_json(OUT_PATH, None)[0]
+        except Exception as e:
+            box["err"] = type(e).__name__
+    import threading   # a time limit: this read comes before the round's alerts are sent (review: live)
+    th = threading.Thread(target=_get, daemon=True)
+    th.start()
+    th.join(20)
+    if "doc" in box:
+        doc = box["doc"]
+    else:
+        print(f"::warning::cycle signals file not readable ({box.get('err', 'no answer in 20 s')})")
+    if not isinstance(doc, dict):
+        doc = None
+    try:
+        with open(NIGHTLY_CACHE, "w") as f:
+            json.dump({"_fetched": now.timestamp(), "_day": now.date().isoformat(), "doc": doc}, f)
+    except OSError:
+        pass
+    return doc
+
+
+# ── nightly build ────────────────────────────────────────────────────────────
+def profile_from_minutes(days, fo):
+    """days: [(date, cleaned minute day)] newest last. -> {cum: 25 values or None, sessions, fo}."""
+    import numpy as np
+    import market_session as M
+    cols = [[] for _ in range(NB)]
+    used = 0
+    for d, A in days[-PROFILE_N:]:
+        day = dt.date.fromisoformat(d)
+        s = M.session(day)
+        if not s or s[2] != "regular session" or A is None or A.get("n", 0) < 60 or A.get("last") is None:
+            continue
+        end_i = _minute_index(day, M.continuous_end(day, bool(fo)))
+        if end_i is None or A["last"] < end_i - 16:
+            continue                                       # stopped trading well before its close: incomplete
+        cs = np.cumsum(np.asarray(A["volume"], float))
+        used += 1
+        for b in range(NB):
+            if BUCKET * (b + 1) <= end_i:
+                cols[b].append(float(cs[BUCKET * (b + 1) - 1]))
+    cum = [rnd(float(np.median(c)), 0) if len(c) >= PROFILE_MIN else None for c in cols]
+    return {"cum": cum, "sessions": used, "bucket_min": BUCKET} if any(v is not None for v in cum) else None
+
+
+def detect_fo(days, prev_fo=None):
+    """F&O-eligible? From closing-auction days (3 Aug - 4 Dec 2026): the last candle 15:14 on most of them. Falls back
+    to the previous file's flag when the window has fewer than 3 such days."""
+    import market_session as M
+    a = b = 0
+    for d, A in days:
+        day = dt.date.fromisoformat(d)
+        e_fo, e_all = M.continuous_end(day, True), M.continuous_end(day, False)
+        if not e_fo or not e_all or e_fo >= e_all or not A or A.get("n", 0) < 60 or A.get("last") is None:
+            continue
+        i = _minute_index(day, e_fo) - 1
+        if A["last"] == i:
+            a += 1
+        elif A["last"] >= i + 6:
+            b += 1
+    if a + b >= 3:
+        return a > b
+    return prev_fo if isinstance(prev_fo, bool) else None
+
+
+def build_stock(sym, row, as_of, public, nifty, minutes, dh, dk, bars, prev, research, next_day):
+    import stock_snapshot as SS
+    status = {}
+    rep = SS.analyse_symbol(sym, as_of, 3, public, nifty, minutes, dh, status, dk)
+    out = {"symbol": sym, "grade": row.get("grade"), "entry": row.get("entry"), "exit": row.get("exit"),
+           "hold": row.get("hold"), "wf_worked": row.get("wf_worked"),
+           "notes": [x["text"][:200] for x in status.get(sym, [])][:6]}
+    se = season(row, next_day)
+    out["season"] = se
+    bars = [b for b in bars if b["date"] <= as_of]
+    out["levels_as_of"] = bars[-1]["date"] if bars else None
+    out["levels_for"] = next_day.isoformat()
+    lv = levels(bars)
+    close = bars[-1]["c"] if bars else None
+    out["close"] = rnd(close)
+    out["levels"] = {k: rnd(v) for k, v in lv.items()}
+    out["dist_pct"] = {k: dist_pct(v, close) for k, v in lv.items()}
+    out["breaks"] = recent_breaks(bars)
+    sess = rep.get("sessions") or []
+    if sess:
+        c = sess[-1].get("context") or {}
+        out["ind"] = {k: c.get(k) for k in ("rsi14", "bb_width_pct", "bb_width_pctile_6m", "bb_squeeze", "ema20", "ema50",
+                                            "close_vs_ema20_pct", "close_vs_ema50_pct", "above_ema20", "above_ema50",
+                                            "ema20_above_ema50", "ret_5d_pct", "rs_vs_nifty_5d_pp", "rs_vs_nifty_20d_pp")}
+        out["ind"]["date"] = sess[-1]["date"]
+    else:
+        out["ind"] = None
+    vdays = []
+    for x in sess:
+        m = x.get("minute") or {}
+        vdays.append({"date": x["date"], "ratio": x.get("volume_vs_avg20"), "ret_pct": x.get("pct_change"),
+                      "close_vs_vwap_pct": m.get("close_vs_vwap_pct"), "source": x.get("volume_source"),
+                      "baseline": x.get("volume_baseline_source")})
+    out["volume"] = {"days": vdays, "last_ratio": vdays[-1]["ratio"] if vdays else None}
+    acc = [v for v in vdays if _num(v["ratio"]) and v["ratio"] >= ACC_X and _num(v["ret_pct"]) and abs(v["ret_pct"]) < ACC_RET
+           and _num(v["close_vs_vwap_pct"]) and v["close_vs_vwap_pct"] > 0 and not rep.get("ca_events_recent")]
+    out["accumulation"] = {"flag": bool(acc), "date": acc[-1]["date"] if acc else None,
+                           "ratio": acc[-1]["ratio"] if acc else None} if vdays else {"flag": None}
+    ca = max(CA_DATES.get(sym) or [""])           # share counts change at a split/bonus: no profile across it
+    days = sorted((d, A) for d, A in minutes.items() if ca <= d <= as_of)
+    fo = detect_fo(days, (prev or {}).get("fo"))
+    out["fo"] = fo
+    out["profile"] = profile_from_minutes(days, fo)
+    r = (research or {}).get("per_stock", {}).get(sym)
+    out["research"] = r or None
+    return out
+
+
+def build(summary_doc, as_of, src, data_dir, prev_doc=None, research=None):
+    import stock_snapshot as SS
+    rows = strong_rows((summary_doc or {}).get("stocks"))
+    syms = [s["symbol"] for s in rows]
+    publics = {s: SS.load_public(os.path.join(data_dir, "backtest", "raw_ohlc", f"{s}.json")) for s in syms}
+    nifty = SS.load_public(os.path.join(data_dir, "backtest", "raw_indices", "Nifty_50.json"))
+    counts = {"minute_day_files": 0, "minute_month_files": 0, "daily_history_rows": 0, "minute_days_missing": 0,
+              "daily_kite_files": 0, "daily_kite_rows": 0}
+    general = []
+    have = [s for s in syms if publics.get(s) is not None]
+    minutes, dh, dk = SS.collect(src, have, publics, as_of, 3, True, counts, general) if have else ({}, {}, {})
+    import market_session as M
+    nxt = dt.date.fromisoformat(as_of) + dt.timedelta(days=1)
+    for _ in range(15):
+        if M.session(nxt) and nxt.weekday() < 5:
+            break
+        nxt += dt.timedelta(days=1)
+    prev_st = (prev_doc or {}).get("stocks") or {}
+    stocks, missing = {}, []
+    for row in rows:
+        sym = row["symbol"]
+        if publics.get(sym) is None:
+            missing.append(sym)
+            stocks[sym] = {"symbol": sym, "grade": "STRONG", "season": season(row, nxt), "notes": ["no public daily bars"]}
+            continue
+        try:
+            stocks[sym] = build_stock(sym, row, as_of, publics[sym], nifty, minutes.get(sym, {}), dh.get(sym, {}),
+                                      dk.get(sym, {}), daily_bars(sym, data_dir), prev_st.get(sym), research, nxt)
+        except Exception as e:
+            missing.append(sym)
+            stocks[sym] = {"symbol": sym, "grade": "STRONG", "season": season(row, nxt), "notes": [f"failed ({type(e).__name__})"]}
+    pooled = (research or {}).get("pooled") or None
+    n_min = sum(1 for s in have if as_of in (minutes.get(s) or {}))
+    doc = {"generated_at": dt.datetime.now(IST).strftime("%Y-%m-%d %H:%M IST"), "as_of": as_of,
+           "levels_for": nxt.isoformat(), "version": 1,
+           "minute_as_of_ok": bool(have) and n_min >= 0.8 * len(have),
+           "nifty_as_of_ok": bool(nifty) and as_of in nifty["dates"],
+           "research": {"available": bool(research), "files": (research or {}).get("files") or [], "pooled": pooled},
+           "data_status": {"general": general, "stocks_failed": len(missing), "counts": counts},
+           "definitions": {"levels": "sessions before the day, split/bonus-adjusted (cycles.py); h20/h55/h52w = highest high "
+                                     "of 20/55/250 sessions; res = tested resistance (research-04 RES); base = tight-base top",
+                           "pace": "today's cumulative volume / profile.cum interpolated at the time; profile.cum = median "
+                                   "cumulative 1-minute volume at each 15-minute bucket end (09:30 .. 15:30) over the last 20 "
+                                   "sessions that reached it",
+                           "accumulation": "any of the last 3 sessions: volume >= 3x 20-session average, |return| < 1%, "
+                                           "close above VWAP",
+                           "breaks": "last 10 sessions, first day of each run above a level; held = every close since above it",
+                           "season": "buy window = month before the buy month, the buy month, first 10 days after"},
+           "stocks": stocks}
+    return doc, counts, len(missing)
+
+
+def as_of_date(summary_doc, data_dir, end=None):
+    """The last session with daily bars for most STRONG stocks (<= end)."""
+    import collections
+    import cycles as C
+    cnt = collections.Counter()
+    for s in strong_rows((summary_doc or {}).get("stocks"))[:40]:
+        raw = C.load_json(os.path.join(data_dir, "backtest", "raw_ohlc", f"{s['symbol']}.json"), []) or []
+        ds = [str(b.get("date"))[:10] for b in raw if isinstance(b, dict) and b.get("date")]
+        ds = [d for d in ds if not end or d <= end]
+        if ds:
+            cnt[max(ds)] += 1
+    return cnt.most_common(1)[0][0] if cnt else None
+
+
+def research_shas(priv):
+    """{file name: blob sha} of the research-04 outputs in the private repo ({} if none / unreadable)."""
+    import urllib.error, urllib.request
+    try:
+        with urllib.request.urlopen(urllib.request.Request(priv.base + R04_DIR, headers=priv.hdr), timeout=60) as r:
+            got = json.load(r)
+    except (urllib.error.URLError, ValueError, OSError):
+        return {}
+    return {x["name"]: x.get("sha") for x in got if isinstance(x, dict)
+            and x.get("name") in ("per_stock.csv", "per_stock.csv.gz", "breakouts.csv")} if isinstance(got, list) else {}
+
+
+def main():
+    import stock_snapshot as SS
+    import intraday_study as isd
+    data_dir = DATA
+    local = len(sys.argv) >= 5 and sys.argv[1] == "--local"
+    if local:
+        data_dir = sys.argv[3]
+    try:
+        summary_doc = json.load(open(os.path.join(data_dir, "cycles", "summary.json")))
+    except (OSError, ValueError):
+        print("::error::data/cycles/summary.json missing or unreadable")
+        return 1
+    end = (os.environ.get("CS_END") or "").strip() or None
+    if end:
+        try:
+            end = dt.date.fromisoformat(end).isoformat()
+        except ValueError:
+            print("::error::CS_END must be YYYY-MM-DD")
+            return 1
+    as_of = as_of_date(summary_doc, data_dir, end)
+    if not as_of:
+        print("::error::no daily bars for the STRONG stocks")
+        return 1
+    if local:
+        src = SS.Source(local_dir=sys.argv[2])
+        prev = json.load(open(sys.argv[5])) if len(sys.argv) > 5 and sys.argv[5] != "-" and os.path.exists(sys.argv[5]) else None
+        rdir = sys.argv[6] if len(sys.argv) > 6 and sys.argv[6] != "-" else None
+
+        def gb(p):
+            fp = os.path.join(rdir, os.path.basename(p)) if rdir else None
+            return open(fp, "rb").read() if fp and os.path.exists(fp) else None
+        research = load_research(gb, r04_seasons(summary_doc)) if rdir else None
+        doc, counts, failed = build(summary_doc, as_of, src, data_dir, prev, research)
+        os.makedirs(sys.argv[4], exist_ok=True)
+        with open(os.path.join(sys.argv[4], "cycle_signals.json"), "wb") as f:
+            f.write(isd.to_json(doc))
+    else:
+        rel = isd.Rel()
+        if not rel.priv.ok:
+            print("::error::no private-repo access (SECRETS_REPO / SECRETS_REPO_PAT); nothing written")
+            return 1
+        try:
+            prev, _ = rel.priv.get_json(OUT_PATH, None)
+        except Exception:
+            prev = None
+        prev = prev if isinstance(prev, dict) else None
+        rsh = research_shas(rel.priv)
+        # The OHLC refresh's backups and this workflow's own schedules start it several times a night: a file already
+        # built for this session with its 1-minute data and the same research-04 files is kept (CS_FORCE=1 rebuilds).
+        if (os.environ.get("CS_FORCE") != "1" and prev and prev.get("as_of") == as_of and prev.get("minute_as_of_ok")
+                and prev.get("nifty_as_of_ok")
+                and (prev.get("research_shas") or {}) == rsh):
+            print(f"Already built for the {as_of} session with its 1-minute data - nothing to do.")
+            return 0
+        research = load_research(lambda p: rel.priv.get_bytes(p)[0], r04_seasons(summary_doc)) if rsh else None
+        doc, counts, failed = build(summary_doc, as_of, SS.Source(rel=rel), data_dir, prev, research)
+        doc["research_shas"] = rsh
+        rel.priv.put_bytes(OUT_PATH, isd.to_json(doc), f"cycle signals: {as_of}")
+        print("Written: 1 file to the private repo.")
+    st = doc["stocks"].values()
+    print(f"STRONG stocks: {len(doc['stocks'])}; failed: {failed}; with profile: {sum(1 for x in st if x.get('profile'))}; "
+          f"with indicators: {sum(1 for x in st if x.get('ind'))}; breaks (10 sessions): "
+          f"{sum(len(x.get('breaks') or []) for x in st)}; accumulation flags: "
+          f"{sum(1 for x in st if (x.get('accumulation') or {}).get('flag'))}; F&O detected: "
+          f"{sum(1 for x in st if x.get('fo') is True)}; research-04 files: {len(doc['research']['files'])}; "
+          f"minute files: {counts['minute_day_files']} daily + {counts['minute_month_files']} monthly; "
+          f"daily-kite rows: {counts['daily_kite_rows']}; data notes: {len(doc['data_status']['general'])}.")
+    return 0 if failed * 2 < max(1, len(doc["stocks"])) else 1          # half or more failed: a red run
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as e:                       # public log: no exception messages (they can carry data or URLs)
+        import traceback
+        for fr in traceback.extract_tb(e.__traceback__):
+            print(f"  at {os.path.basename(fr.filename)}:{fr.lineno} in {fr.name}")
+        print(f"::error::{type(e).__name__}; message withheld from the public log")
+        sys.exit(1)

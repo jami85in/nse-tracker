@@ -58,6 +58,12 @@ doesn't repeat it). Checks:
      checks off, 3-day rule couldn't run, NSE holidays missing. Both rules are
      logged to the private repo as paper records (state "dips" and "dips3"),
      so they can be judged on new data before real money goes in.
+  6. Level / volume WATCH alerts (added 2 Dec 2026, scripts/cycle_signals.py): STRONG cycle stocks from the month
+     before their buy month through their sell month that break their 20-day, 55-day or 52-week high or tested
+     resistance for the first time today (a gap open counts), or trade >= 3x their usual volume for the time of day,
+     or both ("level + 2x volume"). Priority 3, "WATCH (untested)" until research-04 stats exist; at most one
+     alert per stock per signal per day, and one ping per stock per round. Today's signals go to the private
+     market/cycle_signals_today.json for the Cycles tab.
 
 Phone setup: install "ntfy" (Play Store), tap +, subscribe to the topic name
 saved as the NTFY_TOPIC secret. Action alerts use priority 5 (sound + long
@@ -1039,6 +1045,18 @@ def main():
             except Exception as e:
                 print(f"::warning::open-plan check skipped ({type(e).__name__}) - repeats keep their order button")
         alerts += merge_dips(a, a3)
+    # Level / volume WATCH alerts (scripts/cycle_signals.py): on live prices from the last PRICE_MAX_AGE seconds of a
+    # weekday session; a failure costs only these alerts.
+    sig_rec = None
+    if fresh and age is not None and age <= PRICE_MAX_AGE and now.date().weekday() < 5:
+        try:
+            import cycle_signals as CS
+            summ_ = (json.load(open("data/cycles/summary.json")) or {}).get("stocks") or []
+            a_s, f_s, l_s, st_s = CS.live_alerts(summ_, live, CS.nightly_doc(priv, now), now)
+            alerts += a_s
+            sig_rec = (f_s, l_s, st_s)
+        except Exception as e:
+            print(f"::warning::cycle level/volume check skipped this round ({type(e).__name__})")
     try:   # prices stuck although today's HUF login is in (Kite outage, subscription, failing fetch)
         import market_session as M
         from kite_token_reader import token_is_stale
@@ -1142,8 +1160,17 @@ def main():
              "gtt-hit": ("⚡", "stocks at their GTT trigger", " Check the orders in Kite."),
              "gtt-near": ("👀", "stocks near their GTT trigger", ""),
              "ord-done": ("✅", "orders filled", " Details in Kite."), "ord-rej": ("❌", "orders rejected", " See Kite."),
-             "ord-near": ("👀", "stocks near their pending order", "")}
+             "ord-near": ("👀", "stocks near their pending order", ""),
+             "sig": ("👀", "cycle stocks broke a key level or ran heavy volume (WATCH)",
+                     " Watch signals, not buy signals, untested unless the stock's Cycles card shows a backtest;"
+                     " levels and volume are on the Cycles tab.")}
     batch_keys = {}
+    try:   # WATCH alerts: one ping per stock per round (several levels / volume at once); members remembered below
+        import cycle_signals as CS
+        new, sig_members = CS.merge_round(new)
+        batch_keys.update(sig_members)
+    except Exception as e:
+        print(f"::warning::WATCH alerts not merged ({type(e).__name__})")
     for kind, (icon, words, tail) in BATCH.items():
         group = [a for a in new if a[0].split(":", 1)[0] == kind]
         if len(group) > 4:
@@ -1211,11 +1238,13 @@ def main():
                 print(f"::notice::{len(got_)} notification(s) reached ntfy although the answer was lost")
         except Exception as e:
             print(f"::warning::couldn't check ntfy for lost answers ({type(e).__name__})")
-    for bk_, members in batch_keys.items():
-        if bk_ in delivered:
-            delivered += members
+    for _ in range(2):   # twice: a batch of merged WATCH alerts -> merged keys -> their signals
+        for bk_, members in batch_keys.items():
+            if bk_ in delivered:
+                delivered += [m_ for m_ in members if m_ not in delivered]
     before = json.dumps(state, sort_keys=True)
-    delivered = [d for d in delivered if not d.endswith(":batch")]   # the members are what's remembered
+    # the members are what's remembered (a merged WATCH key "sig:SYM:a+b" stands for sig:SYM:a and sig:SYM:b)
+    delivered = [d for d in delivered if not d.endswith(":batch") and not (d.startswith("sig:") and "+" in d)]
     _local_sent(today, delivered)
     if delivered:
         state[today] = sorted({k_ for k_ in sent_today if not k_.startswith("_")} | {d for d in delivered if not d.startswith("swing-")})
@@ -1262,6 +1291,11 @@ def main():
             priv.put_json(state_path, state, f"notify: {today}", sha, retries=1)   # a conflict: next round merges
         except Exception as e:
             print(f"::warning::alert state not saved ({type(e).__name__})")
+    if sig_rec is not None:   # today's WATCH signals and volume pace for the Cycles tab (private)
+        try:
+            CS.record_today(priv, *sig_rec, now)
+        except Exception as e:
+            print(f"::warning::cycle signals record skipped ({type(e).__name__})")
     return 0
 
 

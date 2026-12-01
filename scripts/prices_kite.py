@@ -76,19 +76,20 @@ def get_symbols():
     except Exception as e:
         print(f"  Warning reading zerodha_holdings.json: {e}")
     print(f"  +{len(symbols) - n_before} symbols added from Zerodha holdings.")
-    # STRONG seasonal-cycle stocks in their up-season or buy month, for the
-    # cycle-dip alerts (scripts/notify.py) and the intraday archive.
+    # STRONG seasonal-cycle stocks from the month before their buy month through their sell month: the
+    # cycle-dip alerts (buy month and up-season) and the level/volume WATCH alerts (all of it) in scripts/notify.py.
     n_before = len(symbols)
     try:
         month = datetime.datetime.now(IST).month
         with open("data/cycles/summary.json") as f:
             for s in json.load(f).get("stocks", []):
-                if s.get("grade") == "STRONG" and s.get("entry") and \
-                        0 <= (month - s["entry"]) % 12 <= (s.get("hold") or 0) - 1:
-                    symbols.add(s["symbol"])
+                if s.get("grade") == "STRONG" and s.get("entry"):
+                    since = (month - s["entry"]) % 12
+                    if since == 11 or since <= (s.get("hold") or 0):
+                        symbols.add(s["symbol"])
     except Exception as e:
         print(f"  Warning reading cycles summary: {e}")
-    print(f"  +{len(symbols) - n_before} symbols added from STRONG cycles in season or in their buy month.")
+    print(f"  +{len(symbols) - n_before} symbols added from STRONG cycles (month before the buy month to the sell month).")
     return sorted(symbols)
 
 
@@ -140,6 +141,10 @@ CIRCUITS = {}   # today's [lower, upper] circuit limits per symbol (order links 
 
 
 ALIAS = {}   # "SYM-BE" -> "SYM": a stock moved to trade-to-trade, quoted under Kite's name, filed under SYM
+DAY = {}     # today's open / high / low / cumulative volume per symbol (traded today), from the same quote call
+# The day's open/high/volume go to a file on the runner only (never committed: Kite volume stays out of the public
+# repo), for the level/volume WATCH alerts of scripts/cycle_signals.py, which notify.py runs after this script.
+QUOTES_FILE = os.path.join(os.environ.get("RUNNER_TEMP") or "/tmp", "nse-live-quotes.json")
 
 
 def _take(quotes, prices):
@@ -154,6 +159,12 @@ def _take(quotes, prices):
                 CIRCUITS[sym] = [round(float(lo), 2), round(float(hi), 2)]
             if str(q.get("last_trade_time") or "")[:10] == datetime.datetime.now(IST).date().isoformat():
                 TRADED_TODAY.add(sym)
+                o = q.get("ohlc") or {}
+                try:
+                    DAY[sym] = {"open": float(o.get("open") or 0) or None, "high": float(o.get("high") or 0) or None,
+                                "low": float(o.get("low") or 0) or None, "volume": int(q.get("volume") or 0)}
+                except (TypeError, ValueError):
+                    pass
             pc = (q.get("ohlc") or {}).get("close")
             if pc and pc > 0:
                 PREV_CLOSE[sym] = round(float(pc), 2)
@@ -277,6 +288,12 @@ def main():
         json.dump(output, f)
     os.replace("data/prices_live.json.tmp", "data/prices_live.json")
     print(f"  ✓ Written {len(prices)} live prices to data/prices_live.json")
+    try:   # same round as prices_live.json (notify.py checks updated_at); a failure here only costs the WATCH alerts
+        with open(QUOTES_FILE + ".tmp", "w") as f:
+            json.dump({"updated_at": output["updated_at"], "q": {k: v for k, v in DAY.items() if k in prices}}, f)
+        os.replace(QUOTES_FILE + ".tmp", QUOTES_FILE)
+    except Exception as e:
+        print(f"  Warning: day quotes for the WATCH alerts not saved ({type(e).__name__})")
 
 
 if __name__ == "__main__":
