@@ -359,7 +359,7 @@ const RAW_BASE    = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_R
 // instead of requiring a manual file diff to find out. This exists because
 // PWA/service-worker caching has repeatedly made "is this actually deployed
 // yet" the hardest part of diagnosing issues in this app.
-const BUILD_VERSION = "2026-11-28.1";
+const BUILD_VERSION = "2026-12-01.1";
 
 // NSE trading calendar — keep in step with scripts/market_session.py.
 // Special sessions on a weekend (Diwali Muhurat) and weekday holidays.
@@ -2912,6 +2912,79 @@ async function fetchCycles(path) {
   return res.json();
 }
 
+// Long-history view: data/cycles_long.json, built weekly by scripts/cycles_long.py
+// (.github/workflows/cycles_long.yml) from daily bars made from the PRIVATE 1-minute
+// archive (Feb 2015 on). Same cycle code as this tab, on ~11 seasons instead of ~6.
+// The tab's grades are NOT changed by it; a missing file just hides the view.
+let _cyLong = null;
+function fetchCyclesLong() {
+  if (!_cyLong) _cyLong = fetch(`${RAW_BASE}/cycles_long.json?t=${Date.now()}`).then(r => (r.ok ? r.json() : null)).catch(() => null);
+  return _cyLong;
+}
+const cyYear = d => (d ? d.slice(0, 4) : "");
+// beat_rate is counted only over seasons that have a market figure (cycles.py), so use that count, not n
+const cyMktN = lv => (Array.isArray(lv.by_year) ? lv.by_year.filter(r => Array.isArray(r) && typeof r[2] === "number").length : lv.n);
+function cyLongText(L, tag) {
+  const lv = L && L.live;
+  if (!lv || !lv.n) return null;
+  return `Since ${cyYear(L.first_date)}${tag || ""}: worked ${cyFrac(lv.hit, lv.n)} yrs · median ${cyPct(lv.median, 0)} · worst ${cyPct(lv.worst, 0)} · beat market ${cyFrac(lv.beat_rate, cyMktN(lv))}`;
+}
+function cySeasonLabel(y, e, h) {
+  const x = y * 12 + (e - 1) + h;
+  return `${CY_MONTHS[e - 1]} ${y} – ${CY_MONTHS[x % 12]} ${Math.floor(x / 12)}`;
+}
+function CyLongSection({ L, meta, best, tabGrade, tabFirst }) {
+  if (!L) return null;
+  const lv = L.live, lg = L.long;
+  const tabFrom = tabFirst || (meta && meta.tab_history_from) || null;
+  const same = lg && best && lg.entry === best.entry && lg.hold === best.hold;
+  return (
+    <CySection title={`🕰️ Since ${cyYear(L.first_date)} (deep view)`}
+      note={`The same buy/sell window scored over every season of the longer history: daily bars built from the 1-minute archive, from ${cyDate(L.first_date)}. The grade at the top is unchanged; it uses the history from ${cyDate(tabFrom)}.`}>
+      {lv ? (
+        <>
+          <div style={{ color: T.text, fontSize: 13, lineHeight: 1.6, marginBottom: 8 }}>
+            {cyWindowText(lv)}: worked <b>{cyFrac(lv.hit, lv.n)}</b> years · median <b style={{ color: T.green }}>{cyPct(lv.median, 0)}</b> · worst <b style={{ color: T.red }}>{cyPct(lv.worst, 0)}</b> · beat market {cyFrac(lv.beat_rate, cyMktN(lv))} · grade on this history <b style={{ color: CY_GRADE[lv.grade_on_long] || T.muted }}>{lv.grade_on_long}</b>
+          </div>
+          <div style={{ overflowX: "auto" }}>
+            <table style={{ borderCollapse: "collapse", fontSize: 11, width: "100%", minWidth: 300 }}>
+              <thead>
+                <tr style={{ color: T.muted, textAlign: "left" }}>
+                  {["Season", "Stock", "Market", ""].map(h => <th key={h} style={{ padding: "4px 6px", fontWeight: 600 }}>{h}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {(Array.isArray(lv.by_year) ? lv.by_year : []).filter(Array.isArray).map(([y, r, m]) => {
+                  const start = `${y}-${String(lv.entry).padStart(2, "0")}`;
+                  const extra = tabFrom && start < tabFrom.slice(0, 7);
+                  return (
+                    <tr key={y} style={{ borderTop: `1px solid ${T.border}` }}>
+                      <td style={{ padding: "6px", color: T.text, fontWeight: 700 }}>{cySeasonLabel(y, lv.entry, lv.hold)}</td>
+                      <td style={{ padding: "6px", color: (typeof r === "number" && r > 0) ? T.green : T.red, fontWeight: 700 }}>{cyPct(r, 0)}</td>
+                      <td style={{ padding: "6px", color: T.muted }}>{cyPct(m, 0)}</td>
+                      <td style={{ padding: "6px", color: T.muted, fontSize: 10 }}>{extra ? "not in tab's grade" : ""}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
+      ) : (
+        <div style={{ color: T.muted, fontSize: 12 }}>This window has too few complete seasons in the longer history to score.</div>
+      )}
+      {lg && (
+        <div style={{ color: T.muted, fontSize: 12, marginTop: 8, lineHeight: 1.5 }}>
+          {same
+            ? <>On the whole history the same code picks the same window; grade <b style={{ color: CY_GRADE[L.long_grade] || T.muted }}>{L.long_grade}</b>{L.long_grade !== tabGrade ? ` (the tab says ${tabGrade})` : ""}.</>
+            : <>On the whole history the same code would pick {cyWindowText(lg)} (hold ~{lg.hold} months): worked {cyFrac(lg.hit, lg.n)} · median {cyPct(lg.median, 0)} · worst {cyPct(lg.worst, 0)} · grade <b style={{ color: CY_GRADE[L.long_grade] || T.muted }}>{L.long_grade}</b>.</>}
+          {" "}For deep analysis only: the buy/sell cues on this tab still come from the grade at the top.
+        </div>
+      )}
+    </CySection>
+  );
+}
+
 function CyStat({ label, value, sub, color }) {
   return (
     <div style={{ background: T.surface, border: `1px solid ${T.border}`, borderRadius: 8, padding: "8px 10px" }}>
@@ -2955,7 +3028,7 @@ function cyBandReliability(stocks) {
   return out;
 }
 
-function CycleDetail({ symbol, summaryRow, held, onClose, sizeNote, onBuy }) {
+function CycleDetail({ symbol, summaryRow, held, onClose, sizeNote, onBuy, longRow, longMeta }) {
   const [d, setD] = useState(null);
   const [err, setErr] = useState(null);
   useEffect(() => {
@@ -3130,6 +3203,8 @@ function CycleDetail({ symbol, summaryRow, held, onClose, sizeNote, onBuy }) {
                 ))}
               </CySection>
             )}
+
+            <CyLongSection L={longRow} meta={longMeta} best={d.best} tabGrade={d.grade} tabFirst={d.first_date} />
 
             {(d.corporate_actions.length > 0 || d.warnings.length > 0) && (
               <CySection title="ℹ️ Data notes">
@@ -5105,8 +5180,10 @@ function CyclesPage({ holdings, positions, onRecordBuy }) {
   });
   const setMinCap = v => { setMinCapState(v); try { localStorage.setItem("cycles_min_cap", String(v)); } catch {} };
 
+  const [long, setLong] = useState(null);     // data/cycles_long.json (deep view), optional
   useEffect(() => {
     fetchCycles("summary.json").then(setData).catch(e => setErr(e.message));
+    fetchCyclesLong().then(x => setLong(x && x.stocks ? x : null));
   }, []);
 
   const ledgerSyms = (() => { try { return JSON.parse(lsGet("ledger_symbols", "[]")) || []; } catch { return []; } })();
@@ -5289,6 +5366,14 @@ function CyclesPage({ holdings, positions, onRecordBuy }) {
                 {s.wf_worked === true && <span style={{ color: T.green }}> · ✓ held in latest test</span>}
                 {s.wf_worked === false && <span style={{ color: T.red }}> · ✗ failed latest test</span>}
               </div>
+              {(() => {
+                const L = long && long.stocks[s.symbol];
+                const weaker = !!(L && L.live && typeof L.live.hit === "number" && L.live.hit < (s.hit || 0) - 1e-9);
+                const t = cyLongText(L, weaker ? " (weaker)" : "");
+                if (!t) return null;
+                const g2 = L.live.grade_on_long;
+                return <div style={{ color: weaker ? T.warn : T.muted, fontSize: 11, marginTop: 2 }}>{t}{g2 && g2 !== s.grade ? ` · grade ${g2}` : ""}</div>;
+              })()}
               <div style={{ color: T.muted, fontSize: 11, marginTop: 3 }}>
                 {cyRs(s.last_close)} · {cyPct(s.pct_from_52w_high, 0)} from 52w high{cyCr(s.mcap_cr) ? ` · mcap ${cyCr(s.mcap_cr)}` : ""}
                 {typeof s.cycle_return === "number" && tl.phase !== "OFF_SEASON" && <> · this cycle so far {cyPct(s.cycle_return, 0)}</>}
@@ -5314,7 +5399,8 @@ function CyclesPage({ holdings, positions, onRecordBuy }) {
       </div>
 
       {open && <CycleDetail symbol={open} summaryRow={rowFor(open)} held={held.has(open)} sizeNote={rowFor(open) ? smallNote(rowFor(open)) : null}
-        onBuy={onRecordBuy && rowFor(open) ? () => setBuying(rowFor(open)) : null} onClose={() => setOpen(null)} />}
+        onBuy={onRecordBuy && rowFor(open) ? () => setBuying(rowFor(open)) : null} onClose={() => setOpen(null)}
+        longRow={long ? long.stocks[open] || null : null} longMeta={long} />}
       {buying && <CycleBuyModal row={buying} sizeNote={smallNote(buying)} onClose={() => setBuying(null)}
         onConfirm={pos => { setBuying(null); setOpen(null); onRecordBuy(pos); }} />}
     </div>
