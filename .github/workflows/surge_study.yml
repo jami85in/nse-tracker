@@ -1,0 +1,74 @@
+name: Surge study (research-04, 1-minute data)
+
+# Price/volume surge signals and level breakouts inside each STRONG cycle stock's buy window and up-season (scripts/surge_study.py):
+# which conditions were followed by +5% within 5 sessions before a -3% stop, picked on 2015-2022 and judged on
+# 2023 onward. Reads the private minute archive and daily-history, caches the universe's candles as private release
+# assets (study-cache, surge-*.parquet), writes only results to the PRIVATE repo (analysis/research-04/).
+# Logs print counts and timings only. Run by hand. First run builds the cache (reads every archive file, ~1-2 h);
+# if the extraction budget runs out it saves progress and stops without results: run it again.
+
+on:
+  workflow_dispatch:
+    inputs:
+      universe:
+        description: "strong = every STRONG stock on the Cycles tab; held = STRONG and held in the latest walk-forward test"
+        required: false
+        default: "strong"
+        type: choice
+        options: ["strong", "held"]
+      min_trades:
+        description: "In-sample trades a pattern needs before it can be a stock's pick (5 and 12 are always reported too)"
+        required: false
+        default: "8"
+      probe:
+        description: "true = only build/validate the cache and print counts (no analysis, nothing written to analysis/)"
+        required: false
+        default: "false"
+        type: choice
+        options: ["false", "true"]
+      summary_commit:
+        description: "Public-repo commit whose data/cycles/summary.json fixes the universe (STRONG list) and the tab seasons; 'main' = the checked-out file (a changed list re-keys the cache = full archive re-read)"
+        required: false
+        default: "d84ca297f1f303cc6745781cdde7fd3d330abf13"
+      refresh:
+        description: "Rebuild the cache from the archive files"
+        required: false
+        default: "false"
+        type: choice
+        options: ["false", "true"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: surge-study
+  cancel-in-progress: false
+
+jobs:
+  study:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - run: pip install --quiet pyarrow pandas numpy
+      - name: Fetch the pinned universe commit
+        env:
+          SUMMARY_COMMIT: ${{ github.event.inputs.summary_commit || 'd84ca297f1f303cc6745781cdde7fd3d330abf13' }}
+        run: |
+          if [ "$SUMMARY_COMMIT" != "main" ]; then git fetch --no-tags --depth=1 origin "$SUMMARY_COMMIT"; fi
+      - name: Run the study
+        env:
+          SECRETS_REPO_PAT: ${{ secrets.SECRETS_REPO_PAT }}
+          SECRETS_REPO: ${{ secrets.SECRETS_REPO }}
+          SURGE_UNIVERSE: ${{ github.event.inputs.universe || 'strong' }}
+          SURGE_MIN_TRADES: ${{ github.event.inputs.min_trades || '8' }}
+          SURGE_PROBE: ${{ github.event.inputs.probe == 'true' && '1' || '0' }}
+          SURGE_REFRESH: ${{ github.event.inputs.refresh == 'true' && '1' || '0' }}
+          SURGE_SUMMARY_COMMIT: ${{ github.event.inputs.summary_commit || 'd84ca297f1f303cc6745781cdde7fd3d330abf13' }}
+          SURGE_EXTRACT_MIN: "230"
+        run: python -u scripts/surge_study.py
