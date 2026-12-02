@@ -359,7 +359,7 @@ const RAW_BASE    = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_R
 // instead of requiring a manual file diff to find out. This exists because
 // PWA/service-worker caching has repeatedly made "is this actually deployed
 // yet" the hardest part of diagnosing issues in this app.
-const BUILD_VERSION = "2026-12-02.2";
+const BUILD_VERSION = "2026-12-02.3";
 
 // NSE trading calendar — keep in step with scripts/market_session.py.
 // Special sessions on a weekend (Diwali Muhurat) and weekday holidays.
@@ -4303,7 +4303,7 @@ function PickCard({ p, added, acct }) {
       <div style={{ color: T.muted, fontSize: 11, marginTop: 4, lineHeight: 1.5 }}>
         {p.start}{p.end ? ` → ${p.end}` : ""} · {p.days} day{p.days === 1 ? "" : "s"}
         {p.open && p.qty_now ? ` · ${p.qty_now} sh @ ${rs(p.price)}${p._live ? ` live ${p._live.slice(11, 16)}` : p._noLive ? ` (ledger price${p.price_date ? ` of ${p.price_date}` : ""}, no live price)` : ""}` : ""}
-        {s && s.list === "cycles" ? <><br />Cycles: {s.grade ? `${s.grade.toLowerCase()} pattern · ` : ""}buy month {CY_MONTHS[(s.buy_month || 1) - 1]}{s.hold_months ? `, hold ~${s.hold_months} mo` : ""}{s.entry_price ? ` · usual low ${rs(s.entry_price)}` : ""}{p.first_buy_price ? ` · your first buy ${rs(p.first_buy_price)}` : ""}</>
+        {s && s.list === "cycles" ? <><br />Cycles: {s.grade ? `${s.grade.toLowerCase()} pattern · ` : ""}buy month {CY_MONTHS[(s.buy_month || 1) - 1]}{s.hold_months ? `, hold ~${s.hold_months} mo` : ""}{s.entry_price ? ` · usual low ${rs(s.entry_price)}` : ""}{p.first_buy_price ? ` · your first buy ${rs(p.first_buy_price)}` : ""}{s.in_window === false ? " · bought outside the buy window" : ""}</>
          : s ? <><br />On the {LIST_NAME[s.list] || s.list} {s.seen}{s.entry_price ? ` · dashboard entry ${rs(s.entry_price)}` : ""}{p.first_buy_price ? ` · your first buy ${rs(p.first_buy_price)}` : ""}</>
            : <><br />{p.note || "added by you"}{p.first_buy_price ? ` · first buy ${rs(p.first_buy_price)}` : ""}</>}
       </div>
@@ -4397,7 +4397,7 @@ function DashboardPicks({ ledger, livePrices }) {
   return (
     <div>
       <div style={{ color: T.muted, fontSize: 11, marginBottom: 10, lineHeight: 1.5 }}>
-        Stocks you bought on the dashboard's signals since {P.since} or from 🔄 Cycles in their buy window, plus the ones you added — each compared with the same rupees in Nifty 50 for exactly the days they were invested (buy to sale; a same-day trade counts one day). {priceLabel}.
+        Stocks you bought on the dashboard's signals since {P.since} or from 🔄 Cycles{P.cycles_rule === "any-buy" ? "" : " in their buy window"}, plus the ones you added — each compared with the same rupees in Nifty 50 for exactly the days they were invested (buy to sale; a same-day trade counts one day). {priceLabel}.
         {runs.some(r => r.live > 0) ? " The Nifty 50 side stays at the ledger's last close (there's no live Nifty price)." : ""}
         {missing.length ? ` No live price for ${missing.join(", ")}: shown at the ledger's price.` : ""}
         {family ? ` Family: ${parts.map(x => x.acct).join(" + ")} added together${none.length ? `; no picks yet for ${none.join(", ")}` : ""}.` : ""}
@@ -4445,7 +4445,7 @@ function DashboardPicks({ ledger, livePrices }) {
       )}
       <div style={{ color: T.muted, fontSize: 10, marginTop: 12, lineHeight: 1.6 }}>
         How a pick is found: a buy on or after {P.since} within {P.window_days} days of the stock showing on the dashboard's squeeze, countertrend or watch list
-        (from the saved daily scans), or a buy from {P.cycles_since || "2026-11-03"} of a 🔄 Cycles stock in its buy window (the month before its buy month, the buy month, or the first 10 days after). A pick runs from the first buy until you've sold every share; selling out and buying back within 5 days (tax harvesting) doesn't end it.
+        (from the saved daily scans), or {P.cycles_rule === "any-buy" ? `any buy from ${P.cycles_since || "2026-11-03"} of a 🔄 Cycles stock (any month; the card says when it was outside the buy window)` : `a buy from ${P.cycles_since || "2026-11-03"} of a 🔄 Cycles stock in its buy window (the month before its buy month, the buy month, or the first 10 days after)`}. A pick runs from the first buy until you've sold every share; selling out and buying back within 5 days (tax harvesting) doesn't end it.
         Added by hand: {(P.manual || []).join(", ") || "none"}{(P.excluded || []).length ? ` · left out: ${P.excluded.join(", ")}` : ""} — edit ledger/picks.csv in your private repo to add or drop a stock.
       </div>
     </div>
