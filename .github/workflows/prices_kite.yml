@@ -29,7 +29,8 @@ name: NSE Live Price Update (Kite Connect)
 #     alerts through ntfy (scripts/notify.py): swing target/exit levels, GTT and
 #     order updates, login reminders, status notices, and STRONG seasonal-cycle
 #     dips (down 3%+ today, or 5-12% over 3 days after a 5%+ slide, with the
-#     seasonal target still 12%+ above the price).
+#     seasonal target still 12%+ above the price), and level/volume WATCH
+#     alerts for STRONG cycle stocks (scripts/cycle_signals.py).
 #   - after the close it starts the daily archive of 1-minute candles for all
 #     NSE stocks (minute_archive.yml -> private repo) for intraday research.
 #   - if it stops at that limit while the market is still open, it

@@ -9,6 +9,11 @@ on:
                                # finished long ago; each run now tops up the last few weeks.
                                # (Was every 5 minutes — 288 no-op runs a day since July.)
   workflow_dispatch:
+  # Also after every OHLC refresh (its 04:45 backup and manual runs included): this job's own cron was dropped or
+  # ran 14+ h late (30 Nov, 1 Dec 2026), leaving relative strength without the session's Nifty bar.
+  workflow_run:
+    workflows: ["NSE Daily OHLC Refresh"]
+    types: [completed]
 
 permissions:
   contents: write
@@ -45,10 +50,10 @@ jobs:
           git diff --staged --quiet && { echo "No changes."; exit 0; }
           git commit -q -m "index-data: refresh $(date -u +'%Y-%m-%d %H:%M UTC')"
           # 19:11 IST overlaps the OHLC refresh and the scan/ranges commits it sets off
-          for try in 1 2 3; do
+          for try in 1 2 3 4 5; do   # now starts with the scan / ranges runs the same refresh sets off
             git pull -q --rebase --autostash origin main && git push -q && { echo "Saved."; exit 0; }
             git rebase --abort 2>/dev/null || true
             sleep 10
           done
-          echo "::error::Could not save the index data after 3 attempts."
+          echo "::error::Could not save the index data after 5 attempts."
           exit 1

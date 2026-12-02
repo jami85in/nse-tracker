@@ -60,7 +60,12 @@ jobs:
         env:
           SUMMARY_COMMIT: ${{ github.event.inputs.summary_commit || 'd84ca297f1f303cc6745781cdde7fd3d330abf13' }}
         run: |
-          if [ "$SUMMARY_COMMIT" != "main" ]; then git fetch --no-tags --depth=1 origin "$SUMMARY_COMMIT"; fi
+          # a commit hash or main only: a value starting with "-" would be read as a git option (--upload-pack=...)
+          case "$SUMMARY_COMMIT" in
+            main) ;;
+            ""|*[!0-9a-fA-F]*) echo "::error::summary_commit must be main or a commit hash"; exit 1 ;;
+            *) git fetch --no-tags --depth=1 origin "$SUMMARY_COMMIT" ;;
+          esac
       - name: Run the study
         env:
           SECRETS_REPO_PAT: ${{ secrets.SECRETS_REPO_PAT }}

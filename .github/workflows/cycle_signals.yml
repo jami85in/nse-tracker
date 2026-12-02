@@ -7,12 +7,13 @@ name: Cycle signals (levels, volume profile, indicators for STRONG cycle stocks)
 # market/cycle_signals.json, which the price loop's WATCH alerts (scripts/notify.py) and the dashboard's Cycles tab
 # read. No Kite calls; logs print counts only. A run that finds the file already built for the latest session
 # (with its 1-minute data and the same research-04 files) exits at once, so the extra starts below cost a minute.
-# Started when "NSE Daily OHLC Refresh" finishes (it runs after the minute archive); the schedules are backups,
-# often hours late on GitHub.
+# Started when "NSE Daily OHLC Refresh" finishes (it runs after the minute archive) and when the index collector
+# finishes (a build without that session's Nifty 50 bar uses NIFTYBEES and is rebuilt once the index lands - the
+# skip needs nifty_as_of_ok); the schedules are backups, often hours late on GitHub.
 
 on:
   workflow_run:
-    workflows: ["NSE Daily OHLC Refresh"]
+    workflows: ["NSE Daily OHLC Refresh", "NSE Index & Sectoral Data Collector"]
     types: [completed]
   schedule:
     - cron: "41 15 * * 1-5"   # 21:11 IST, backup
@@ -45,6 +46,10 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+      # workflow_run can start before main shows the refresh's commit (scan.yml: a confirmed case). A build on the
+      # previous session's bars matches the last file's as_of and is then kept by the skip until a backup run.
+      - name: Latest main (workflow_run timing)
+        run: git pull -q --ff-only origin main || { sleep 20; git pull -q --ff-only origin main; }
       - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
