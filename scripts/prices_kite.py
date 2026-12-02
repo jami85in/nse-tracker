@@ -172,7 +172,8 @@ def _take(quotes, prices):
 
 def fetch_prices_kite(kite, symbols):
     """Kite's quote API wants 'EXCHANGE:SYMBOL' format and returns rich data
-    (ohlc, depth, volume) — we only need last_price here. Supports up to
+    (ohlc, depth, volume) — we keep last_price, circuit limits, the previous
+    close and, for stocks traded today, the day's open/high/low/volume. Supports up to
     500 instruments per call; batch defensively at 400 to leave headroom."""
     prices = {}
     instruments = [f"NSE:{s}" for s in symbols]
@@ -245,9 +246,7 @@ def main():
         return
 
     prices.update(fetch_family_prices(kite, family, prices))
-    print(f"  Fetched {len(prices)}/{len(symbols)} prices.")
-    for sym in list(prices.keys())[:5]:
-        print(f"    {sym}: ₹{prices[sym]}")
+    print(f"  Fetched {len(prices)}/{len(symbols)} prices.")   # counts only in the public log
 
     if len(prices) == 0:
         print("  No prices fetched — preserving existing file.")

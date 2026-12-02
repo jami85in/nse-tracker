@@ -34,6 +34,7 @@ trading at 15:15 and get their official close from the closing auction
 minute candles end at 15:14 for them and carry no auction print, so neither the
 official close nor the full-day volume can be rebuilt from minutes.
   release "daily-kite"      ->  daily-kite-YYYY.parquet  one file per year
+                                (daily-kite-part-NNN.parquet checkpoints while the first backfill runs)
 Columns: symbol (str), date (date), open, high, low, close (float64, close =
 the official close), volume (int64, whole day incl. the auction), fetched_on
 (date the row was fetched: Kite adjusts past candles for splits/bonuses as of
@@ -41,8 +42,10 @@ that day, same caveat as the minute history).
 
 Prices: Kite adjusts past candles for splits/bonuses as of the fetch date, so
 history files are adjusted to their fetch date (parquet metadata "fetched_on")
-while daily files keep that day's prices; re-adjust before comparing across a
-corporate action.
+while the daily minute files (minute-YYYY-MM-DD) keep that day's prices; re-adjust
+before comparing across a corporate action. daily-kite rows are adjusted as of their
+fetched_on; a stock Kite re-adjusts is re-fetched in full on the next run
+(progress "daily_adjusted"), so each stock's rows share one basis.
 Universe: Kite's NSE instrument list, equity type, excluding bonds/G-secs/
 T-bills. Delisted stocks aren't in today's list, so the history has
 survivorship bias for them.

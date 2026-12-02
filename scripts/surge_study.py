@@ -631,6 +631,8 @@ def load_stock(table, calendar, unadj_from, sym):
             ev[j_] = True
             fct[j_] = float(g["O"][j_, 0] / g["C"][j_ - 1, -1])
     cz, cbad = causal_clean(raw)                          # trailing-only bad-print filter for decision B
+    tI = np.isfinite(raw["O"][:, M_ENT_I:])               # decision I: first traded candle at/after 15:01 (review-1202 L07)
+    entI = np.where(tI.any(1), M_ENT_I + tI.argmax(1), -1)
     i15 = grid_upto(raw, M_DEC)                           # decision I: candles to 14:59 only (L01 N1, L07)
     del raw
     if ev.any():
@@ -650,7 +652,7 @@ def load_stock(table, calendar, unadj_from, sym):
     cas = (days >= CAS_FROM) & (days <= CAS_TO) & (last == M_CAS_END) & (np.nan_to_num(nb_) >= CAS_MIN_CANDLES)
     return {"sym": sym, "days": days, "O": g["O"], "H": g["H"], "L": g["L"], "C": g["C"], "V": V, "last": last, "cas": cas,
             "prev_ok": prev_ok, "ca_events": int(ev.sum()), "spikes": int(g["spikes"]),
-            "Oc": cz["O"], "Hc": cz["H"], "Lc": cz["L"], "Cc": cz["C"], "causal_bad": cbad, "I15": i15}
+            "Oc": cz["O"], "Hc": cz["H"], "Lc": cz["L"], "Cc": cz["C"], "causal_bad": cbad, "I15": i15, "entI": entI}
 
 
 def daily_summary(s):
@@ -904,6 +906,13 @@ def prepare_stock(s):
     with np.errstate(invalid="ignore", divide="ignore"):   # last print at the day's high/low after a >=4.9% move
         lock = ((c_ >= ds["h"] * (1 - 1e-6)) | (c_ <= ds["l"] * (1 + 1e-6))) & (np.abs(c_ / pc_ - 1) >= 0.049)
     lock_tail = ds["partial"] & lock
+    eI = s.get("entI")                                     # review-1202 L07: an I fill candle locked at a price band (one
+    if eI is not None:                                     # price, at the day's high so far, 2/5/10/20% above the previous
+        e_, ar = np.clip(eI, 0, None), np.arange(len(c_))  # close) is no real fill: not an I candidate (as B's locked rule)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            pI = s["O"][ar, e_]
+            ds["lockI"] = ((eI >= 0) & (s["H"][ar, e_] <= s["L"][ar, e_]) & (pI >= ds["h15"] * (1 - 1e-6))
+                           & (np.abs((pI / pc_ - 1)[:, None] - np.array(LOCK_BANDS)).min(1) <= 0.0025))
     ds["partial"] = ds["partial"] & ~lock
     tm = trailing_median(ds["turnover"])
     slip_st = np.where(np.isfinite(tm) & (tm >= ILLIQ_TURNOVER), SLIP_STRESS, SLIP_STRESS_ILLIQ)
@@ -919,7 +928,7 @@ def prepare_stock(s):
         for ex, (T, S) in EXITS.items():
             if dec == "RAND" and ex != PRIMARY_EXIT:
                 continue
-            em = brk[dec[2:]]["ent"] if dec.startswith("B-") else (rmin if dec == "RAND" else None)
+            em = brk[dec[2:]]["ent"] if dec.startswith("B-") else (rmin if dec == "RAND" else (s.get("entI") if dec == "I" else None))
             valid, gross, kind, same, xday = outcomes(s, dec, T, S, ent_min=em)
             cost = np.where(same, COST_INTRA, COST_DELIV)
             net = gross - cost - 2 * SLIP
@@ -935,7 +944,8 @@ def prepare_stock(s):
            "early_close_days": int(ds["early"].sum()), "link_breaks": int((~s["prev_ok"][1:]).sum()),
            "single_price_days": int((s["H"].max(1) <= s["L"].min(1)).sum()),
            "median_turnover_cr_250": round(float(np.median(ds["turnover"][-250:])) / 1e7, 2),
-           "lock_tail_days": int(lock_tail.sum()), "lv": lv, "brk": brk, "bt": bt,
+           "lock_tail_days": int(lock_tail.sum()), "lv": lv, "brk": brk, "bt": bt, "entI": s.get("entI"),
+           "locked_I_days": int(np.asarray(ds.get("lockI", np.zeros(0, bool))).sum()),
            "causal_bad_candles": s["causal_bad"], "cas_days": int(ds["cas"].sum()),
            "cas_official_close": [cas_used, cas_miss, cas_bad],
            "break_days": {lvl: int((brk[lvl]["ent"] >= 0).sum()) for lvl in LEVELS},
@@ -1532,7 +1542,7 @@ def stock_frames(recs, nifty, seasons_by_src, nbg=None):
             if dec == "E":
                 ok &= ~rec["ds"]["partial"]
             elif dec == "I":                               # no real candle at/after 15:01: no 15:01 fill
-                ok &= ~rec["ds"]["early"]
+                ok &= ~rec["ds"]["early"] & ~np.asarray(rec["ds"].get("lockI", np.zeros(len(days), bool)), bool)
             # B: valid only on a break day with a real candle at/after the entry candle (breakout_frame)
             base_ok[dec] = ok & ~emb
         c["base_ok"] = base_ok
@@ -2012,7 +2022,8 @@ def trade_block(kind, label, rec, c, o, dec, win, td):
         ed, em, xd = td + 1, np.zeros(len(td), np.int64), o["jump"][td]
     else:
         ed = td
-        em = (rec["brk"][dec[2:]]["ent"][td] if dec.startswith("B-") else np.full(len(td), M_ENT_I)).astype(np.int64)
+        em = (rec["brk"][dec[2:]]["ent"][td] if dec.startswith("B-") else
+              (rec["entI"][td] if rec.get("entI") is not None else np.full(len(td), M_ENT_I))).astype(np.int64)
         xd = o["jump"][td] - 1
     out_ = np.where(o["stop"][td], 1, np.where(o["time"][td], 2, 0)).astype(np.int8)
     return {"kind": kind, "label": label, "sym": rec["sym"], "win": win, "entry": rec["days"][ed], "emin": em,
@@ -2273,7 +2284,8 @@ def study(paths, syms, summary, nifty_rows, bars_df, cal_df, daily_sources):
                        "season_refit": refit.get(s), "season_tab": tab.get(s), "causal_bad_candles": r["causal_bad_candles"],
                        "break_days": r["break_days"], "gap_breaks": r["gap_breaks"],
                        "cas_days": r["cas_days"], "cas_official_close_used_missing_mismatch": r["cas_official_close"],
-                       "locked_breaks_skipped": r["locked_breaks"]} for s, r in recs.items()}
+                       "locked_breaks_skipped": r["locked_breaks"], "locked_I_days_skipped": r.get("locked_I_days", 0)}
+                  for s, r in recs.items()}
     agree = sum(1 for s in refit if s in tab and refit[s]["entry"] == tab[s]["entry"])
     res = {
         "generated_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -2312,7 +2324,7 @@ def study(paths, syms, summary, nifty_rows, bars_df, cal_df, daily_sources):
                                                  "the same number of one-at-a-time trades per stock and period (rand_pack); pctile (descriptive), t vs random "
                                                  "(month-clustered) and beats_random (OOS n >= 20, net and stress > 0, t >= 1.645) "
                                                  "only for styles known at the entry",
-                     "fills": ("target = limit at entry open x (1+T), needs a print 0.05% through (a session's first candle opening beyond it fills at that open); stop = stop order, fills at the level or the open of a candle opening through it; same candle = stop first unless it opened at/above the target; 5th-session 15:29 close otherwise (the last real price on a partial day). A trade is scored only if all 5 sessions after the signal are linked regular sessions in the data (no corporate-action night): signals in the last 5 sessions (open trades) and holds across a missing day or a non-regular session are not scored. I decision: days without a candle at/after 15:01 are not candidates. No circuit-limit model (single-price days are counted per stock)."),
+                     "fills": ("target = limit at entry open x (1+T), needs a print 0.05% through (a session's first candle opening beyond it fills at that open); stop = stop order, fills at the level or the open of a candle opening through it; same candle = stop first unless it opened at/above the target; 5th-session 15:29 close otherwise (the last real price on a partial day). A trade is scored only if all 5 sessions after the signal are linked regular sessions in the data (no corporate-action night): signals in the last 5 sessions (open trades) and holds across a missing day or a non-regular session are not scored. I decision: entry at the open of the first candle with a trade at/after 15:01 (none = not a candidate); a fill candle locked at a price band (one price, the day's high so far, 2/5/10/20% above the previous close) is not a candidate (locked_I_days_skipped). No other circuit-limit model (single-price days are counted per stock)."),
                      "windows": {"W": "month before the buy month, the buy month, calendar days 1-10 of the month after",
                                  "S": "buy month to sell month inclusive"},
                      "season_sources": {"refit": f"cycles.py rule A refit on daily bars to {CUTOFF_YM} (honest)",
@@ -2543,6 +2555,9 @@ def load_summary():
         b = open(SUMMARY_PATH, "rb").read()
         src, commit = "checked-out working tree (not pinned)", "working-tree"
     else:
+        import re   # a commit hash only: a value starting with "-" would reach git as an option (--upload-pack=...)
+        if not re.fullmatch(r"[0-9a-fA-F]{7,40}", SUMMARY_COMMIT):
+            raise RuntimeError("summary commit must be main or a commit hash")
         r = subprocess.run(["git", "show", f"{SUMMARY_COMMIT}:{SUMMARY_PATH}"], capture_output=True, timeout=120)
         if r.returncode != 0:
             subprocess.run(["git", "fetch", "--no-tags", "--depth=1", "origin", SUMMARY_COMMIT], capture_output=True, timeout=300)

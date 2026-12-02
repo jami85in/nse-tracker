@@ -61,7 +61,8 @@ doesn't repeat it). Checks:
   6. Level / volume WATCH alerts (added 2 Dec 2026, scripts/cycle_signals.py): STRONG cycle stocks from the month
      before their buy month through their sell month that break their 20-day, 55-day or 52-week high or tested
      resistance for the first time today (a gap open counts), or trade >= 3x their usual volume for the time of day,
-     or both ("level + 2x volume"). Priority 3, "WATCH (untested)" until research-04 stats exist; at most one
+     or a level break with volume >= 2x ("level + 2x volume"). Priority 3, always "WATCH (untested)": research-04
+     (2 Dec 2026) found no break rule that beat random on 2023-26 after costs; at most one
      alert per stock per signal per day, and one ping per stock per round. Today's signals go to the private
      market/cycle_signals_today.json for the Cycles tab.
 
@@ -1162,7 +1163,7 @@ def main():
              "ord-done": ("✅", "orders filled", " Details in Kite."), "ord-rej": ("❌", "orders rejected", " See Kite."),
              "ord-near": ("👀", "stocks near their pending order", ""),
              "sig": ("👀", "cycle stocks broke a key level or ran heavy volume (WATCH)",
-                     " Watch signals, not buy signals, untested unless the stock's Cycles card shows a backtest;"
+                     " Watch signals, not buy signals, all untested (research-04 found no break rule that beat random);"
                      " levels and volume are on the Cycles tab.")}
     batch_keys = {}
     try:   # WATCH alerts: one ping per stock per round (several levels / volume at once); members remembered below

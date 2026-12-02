@@ -3,16 +3,18 @@
 
 Two parts, one set of definitions:
 
-1. NIGHTLY (python scripts/cycle_signals.py; .github/workflows/cycle_signals.yml, after the daily OHLC refresh):
+1. NIGHTLY (python scripts/cycle_signals.py; .github/workflows/cycle_signals.yml, after the daily OHLC refresh and the
+   index collector):
    for EVERY STRONG stock in data/cycles/summary.json it writes the PRIVATE file market/cycle_signals.json
    (Kite-derived volumes, so private; statistics only, no bars):
      levels for the next session (prior-day high, prior 20/55/250-session highs, tested resistance, tight-base top)
      and the last close's distance to each; Bollinger width and its 6-month percentile (squeeze), RSI14, EMA20/50
-     position, 5/20-session relative strength vs Nifty 50 (scripts/stock_snapshot.py does these); the last 3
+     position, 5/20-session relative strength vs Nifty 50 (scripts/stock_snapshot.py does these; sessions the index file
+     lacks are filled from NIFTYBEES, nifty_with_proxy()); the last 3
      sessions' volume vs their 20-session average (daily-kite volume where present, else 1-minute sums) with the day
      return and close vs VWAP; the accumulation flag; level breaks of the last 10 sessions (gap or cross, held or
      failed); the season status; and a time-of-day volume profile (median cumulative 1-minute volume at the end of
-     each 15-minute bucket over the last 20 sessions, closing-auction aware); plus research-04 stats when present.
+     each 15-minute bucket over the last 20 sessions, closing-auction aware); plus research-04's per-stock break counts (in the private repo since 2 Dec 2026).
    A missing input does not stop the run: what can be computed is written, data_status says what is missing.
 
 2. INTRADAY (live_alerts(), called by scripts/notify.py every price-loop round): for the alert universe (STRONG
@@ -45,7 +47,8 @@ Definitions (fixed)
     in season = after that to the month before the sell month; sell month; else out of season (panel, no alerts).
   * research-04 (PRIVATE analysis/research-04/per_stock.csv[.gz], breakouts.csv): decision B (enter after the first
     cross of the level), +5% target / -3% stop within 5 sessions, min 8 trades, refitS > refit > tab seasons.
-    Shown only when present; until then alerts and the panel say "untested".
+    Shown as past counts only: research-04 (2 Dec 2026) found no break rule that beat random on 2023-26 after
+    costs, so every alert and the panel stay "WATCH (untested)".
 
 Alert texts carry no quantity or cost. Logs print counts only (no symbols, prices or volumes).
 Env: SECRETS_REPO_PAT, SECRETS_REPO, CS_WORK (default /tmp/cycle_signals), CS_DATA (default data), CS_END (YYYY-MM-DD).
@@ -474,18 +477,19 @@ def _alert_texts(sym, sigs, ctx):
     kinds = {x["signal"] for x in sigs}
     stats = [research_line(ns, x["signal"], se["window"]) for x in lv]
     stats = [x for x in stats if x]
-    tested = bool(lv) and len(stats) == len(lv) and "vol" not in kinds and all(
-        ((((ns or {}).get("research") or {}).get(x["signal"]) or {}).get(se["window"]) or {}).get("pick") == "ALL" for x in lv)
-    tag = "WATCH" if tested else "WATCH (untested)"
+    # research-04 (2 Dec 2026) found no break rule that beat random on 2023-26 after costs: every alert stays
+    # "untested", with or without a stock's past break counts (facts, not a tested edge).
+    tag = "WATCH (untested)"
     parts = []
     if lv:
         groups = []                                    # levels at the same price are named together
         for x in lv:
-            if groups and abs(groups[-1][1] - x["level"]) < 1e-6:
-                groups[-1][0].append(LEVEL_NAME[x["signal"]])
+            g = next((g for g in groups if abs(g[1] - x["level"]) < 1e-6), None)   # same price, even if not adjacent
+            if g:
+                g[0].append(LEVEL_NAME[x["signal"]])
             else:
                 groups.append(([LEVEL_NAME[x["signal"]]], x["level"]))
-        names = [(" and ".join(g[0]) if len(g[0]) > 1 else g[0][0]) + f" {rupees(g[1])}" for g in groups]
+        names = [(", ".join(g[0][:-1]) + " and " + g[0][-1] if len(g[0]) > 1 else g[0][0]) + f" {rupees(g[1])}" for g in groups]
         joined = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
         gap_all = all(x["gap"] for x in lv)
         parts.append(f"{sym} {'opened above' if gap_all else 'broke'} its {joined}" + (" (gap)" if gap_all else f" at {at}"))
@@ -590,7 +594,8 @@ def _merge_today(old, today, found, livemap, st, now):
     doc["live"] = lv
     doc["status"] = st
     doc["updated_at"] = now.strftime("%Y-%m-%d %H:%M IST")
-    doc["note"] = ("WATCH signals, untested until research-04 stats exist; not buy signals. pace = today's volume / the "
+    doc["note"] = ("WATCH signals, untested (research-04 found no break rule that beat random); not buy signals. "
+                   "pace = today's volume / the "
                    "stock's usual volume by this time of day.")
     return doc
 
@@ -639,7 +644,10 @@ def nightly_doc(priv, now, max_age=1800):
     """The nightly market/cycle_signals.json, cached on the runner for max_age seconds; None if unavailable."""
     try:
         c = json.load(open(NIGHTLY_CACHE))
-        if now.timestamp() - float(c.get("_fetched", 0)) < max_age and c.get("_day") == now.date().isoformat():
+        # today's file (levels_for = today) is built once a night: keep it for the runner's day; refetch only a
+        # failed or older read, every max_age (no routine private read in the 15:10-15:30 buy-at-close rounds)
+        if c.get("_day") == now.date().isoformat() and (now.timestamp() - float(c.get("_fetched", 0)) < max_age
+                                                        or (c.get("doc") or {}).get("levels_for") == c.get("_day")):
             return c.get("doc")
     except (OSError, ValueError, AttributeError):
         pass
@@ -760,15 +768,47 @@ def build_stock(sym, row, as_of, public, nifty, minutes, dh, dk, bars, prev, res
     return out
 
 
+NIFTY_PROXY = "NIFTYBEES"   # Nifty 50 ETF: its daily bar comes with the stocks' in the same OHLC refresh
+
+
+def nifty_with_proxy(nifty, etf):
+    """The Nifty 50 series with the sessions the index file lacks (index_collect runs hours late or skips a day)
+    filled from the ETF's change: close[d] = close[prev] x etf[d] / etf[prev], prev = the session before with both.
+    1-day tracking gap 2020-2026: median 0.08 pp, p95 0.3 pp. -> (series, filled dates); the input if nothing to fill."""
+    if not nifty or not etf or not nifty["dates"]:
+        return nifty, []
+    import numpy as np
+    have = {d: float(c) for d, c in zip(nifty["dates"], nifty["C"])}
+    ec = {d: float(c) for d, c in zip(etf["dates"], etf["C"])}
+    first, filled, prev = nifty["dates"][0], [], None
+    for d in sorted(set(have) | {x for x in ec if x > first}):
+        if d not in have and prev is not None and d in ec and ec.get(prev, 0) > 0:
+            have[d] = have[prev] * ec[d] / ec[prev]
+            filled.append(d)
+        if d in have and d in ec:
+            prev = d
+    if not filled:
+        return nifty, []
+    ds = sorted(have)
+    c = np.array([have[d] for d in ds])
+    return {"dates": ds, "O": c, "H": c, "L": c, "C": c}, filled
+
+
 def build(summary_doc, as_of, src, data_dir, prev_doc=None, research=None):
     import stock_snapshot as SS
     rows = strong_rows((summary_doc or {}).get("stocks"))
     syms = [s["symbol"] for s in rows]
     publics = {s: SS.load_public(os.path.join(data_dir, "backtest", "raw_ohlc", f"{s}.json")) for s in syms}
-    nifty = SS.load_public(os.path.join(data_dir, "backtest", "raw_indices", "Nifty_50.json"))
+    nifty_raw = SS.load_public(os.path.join(data_dir, "backtest", "raw_indices", "Nifty_50.json"))
+    nifty, proxied = nifty_with_proxy(nifty_raw, SS.load_public(os.path.join(data_dir, "backtest", "raw_ohlc",
+                                                                              f"{NIFTY_PROXY}.json")))
     counts = {"minute_day_files": 0, "minute_month_files": 0, "daily_history_rows": 0, "minute_days_missing": 0,
               "daily_kite_files": 0, "daily_kite_rows": 0}
     general = []
+    if as_of in proxied:
+        general.append({"level": "note", "text": f"Nifty 50 for {as_of} not in the index file yet: relative strength "
+                                                 f"uses {NIFTY_PROXY}'s change for {sum(1 for d in proxied if d > nifty_raw['dates'][-1])} "
+                                                 "session(s); rebuilt when the index lands"})
     have = [s for s in syms if publics.get(s) is not None]
     minutes, dh, dk = SS.collect(src, have, publics, as_of, 3, True, counts, general) if have else ({}, {}, {})
     import market_session as M
@@ -796,7 +836,8 @@ def build(summary_doc, as_of, src, data_dir, prev_doc=None, research=None):
     doc = {"generated_at": dt.datetime.now(IST).strftime("%Y-%m-%d %H:%M IST"), "as_of": as_of,
            "levels_for": nxt.isoformat(), "version": 1,
            "minute_as_of_ok": bool(have) and n_min >= 0.8 * len(have),
-           "nifty_as_of_ok": bool(nifty) and as_of in nifty["dates"],
+           "nifty_as_of_ok": bool(nifty_raw) and as_of in nifty_raw["dates"],   # the index itself (the skip needs it)
+           "nifty_proxy_dates": [d for d in proxied if d <= as_of][-5:],
            "research": {"available": bool(research), "files": (research or {}).get("files") or [], "pooled": pooled},
            "data_status": {"general": general, "stocks_failed": len(missing), "counts": counts},
            "definitions": {"levels": "sessions before the day, split/bonus-adjusted (cycles.py); h20/h55/h52w = highest high "

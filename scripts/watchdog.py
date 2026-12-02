@@ -22,6 +22,8 @@ Checks:
   6. No HUF Kite login 15 minutes after the open.
   7. No evening check-in for the last session by 10 hours after its close.
   8. The NSE calendar copies in agents.html / app.src.html out of step with market_session.py.
+  9. market/cycle_signals.json (private; only its dates are kept) not built for today by 08:45 IST on a session day:
+     the level/volume WATCH alerts and the Cycles panel then use an older build.
 With --morning (called in every round of the live price loop; acts once a day from 08:45 IST
 if today's login is done, else from 09:05): one summary before the open — login done, scan ran,
 ledger current, open ledger items, watchdog alive, 1-minute backfill — once a day.
@@ -97,7 +99,7 @@ def scan_ok(scan, now):
 
 
 def checks(now, digest, progress, scan, state, prices=None, login_ok=None, checkin_day=None, cal_drift=None,
-           login_at=None):
+           login_at=None, cs=None):
     """-> list of (key, title, body, priority). Pure: no network, for tests.
     login_ok: True / False / None (unknown); login_at: when today's login was saved (IST) or None.
     checkin_day: the last checked IST date ('' when never), None when unreadable.
@@ -173,6 +175,13 @@ def checks(now, digest, progress, scan, state, prices=None, login_ok=None, check
         out.append((f"calendar-drift|{'; '.join(cal_drift)}", "NSE calendar copies differ",
                     "Holiday / special-session lists differ from scripts/market_session.py: " + "; ".join(cal_drift)
                     + ". Update them together.", 3))
+    # 9. nightly cycle signals not built for today (cs: its date fields; None = not read)
+    if sess_today and cs is not None and sess_today[0] - dt.timedelta(minutes=30) <= now <= sess_today[1] \
+            and cs.get("levels_for") != today.isoformat():
+        out.append((f"cycle-signals-stale|{today}", "Cycle signals not built for today",
+                    f"market/cycle_signals.json is for {cs.get('levels_for') or 'no date'} (built "
+                    f"{cs.get('generated_at') or 'never'}): the level/volume WATCH alerts and the Cycles panel use an "
+                    f"older build. Check the 'Cycle signals' and 'NSE Daily OHLC Refresh' workflows.", 3))
     return out
 
 
@@ -252,6 +261,13 @@ def morning_lines(now, digest, progress, scan, state, login_ok):
             fine.append(f"1-minute backfill {done}/{total}")
         elif total:
             fine.append("1-minute backfill complete")
+        dd = progress.get("daily_done")
+        if dd and lc and dd < lc.date().isoformat():
+            todo.append(f"Daily candles (Kite) last saved for {dd} - check the minute archive workflow.")
+        elif dd:
+            fine.append("daily candles current")
+        elif progress.get("daily_parts"):
+            fine.append(f"daily candles backfill {len(progress['daily_parts'])} part(s)")
     title = "Ready for the open" if not todo else todo[0].split(":")[0].split(" - ")[0]
     lines = todo + (["OK: " + ", ".join(fine)] if fine else []) + ([known] if known else [])
     return title, lines
@@ -345,10 +361,19 @@ def main():
     except Exception as e:
         print(f"::warning::calendar check failed ({type(e).__name__})")
         cal_drift = None
+    cs = None
+    if session(now.date()) and dt.time(8, 30) <= now.time() <= dt.time(15, 30):
+        try:   # only the date fields are kept
+            doc, _ = priv.get_json("market/cycle_signals.json", None)
+            doc = doc if isinstance(doc, dict) else {}
+            cs = {k: doc.get(k) for k in ("as_of", "levels_for", "generated_at", "nifty_as_of_ok")}
+            del doc
+        except Exception:
+            cs = None
     state, sha = priv.get_json(STATE, None)
     first = state is None
     state = state or {}
-    found = checks(now, digest, progress, scan, state, prices, login_ok, checkin_day, cal_drift, login_at)
+    found = checks(now, digest, progress, scan, state, prices, login_ok, checkin_day, cal_drift, login_at, cs)
     sent = state.setdefault("sent", {})
     keys = {k for k, *_ in found}
     new = [f for f in found if f[0] not in sent]
@@ -361,6 +386,8 @@ def main():
         unknown.add("checkin-missed")
     if cal_drift is None:
         unknown.add("calendar-drift")
+    if cs is None:
+        unknown.add("cycle-signals-stale")
     for k in list(sent):
         if k not in keys and k.split("|")[0] not in unknown:
             sent.pop(k)
