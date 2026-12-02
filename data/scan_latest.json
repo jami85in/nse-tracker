@@ -1,5 +1,5 @@
 {
-  "scan_time": "2026-12-02 21:41 IST",
+  "scan_time": "2026-12-02 23:54 IST",
   "market_mood": "CAUTIOUS \u2014 9 clean squeeze entries (In Play) and 153 blast exit signals across 162 tracked setups. 21 lower-conviction countertrend signals held separately.",
   "squeeze_stocks": [
     {
@@ -40,7 +40,7 @@
       "status": "SQUEEZE",
       "first_seen": "2026-12-02",
       "confidence": "HIGH",
-      "reason": "Tight 3.5% BB squeeze; stoch_k 32.6 turning sharply above 21.1."
+      "reason": "Tight 3.5% BB squeeze; stoch_k 32.6 turning sharply above stoch_d 21.1."
     },
     {
       "symbol": "CONSOFINVT",
@@ -80,7 +80,7 @@
       "status": "SQUEEZE",
       "first_seen": "2026-12-01",
       "confidence": "HIGH",
-      "reason": "Extreme BB collapse to 1.7% from 14.9%; stoch_k rising above 13.6."
+      "reason": "Extreme BB collapse to 1.7% from 14.9%; stoch_k turning above stoch_d."
     },
     {
       "symbol": "BRIGHOTEL",
@@ -210,7 +210,7 @@
       "promoted_from_watchlist": true,
       "promoted_date": "2026-12-02",
       "confidence": "HIGH",
-      "reason": "BB width crushed to 4.5% from 15%; stoch_k 38.6 leading stoch_d 27.8."
+      "reason": "BB crushed to 4.5% from 15%; stoch_k 38.6 leading stoch_d 27.8 upward."
     },
     {
       "symbol": "SUNDRMFAST",
@@ -332,7 +332,7 @@
       "status": "SQUEEZE",
       "first_seen": "2026-12-02",
       "confidence": "HIGH",
-      "reason": "BB squeezed to 2.3% from 7%; stoch_k 4.9 at extreme oversold turning point."
+      "reason": "BB squeezed to 2.3% from 7%; stoch_k 4.9 at extreme low signaling reversal."
     },
     {
       "symbol": "ESCORTS",
@@ -544,7 +544,7 @@
       "status": "SQUEEZE",
       "first_seen": "2026-11-25",
       "confidence": "HIGH",
-      "reason": "BB width 3.4% with stoch_k 17.2 surging far above stoch_d 5.7."
+      "reason": "BB at 3.4% from 4.3%; stoch_k 17.2 surging well above stoch_d 5.7."
     },
     {
       "symbol": "IVC",
@@ -788,7 +788,7 @@
       "promoted_from_watchlist": true,
       "promoted_date": "2026-09-17",
       "confidence": "MEDIUM",
-      "reason": "Ultra-tight 0.88% BB but stoch_k 33.3 barely above stoch_d 29.7."
+      "reason": "Ultra-tight BB at 0.88%; stoch_k barely nudging above stoch_d 29.7."
     },
     {
       "symbol": "LGBBROSLTD",
@@ -1297,7 +1297,7 @@
       "first_seen": "2026-11-13",
       "blast_triggered_date": "2026-11-13",
       "confidence": "HIGH",
-      "reason": "Up 69.78% over 23 days since squeeze entry; momentum still expanding strongly."
+      "reason": "Up 69.78% over 23 days since squeeze entry at 203.97."
     },
     {
       "symbol": "GOYALALUM",
@@ -1340,7 +1340,7 @@
       "original_squeeze_entry_price": 6.36,
       "original_squeeze_entry_date": "2026-08-26",
       "confidence": "HIGH",
-      "reason": "Up 56.7% over 6 days since squeeze entry; stoch_k at near-perfect 99.7."
+      "reason": "Up 56.7% over 6 days since squeeze entry at 5.75."
     },
     {
       "symbol": "BALKRISHNA",
@@ -1381,7 +1381,7 @@
       "first_seen": "2026-12-01",
       "blast_triggered_date": "2026-12-01",
       "confidence": "HIGH",
-      "reason": "Up 49.04% over 9 days since squeeze entry; BB width surging to 72.9%."
+      "reason": "Up 49.04% over 9 days since squeeze entry at 15.05."
     },
     {
       "symbol": "ARIS",
@@ -1422,7 +1422,7 @@
       "first_seen": "2026-11-17",
       "blast_triggered_date": "2026-11-17",
       "confidence": "HIGH",
-      "reason": "Up 48.97% over 30 days since squeeze entry; stoch_k 94.7 remains elevated."
+      "reason": "Up 48.97% over 30 days since squeeze entry at 138.01."
     },
     {
       "symbol": "SHALPAINTS",
@@ -1463,7 +1463,7 @@
       "first_seen": "2026-11-13",
       "blast_triggered_date": "2026-11-13",
       "confidence": "HIGH",
-      "reason": "Up 43.06% over 23 days since squeeze entry; stoch near perfect 99.2."
+      "reason": "Up 43.06% over 23 days since squeeze entry at 81.07."
     },
     {
       "symbol": "THOMASCOTT",
@@ -1504,7 +1504,7 @@
       "first_seen": "2026-11-30",
       "blast_triggered_date": "2026-11-30",
       "confidence": "HIGH",
-      "reason": "Up 39.04% over 23 days since squeeze entry; BB exploded to 43.2%."
+      "reason": "Up 39.04% over 23 days since squeeze entry at 290.1."
     },
     {
       "symbol": "VCL",
@@ -1545,7 +1545,7 @@
       "first_seen": "2026-11-25",
       "blast_triggered_date": "2026-11-25",
       "confidence": "HIGH",
-      "reason": "Up 38.41% over 12 days since squeeze entry; stoch_k and stoch_d at 100."
+      "reason": "Up 38.41% over 12 days since squeeze entry at 1.64."
     },
     {
       "symbol": "KITEX",
@@ -1586,7 +1586,7 @@
       "first_seen": "2026-12-02",
       "blast_triggered_date": "2026-12-02",
       "confidence": "MEDIUM",
-      "reason": "Up 38.38% over 30 days since squeeze entry; stoch_k 86.8 still above 56.6."
+      "reason": "Up 38.38% over 30 days since squeeze entry at 115.77."
     },
     {
       "symbol": "SYNCOMF",
