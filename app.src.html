@@ -359,7 +359,7 @@ const RAW_BASE    = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_R
 // instead of requiring a manual file diff to find out. This exists because
 // PWA/service-worker caching has repeatedly made "is this actually deployed
 // yet" the hardest part of diagnosing issues in this app.
-const BUILD_VERSION = "2026-12-02.1";
+const BUILD_VERSION = "2026-12-02.2";
 
 // NSE trading calendar — keep in step with scripts/market_session.py.
 // Special sessions on a weekend (Diwali Muhurat) and weekday holidays.
@@ -3237,7 +3237,8 @@ function CycleDetail({ symbol, summaryRow, held, onClose, sizeNote, onBuy, longR
 // Per stock: levels for the session (prior-day / 20-day / 55-day / 52-week highs, tested resistance, tight-base top)
 // vs the live price, today's volume pace (today's volume / the stock's usual volume by this time of day), squeeze,
 // RSI, EMAs, relative strength vs Nifty, the accumulation flag, recent level breaks and whether they held, today's
-// WATCH alerts and (once research-04 lands) the stock's backtest of each break. From the PRIVATE files
+// WATCH alerts and research-04's past counts of each break (2 Dec 2026: no rule beat random, so alerts stay
+// "untested"). From the PRIVATE files
 // market/cycle_signals.json (nightly, scripts/cycle_signals.py) and market/cycle_signals_today.json (price loop),
 // read with the read-only key like the Ledger; without the key or the files the panel says so and the tab works as before.
 const CS_LEVELS = [["h52w", "52-week high"], ["h55", "55-day high"], ["res", "Tested resistance"], ["h20", "20-day high"], ["base", "Tight-base top"], ["pdh", "Prior-day high"]];
@@ -3277,9 +3278,14 @@ const csOrd = n => { const v = Math.round(n), t = v % 100; return `${v}${t >= 11
 const csToday = sig => (sig && sig.today && sig.today.date === istToday() ? sig.today : null);
 // Price to compare with the levels: the live price when it belongs to the session the levels are for, else the
 // nightly close (the levels are then the next session's).
+// Only a price stamped today counts (LIVE_PRICE_ASOF): out-of-season STRONG stocks aren't in the Kite loop, so their
+// "live" price is the scan baseline's previous close; after 15:30 (or with Kite a few minutes late) today's last price
+// still beats the nightly close. live = fresh Kite feed; at = time of a today's price that isn't live.
 function csPrice(st, livePrice, pricesStale) {
-  if (typeof livePrice === "number" && !pricesStale && st && st.levels_for === istToday()) return { p: livePrice, live: true };
-  return { p: st ? st.close : null, live: false };
+  const today = istToday(), at = st ? String(LIVE_PRICE_ASOF[st.symbol] || "") : "";
+  if (typeof livePrice === "number" && st && st.levels_for === today && at.slice(0, 10) === today)
+    return { p: livePrice, live: !pricesStale, at: pricesStale ? at.slice(11, 16) : null };
+  return { p: st ? st.close : null, live: false, at: null };
 }
 function csResearch(st, sigKey) {
   const w = st && st.season && st.season.window;
@@ -3291,7 +3297,7 @@ function csResearch(st, sigKey) {
 // One line for a Cycles card: nearest level above, volume, squeeze/RSI, today's alerts.
 function CySignalsLine({ symbol, sig, livePrice, pricesStale }) {
   const st = sig && sig.nightly && sig.nightly.stocks[symbol];
-  if (!st || !st.levels) return null;
+  if (!st || !st.levels || (sig.nightly.as_of && st.levels_as_of && st.levels_as_of < sig.nightly.as_of)) return null;   // bars stopped: stale levels
   const td = csToday(sig);
   const { p } = csPrice(st, livePrice, pricesStale);
   const live = td && td.live && td.live[symbol];
@@ -3308,7 +3314,7 @@ function CySignalsLine({ symbol, sig, livePrice, pricesStale }) {
   if (st.accumulation && st.accumulation.flag) bits.push("accumulation");
   return (
     <div style={{ color: T.muted, fontSize: 11, marginTop: 3 }}>
-      📡 {bits.join(" · ") || "no level above the price"}
+      📡 {st.levels_for && st.levels_for < istToday() ? `⚠ levels for ${cyDate(st.levels_for)} (file out of date) · ` : ""}{bits.join(" · ") || "no level above the price"}
       {alerts.length > 0 && <span style={{ color: T.warn, fontWeight: 700 }}> · 🔔 {alerts.map(a => `${CS_NAME[a.signal] || a.signal} ${a.at === "open" ? "at open" : a.at}`).join(", ")} (WATCH)</span>}
     </div>
   );
@@ -3318,31 +3324,30 @@ function CySignalsPanel({ symbol, sig, livePrice, pricesStale }) {
   if (sig.nokey) return <CySection title="📡 Signals & levels"><div style={{ color: T.muted, fontSize: 12 }}>Levels, volume and today's alerts need the read-only key (save it on the Portfolio tab).</div></CySection>;
   if (sig.err) return <CySection title="📡 Signals & levels"><div style={{ color: T.red, fontSize: 12 }}>{sig.err}</div></CySection>;
   const st = sig.nightly && sig.nightly.stocks[symbol];
-  if (!st) return <CySection title="📡 Signals & levels"><div style={{ color: T.muted, fontSize: 12 }}>{sig.nightly ? "Only STRONG cycle stocks have signals." : "No signals file yet: the “Cycle signals” workflow builds it after each evening's price update."}</div></CySection>;
+  if (!st) return <CySection title="📡 Signals & levels"><div style={{ color: T.muted, fontSize: 12 }}>{sig.nightly ? `Not in the latest signals build${sig.nightly.generated_at ? ` (${sig.nightly.generated_at})` : ""}: a stock that has just become STRONG is added at the next nightly run.` : "No signals file yet: the “Cycle signals” workflow builds it after each evening's price update."}</div></CySection>;
   if (!st.levels) return <CySection title="📡 Signals & levels"><div style={{ color: T.muted, fontSize: 12 }}>No levels for this stock in the latest build{(st.notes || []).length ? ` (${st.notes[0]})` : ""}.</div></CySection>;
   const td = csToday(sig);
-  const { p, live: isLive } = csPrice(st, livePrice, pricesStale);
+  const { p, live: isLive, at: pAt } = csPrice(st, livePrice, pricesStale);
   const lt = td && td.live && td.live[symbol];
   const alerts = td ? td.signals.filter(x => x.symbol === symbol) : [];
   const ind = st.ind || {};
   const tested = st.research && Object.keys(st.research).length > 0;
-  const alertsTested = alerts.length > 0 && alerts.every(a => csResearch(st, a.signal));
   const note = tested
-    ? "Watch signals, not buy signals. “past …” lines: research-04 backtest (enter after the first cross, +5% target before a −3% stop within 5 sessions, after costs); levels without one are untested."
-    : "Watch signals, not buy signals. UNTESTED: research-04's backtest of each break for this stock isn't in yet.";
+    ? "Watch signals, not buy signals, all untested: research-04 found no break rule that beat random on 2023-26 after costs. “past …” lines are its counts for this stock (enter after the first cross, +5% target before a −3% stop within 5 sessions, after costs)."
+    : "Watch signals, not buy signals, all untested: research-04 found no break rule that beat random on 2023-26 after costs, and has too few past breaks of this stock to count.";
   const row = (label, value, color) => (
     <div style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "4px 0", borderTop: `1px solid ${T.border}`, fontSize: 12 }}>
       <span style={{ color: T.muted }}>{label}</span><span style={{ color: color || T.text, textAlign: "right" }}>{value}</span>
     </div>
   );
   return (
-    <CySection title="📡 Signals & levels" note={`${st.season ? st.season.label[0].toUpperCase() + st.season.label.slice(1) + " · " : ""}levels for ${cyDate(st.levels_for)} from bars to ${cyDate(st.levels_as_of)} · ${isLive ? `live ${cyRs(p)}` : `close ${cyRs(p)}`}${tested ? "" : " · UNTESTED"}${st.levels_for && st.levels_for < istToday() ? ` · ⚠ OUT OF DATE (file built ${(sig.nightly.generated_at || "?").slice(0, 10)})` : ""}`}>
+    <CySection title="📡 Signals & levels" note={`${st.season ? st.season.label[0].toUpperCase() + st.season.label.slice(1) + " · " : ""}levels for ${cyDate(st.levels_for)} from bars to ${cyDate(st.levels_as_of)}${sig.nightly.as_of && st.levels_as_of && st.levels_as_of < sig.nightly.as_of ? " ⚠ (no bars since: levels stale)" : ""} · ${isLive ? `live ${cyRs(p)}` : pAt ? `last ${cyRs(p)} at ${pAt}` : `close ${cyDate(st.levels_as_of)} ${cyRs(p)}`}${tested ? "" : " · UNTESTED"}${st.levels_for && st.levels_for < istToday() ? ` · ⚠ OUT OF DATE (file built ${(sig.nightly.generated_at || "?").slice(0, 10)})` : ""}`}>
       {alerts.length > 0 && (
         <div style={{ background: T.warnDim, border: `1px solid ${T.warn}55`, borderRadius: 8, padding: "6px 8px", marginBottom: 8, fontSize: 12, color: T.warn }}>
-          🔔 Today: {alerts.map((a, i) => <span key={i}>{i ? " · " : ""}{CS_NAME[a.signal] || a.signal}{a.level ? ` ${cyRs(a.level)}` : ""} {a.at === "open" ? "at the open (gap)" : `at ${a.at}`}{typeof a.pace === "number" ? ` (vol ${csX(a.pace)})` : ""}</span>)} — WATCH{alertsTested ? "" : " (untested)"}
+          🔔 Today: {alerts.map((a, i) => <span key={i}>{i ? " · " : ""}{CS_NAME[a.signal] || a.signal}{a.level ? ` ${cyRs(a.level)}` : ""} {a.at === "open" ? "at the open (gap)" : `at ${a.at}`}{typeof a.pace === "number" ? ` (vol ${csX(a.pace)})` : ""}</span>)} — WATCH (untested)
         </div>
       )}
-      <div style={{ fontSize: 11, color: T.muted, marginBottom: 4 }}>Levels vs {isLive ? "the live price" : "the last close"}</div>
+      <div style={{ fontSize: 11, color: T.muted, marginBottom: 4 }}>Levels vs {isLive ? "the live price" : pAt ? "today's last price" : "the last close"}</div>
       {CS_LEVELS.filter(([k]) => typeof st.levels[k] === "number").map(([k, label]) => {
         const L = st.levels[k], d = typeof p === "number" ? (L / p - 1) * 100 : null;
         const broken = d != null && d < 0;
@@ -3351,7 +3356,7 @@ function CySignalsPanel({ symbol, sig, livePrice, pricesStale }) {
           <div key={k} style={{ padding: "4px 0", borderTop: `1px solid ${T.border}`, fontSize: 12 }}>
             <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
               <span style={{ color: T.muted }}>{label}</span>
-              <span style={{ color: broken ? T.green : T.text }}>{cyRs(L)} <span style={{ color: T.muted }}>{d == null ? "" : broken ? `· price ${((p / L - 1) * 100).toFixed(1)}% above${isLive ? " (broken today)" : ""}` : `· +${d.toFixed(1)}% away`}</span></span>
+              <span style={{ color: broken ? T.green : T.text }}>{cyRs(L)} <span style={{ color: T.muted }}>{d == null ? "" : broken ? `· price ${((p / L - 1) * 100).toFixed(1)}% above${isLive || pAt ? " (broken today)" : ""}` : `· +${d.toFixed(1)}% away`}</span></span>
             </div>
             {rs && <div style={{ color: T.muted, fontSize: 10, textAlign: "right" }}>past {rs}</div>}
           </div>
@@ -3370,7 +3375,7 @@ function CySignalsPanel({ symbol, sig, livePrice, pricesStale }) {
       {(st.breaks || []).length === 0 ? <div style={{ color: T.muted, fontSize: 12 }}>None.</div> : st.breaks.slice().reverse().map((b, i) =>
         row(`${cyDate(b.date)} · ${CS_NAME[b.level] || b.level} ${cyRs(b.price)}`, `${b.style === "gap" ? "gap open" : "intraday cross"} · ${b.status}`, b.held ? T.green : T.red))}
       <div style={{ color: T.muted, fontSize: 10, marginTop: 8, lineHeight: 1.4 }}>
-        {note} Phone alerts (one per stock and signal a day) come for STRONG stocks from the month before the buy month to the sell month: first break today of the 20-day, 55-day or 52-week high or tested resistance, or volume 3x+ its usual for the time of day.
+        {note} Phone alerts (one per stock and signal a day) come for STRONG stocks from the month before the buy month to the sell month: first break today of the 20-day, 55-day or 52-week high or tested resistance, volume 3x+ its usual for the time of day, or a break with volume 2x+.
         {sig.nightly && sig.nightly.generated_at ? ` Built ${sig.nightly.generated_at}.` : ""}
       </div>
     </CySection>
@@ -6961,7 +6966,7 @@ function App() {
                 { title: "🧭 Reading the Long tab order", color: T.accent, body: "Live cards are ranked best-first: validated signals (STRONG + weekly trend confirmed), then conviction and confidence, with a bonus for still being near entry. A card within 2% of its −7% stop shows an amber warning and drops to the bottom. If you already own the stock, the card shows your quantity and what the shares you still hold cost (from the ledger).\nA scan that finishes after midnight belongs to the previous session — the header shows it as e.g. “scan 11-05 close (ran 11-06 00:57)”." },
                 { title: "🔻 Short tab", color: T.red, body: "Short Entries are bearish squeezes. Breaking Down lists stocks already falling — ranked by how much fall is left to the cover level. A short whose price has climbed back above its stop is marked STOP HIT (and hidden from Breaking Down), because the setup has failed." },
                 { title: "📒 Ledger — three costs", color: T.accent, body: "Original buy price: what you first paid, carried through tax-harvest sell-and-rebuys.\nEffective cost (all-in): your true break-even — every buy, sell, intraday trade and charge for the current holding, plus any loss from earlier, closed-out rounds in the stock (earlier profits don't lower it), divided by shares held.\nTax cost (FIFO): the cost the tax rules use, so it resets when you harvest a loss or gain.\nThe ledger rebuilds itself every evening from Kite, and whenever you upload a tradebook or edit ledger/adjustments.csv (IPO allotments, rights, buybacks, splits, demergers)." },
-                { title: "🔄 What is the Cycles tab?", color: T.accent, body: "Stocks that repeat a yearly pattern — e.g. bottoming around March and rallying into September. Each card shows the buy/sell months, how many years it worked, and whether it beat the market. 'Buy now / soon' lists stocks whose usual buy month is now or next month. Tap any stock for its year-by-year cycle history. The list defaults to companies over ₹10,000 cr; the ₹5k+ / ₹3k+ chips widen it, but smaller companies' patterns held up noticeably less often in testing, so those cards carry a warning. Rebuilt weekly (Saturday)." },
+                { title: "🔄 What is the Cycles tab?", color: T.accent, body: "Stocks that repeat a yearly pattern — e.g. bottoming around March and rallying into September. Each card shows the buy/sell months, how many years it worked, and whether it beat the market. 'Buy now / soon' lists stocks whose usual buy month is now or next month. Tap any stock for its year-by-year cycle history. The list defaults to companies over ₹10,000 cr; the ₹5k+ / ₹3k+ chips widen it, but smaller companies' patterns held up noticeably less often in testing, so those cards carry a warning. Rebuilt weekly (Saturday).\n📡 Signals & levels (STRONG stocks, needs the read-only key): the session's 20-day, 55-day and 52-week highs, tested resistance and tight-base top, volume pace, squeeze, RSI and recent breaks. From the month before the buy month to the sell month your phone also gets WATCH alerts: the first break today of one of those highs or tested resistance, volume 3x+ its usual for the time of day, or a break with volume 2x+. They stay labelled untested (research-04, 2 Dec 2026, found no rule that beat random after costs) and are not buy signals." },
                 { title: "📊 Indicators used", color: T.warn, body: "Bollinger Bands: 20, 2 SD | EMA: 10 & 30 | RSI(14) → Stochastic 3/3 smoothing | Pivots: Traditional (prior day H/L/C) | Timeframe: Daily, for 5–10 day holds" },
                 { title: "⚠️ Disclaimer", color: T.red, body: "Educational and informational only — not investment advice. All trading decisions are your responsibility. Past patterns don't guarantee future returns." },
               ].map(({ title, color, body }) => (
