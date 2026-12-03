@@ -1,0 +1,752 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Trade Lab · NSE Tracker</title>
+<meta name="theme-color" content="#0A0E1A" />
+<!-- Trade Lab: Time Machine odds, position sizing with a risk check, and NSE bulk/block deals.
+     Separate from the main dashboard (index.html / app.src.html), which it does not touch.
+     Public file: holds no trade data and no keys. Account capital, limits and the paper log
+     are kept only in this browser (localStorage keys starting "lab_"). Engine: lab/engine.js.
+     Educational only. Not investment advice. -->
+<style>
+/* VOICE: a careful second opinion; IDEA: look before you risk a rupee; PICTURE: the fan of
+   possible next sessions with the target above and the stop below; COLOUR/TYPE: the dashboard's
+   navy, teal accent, system sans; LAYOUT: the answer first, then the evidence. */
+:root{--bg:#0A0E1A;--surface:#111827;--card:#161D2E;--border:#1E2D45;--ink:#E8EDF5;--muted:#8A97B3;
+ --accent:#00D4AA;--up:#22C55E;--down:#EF4444;--flat:#64748B;--warn:#FFB800;--info:#4FA3FF}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--ink)}
+body{font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
+a{color:var(--accent)}
+.wrap{max-width:1100px;margin:0 auto;padding:12px max(4vw,14px) 48px}
+.top{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.back{color:var(--muted);text-decoration:none;font-size:14px;padding:10px 0}
+.top .sp{flex:1}
+h1{font-size:clamp(28px,6vw,40px);line-height:1.05;margin:4px 0 4px}
+.sub{color:var(--muted);font-size:13px;margin:0}
+.disc{color:var(--muted);font-size:12.5px;margin:6px 0 0}
+.tabs{position:sticky;top:0;z-index:5;background:var(--bg);display:flex;gap:6px;overflow-x:auto;padding:12px 0 10px;margin-top:8px;border-bottom:1px solid var(--border);scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tab{flex:0 0 auto;background:var(--card);color:var(--muted);border:1px solid var(--border);border-radius:999px;padding:9px 15px;font:inherit;font-size:14px;cursor:pointer;min-height:42px}
+.tab[aria-selected=true]{background:var(--accent);color:#04110E;border-color:var(--accent);font-weight:600}
+.tab:focus-visible,.btn:focus-visible,.row:focus-visible,input:focus-visible,select:focus-visible,.chip:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+section[hidden]{display:none}
+.finding{font-size:17px;margin:16px 0 4px;line-height:1.4}
+.note{color:var(--muted);font-size:12.5px;margin:8px 0 0}
+.panel{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:14px;margin-top:14px}
+.panel h2{font-size:15px;margin:0 0 10px}
+.panel h3{font-size:13px;color:var(--muted);font-weight:600;margin:14px 0 6px}
+.btn{background:var(--card);color:var(--ink);border:1px solid var(--border);border-radius:10px;padding:10px 14px;font:inherit;font-size:14px;cursor:pointer;min-height:44px}
+.btn.primary{background:var(--accent);color:#04110E;border-color:var(--accent);font-weight:600}
+.btn.small{min-height:36px;padding:6px 10px;font-size:13px}
+.btn[disabled]{opacity:.5;cursor:default}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 0}
+.chip{background:var(--card);color:var(--muted);border:1px solid var(--border);border-radius:999px;padding:6px 12px;font:inherit;font-size:13px;cursor:pointer;min-height:36px}
+.chip[aria-pressed=true]{color:var(--ink);border-color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,var(--card))}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
+label.f{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--muted)}
+input,select{background:var(--bg);color:var(--ink);border:1px solid var(--border);border-radius:10px;padding:10px 12px;font:inherit;font-size:16px;min-height:44px;width:100%}
+.acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+/* odds list */
+.list{background:var(--surface);border:1px solid var(--border);border-radius:14px;overflow:hidden;margin-top:12px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:11px 14px;border-top:1px solid var(--border);cursor:pointer;width:100%;text-align:left;background:none;color:inherit;font:inherit;border-left:0;border-right:0;border-bottom:0}
+.row:first-child{border-top:0}
+.row:hover{background:#141c2c}
+.sym{font-weight:700;font-size:15px}
+.tags{color:var(--muted);font-size:12px}
+.num{font-variant-numeric:tabular-nums;text-align:right;font-weight:600}
+.num small{display:block;color:var(--muted);font-weight:400;font-size:11.5px}
+.bar{grid-column:1/-1;display:flex;height:8px;border-radius:4px;overflow:hidden;background:var(--border)}
+.bar i{display:block;height:100%}
+.bar .t{background:var(--up)}.bar .n{background:var(--flat)}.bar .s{background:var(--down)}
+.pos{color:var(--up)}.neg{color:var(--down)}
+.badge{display:inline-block;font-size:11.5px;font-weight:700;padding:2px 8px;border-radius:999px;margin-left:6px;vertical-align:1px;white-space:nowrap}
+.v-EDGE{color:var(--up);background:color-mix(in srgb,var(--up) 15%,transparent)}
+.v-COIN_FLIP{color:#cbd5e1;background:color-mix(in srgb,var(--flat) 30%,transparent)}
+.v-AGAINST{color:var(--down);background:color-mix(in srgb,var(--down) 15%,transparent)}
+.v-MIXED{color:var(--warn);background:color-mix(in srgb,var(--warn) 15%,transparent)}
+.v-NONE{color:var(--muted);background:var(--card)}
+.v-PASS{color:var(--up);background:color-mix(in srgb,var(--up) 15%,transparent)}
+.v-CAUTION{color:var(--warn);background:color-mix(in srgb,var(--warn) 15%,transparent)}
+.v-BLOCK{color:var(--down);background:color-mix(in srgb,var(--down) 15%,transparent)}
+.more{display:block;margin:12px auto 0}
+/* time machine */
+.verdict{display:flex;gap:14px;align-items:flex-start}
+.verdict .word{font-size:26px;font-weight:800;line-height:1.1}
+.outcome{display:flex;height:34px;border-radius:8px;overflow:hidden;margin:14px 0 6px}
+.outcome div{display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;color:#06101c;white-space:nowrap;overflow:hidden}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;color:var(--muted)}
+.legend b{color:var(--ink)}
+.kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-top:12px}
+.kv div{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:8px 10px}
+.kv span{display:block;font-size:11.5px;color:var(--muted)}
+.kv b{font-size:17px;font-variant-numeric:tabular-nums}
+svg.fan{width:100%;height:auto;display:block;margin-top:8px}
+table{width:100%;border-collapse:collapse;font-size:13.5px;font-variant-numeric:tabular-nums}
+th,td{padding:7px 6px;border-top:1px solid var(--border);text-align:right}
+th:first-child,td:first-child{text-align:left}
+th{color:var(--muted);font-weight:600;font-size:12px;border-top:0}
+.scroll{overflow-x:auto}
+ul.notes{margin:6px 0 0;padding-left:18px;color:var(--muted);font-size:12.5px}
+/* size & risk */
+.accts{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px;margin-top:12px}
+.acct{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:14px}
+.acct h3{margin:0 0 6px;font-size:16px;color:var(--ink)}
+.checks{list-style:none;margin:10px 0 0;padding:0;font-size:13px}
+.checks li{display:flex;gap:8px;padding:4px 0;border-top:1px dashed var(--border)}
+.checks li:first-child{border-top:0}
+.checks .st{flex:0 0 64px;font-weight:700;font-size:11.5px}
+.st.PASS{color:var(--up)}.st.CAUTION{color:var(--warn)}.st.BLOCK{color:var(--down)}
+details{margin-top:12px}
+summary{cursor:pointer;color:var(--accent);font-size:14px;padding:6px 0}
+.empty{color:var(--muted);padding:18px 14px;text-align:center;font-size:14px}
+.status{border-radius:12px;padding:10px 14px;margin-top:12px;font-size:13.5px}
+.status.ok{background:#0b1d17;border:1px solid #1b4d3e;color:#9fe8d2}
+.status.bad{background:#1d1606;border:1px solid #5a4510;color:#ffd77a}
+.deal{font-size:13px;color:var(--muted);padding:4px 0}
+.err{color:#ffb4b4;font-size:13.5px;margin-top:10px}
+@media (max-width:520px){.verdict .word{font-size:22px}.kv b{font-size:15px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <a class="back" href="./">← Dashboard</a>
+    <span class="sp"></span>
+    <a class="back" href="agents.html">Agents</a>
+  </div>
+  <h1>Trade Lab</h1>
+  <p class="sub" id="dataline">Loading…</p>
+  <p class="disc">A second opinion before you risk money: odds from the stock's own past, sizing from your own limits. Educational only. Not investment advice, not a SEBI-registered adviser. Past behaviour can change.</p>
+
+  <nav class="tabs" role="tablist" aria-label="Trade Lab sections">
+    <button class="tab" role="tab" id="t-odds" aria-controls="p-odds">Tonight's odds</button>
+    <button class="tab" role="tab" id="t-tm" aria-controls="p-tm">Time Machine</button>
+    <button class="tab" role="tab" id="t-size" aria-controls="p-size">Size &amp; Risk</button>
+    <button class="tab" role="tab" id="t-deals" aria-controls="p-deals">Big deals</button>
+    <button class="tab" role="tab" id="t-paper" aria-controls="p-paper">Paper trades</button>
+  </nav>
+
+  <!-- ODDS -->
+  <section id="p-odds" role="tabpanel" aria-labelledby="t-odds">
+    <p class="finding" id="odds-finding">Loading tonight's odds…</p>
+    <p class="note" id="odds-plan"></p>
+    <div class="chips" id="f-src" role="group" aria-label="Which stocks"></div>
+    <div class="chips" id="f-cap" role="group" aria-label="Market cap"></div>
+    <div class="chips" id="f-ver" role="group" aria-label="Verdict"></div>
+    <div class="list" id="odds-list"></div>
+    <button class="btn more" id="odds-more" hidden>Show more</button>
+    <p class="note">Bar: <span class="pos">■</span> target first · <span style="color:var(--flat)">■</span> neither by the last session · <span class="neg">■</span> stop first, from 10,000 replays. The number is the average result a trade after Zerodha charges. Tap a stock to open it in the Time Machine.</p>
+  </section>
+
+  <!-- TIME MACHINE -->
+  <section id="p-tm" role="tabpanel" aria-labelledby="t-tm" hidden>
+    <div class="panel">
+      <h2>Replay a trade before you take it</h2>
+      <div class="grid">
+        <label class="f">Stock<input id="tm-sym" list="symlist" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="e.g. ABB" /></label>
+        <label class="f">Entry ₹<input id="tm-entry" type="number" inputmode="decimal" step="0.05" min="0" /></label>
+        <label class="f">Target %<input id="tm-tgt" type="number" inputmode="decimal" step="0.5" min="0.5" value="5" /></label>
+        <label class="f">Stop %<input id="tm-stop" type="number" inputmode="decimal" step="0.5" min="0.5" value="3" /></label>
+        <label class="f">Sessions<input id="tm-n" type="number" inputmode="numeric" step="1" min="1" max="60" value="5" /></label>
+        <label class="f">Learn from<select id="tm-look"><option value="250">Last 250 sessions</option><option value="all">All clean history</option></select></label>
+        <label class="f">Real record for<select id="tm-rule"></select></label>
+      </div>
+      <datalist id="symlist"></datalist>
+      <div class="acts"><button class="btn primary" id="tm-run">Run 10,000 replays</button><span class="note" id="tm-entry-note"></span></div>
+      <div class="err" id="tm-err" role="alert"></div>
+    </div>
+    <div id="tm-out"></div>
+  </section>
+
+  <!-- SIZE & RISK -->
+  <section id="p-size" role="tabpanel" aria-labelledby="t-size" hidden>
+    <div class="panel">
+      <h2>Size the trade in each account</h2>
+      <div class="grid">
+        <label class="f">Stock<input id="sz-sym" autocomplete="off" autocapitalize="characters" spellcheck="false" list="symlist" /></label>
+        <label class="f">Entry ₹<input id="sz-entry" type="number" inputmode="decimal" step="0.05" min="0" /></label>
+        <label class="f">Stop ₹<input id="sz-stop" type="number" inputmode="decimal" step="0.05" min="0" /></label>
+        <label class="f">Target ₹<input id="sz-tgt" type="number" inputmode="decimal" step="0.05" min="0" /></label>
+        <label class="f">Exchange<select id="sz-ex"><option>NSE</option><option>BSE</option></select></label>
+      </div>
+      <div class="acts"><button class="btn primary" id="sz-run">Size and check</button><span class="note" id="sz-tm-note"></span></div>
+      <details id="limits">
+        <summary>Your limits (kept on this device only)</summary>
+        <div id="limits-form"></div>
+        <div class="acts"><button class="btn small" id="limits-save">Save limits</button><span class="note" id="limits-msg"></span></div>
+      </details>
+    </div>
+    <div class="accts" id="sz-out"></div>
+    <p class="note">“Loss at stop” assumes you get out at the stop price. A gap down through the stop, or a stock locked at its lower circuit, can lose more.</p>
+  </section>
+
+  <!-- DEALS -->
+  <section id="p-deals" role="tabpanel" aria-labelledby="t-deals" hidden>
+    <p class="finding" id="deals-finding">Loading big deals…</p>
+    <div id="deals-status"></div>
+    <div class="chips" id="d-win" role="group" aria-label="Period"></div>
+    <div class="chips" id="d-who" role="group" aria-label="Which stocks"></div>
+    <div class="chips" id="d-side" role="group" aria-label="Buy or sell"></div>
+    <div class="chips" id="d-min" role="group" aria-label="Minimum size"></div>
+    <div class="list" id="deals-list"></div>
+    <p class="note">From NSE's daily bulk and block deal reports. A bulk deal is a trade of 0.5% or more of a company's shares in a day; a block deal is a single large trade in the block window. Insider and promoter (PIT/SAST) filings are not included: NSE only publishes those through its announcement API, which this project does not use.</p>
+  </section>
+
+  <!-- PAPER -->
+  <section id="p-paper" role="tabpanel" aria-labelledby="t-paper" hidden>
+    <p class="finding" id="paper-finding">No paper trades yet.</p>
+    <p class="note">Log a trade from Size &amp; Risk. It is judged from the next session after the day you log it, against the daily bars as traded: target, stop, or out at the close of the last session, after charges. A closed trade is frozen. Kept on this device only; use Export to move them to another phone or browser.</p>
+    <div class="list" id="paper-list"></div>
+    <div class="acts"><button class="btn small" id="paper-export">Export</button><button class="btn small" id="paper-import">Import</button><input type="file" id="paper-file" accept="application/json" hidden /></div>
+    <p class="note" id="paper-msg"></p>
+  </section>
+</div>
+
+<script src="lab/engine.js"></script>
+<script>
+"use strict";
+const E = window.LabEngine;
+const ACCTS = ["HUF", "Wife", "Mother"];
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const pct = (x, d = 1) => x == null || !isFinite(x) ? "–" : (x * 100).toFixed(d) + "%";
+const spct = (x, d = 2) => x == null || !isFinite(x) ? "–" : (x > 0 ? "+" : "") + (x * 100).toFixed(d) + "%";
+const rs = (x) => x == null || !isFinite(x) ? "–" : (x < 0 ? "−" : "") + "₹" + Math.abs(Math.round(x)).toLocaleString("en-IN");
+const px = (x) => x == null || !isFinite(x) ? "–" : "₹" + (+x).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const cls = (x) => x > 0 ? "pos" : x < 0 ? "neg" : "";
+const VWORD = { EDGE: "Leans your way", COIN_FLIP: "Coin flip", AGAINST: "Leans against you", MIXED: "Mixed", NONE: "No verdict" };
+function lsGet(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }
+function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } }
+
+/* ---------- data ---------- */
+const cache = {};
+async function getJSON(path, fresh) {
+  if (!fresh && cache[path]) return cache[path];
+  const p = fetch(path + (path.includes("?") ? "&" : "?") + "t=" + Date.now(), { cache: "no-store" })
+    .then((r) => r.ok ? r.json() : null).catch(() => null);
+  cache[path] = p;
+  const v = await p;
+  if (v == null) delete cache[path];
+  return v;
+}
+const D = { ready: false, odds: null, cycles: new Map(), huf: new Set(), fam: new Set(), caps: {}, live: null };
+async function loadBase() {
+  const [odds, cyc, huf, fam, caps, live] = await Promise.all([
+    getJSON("data/lab/odds_latest.json"), getJSON("data/cycles/summary.json"),
+    getJSON("data/zerodha_holdings.json"), getJSON("data/family_holdings.json"),
+    getJSON("data/market_caps.json"), getJSON("data/prices_live.json"),
+  ]);
+  D.odds = odds; D.live = live;
+  D.cycles = new Map(((cyc && cyc.stocks) || []).map((s) => [s.symbol, s]));
+  const norm = (s) => String(s).toUpperCase().replace(/-(SM|ST|BE|BZ|E1)$/, "");
+  D.huf = new Set(Object.keys((huf && huf.holdings) || {}).map(norm));
+  D.fam = new Set(Object.keys((fam && fam.holdings) || {}).map(norm));
+  D.caps = (caps && caps.caps) || {};
+  const bits = [];
+  if (odds) bits.push(`odds from bars to ${odds.data_date}`);
+  if (live && live.updated_at) bits.push(`live prices ${live.updated_at}`);
+  $("dataline").textContent = bits.length ? bits.join(" · ") : "Could not load the data files. Check your connection and reload.";
+}
+async function loadStock(sym) {
+  sym = String(sym || "").trim().toUpperCase();
+  if (!/^[A-Z0-9&_.-]{1,30}$/.test(sym)) return { error: "type an NSE symbol, e.g. ABB" };
+  const raw = await getJSON(`data/backtest/raw_ohlc/${encodeURIComponent(sym)}.json`);
+  if (!Array.isArray(raw) || !raw.length) return { error: `no daily bars for ${sym} in the tracker` };
+  const cyc = D.cycles && D.cycles.has(sym) ? await getJSON(`data/cycles/${encodeURIComponent(sym)}.json`) : null;
+  const prep = E.prepare(raw, (cyc && cyc.corporate_actions) || []);
+  if (!prep.bars.length) return { error: `no clean bars for ${sym}` };
+  return { sym, prep };
+}
+function livePrice(sym) {
+  const L = D.live;
+  if (!L || !L.prices || L.prices[sym] == null) return null;
+  return { price: +L.prices[sym], at: L.updated_at, date: L.data_date };
+}
+function heldText(sym) {
+  const a = [];
+  if (D.huf.has(sym)) a.push("HUF");
+  if (D.fam.has(sym)) a.push("a family account");
+  return a.join(" and ");
+}
+function mcapOf(sym) {
+  if (D.caps[sym]) return D.caps[sym].mcap_cr;
+  const c = D.cycles && D.cycles.get(sym);
+  return c ? c.mcap_cr : null;
+}
+
+/* ---------- tabs ---------- */
+const TABS = ["odds", "tm", "size", "deals", "paper"];
+function show(tab, push) {
+  if (!TABS.includes(tab)) tab = "odds";
+  for (const t of TABS) {
+    $("t-" + t).setAttribute("aria-selected", t === tab ? "true" : "false");
+    $("t-" + t).tabIndex = t === tab ? 0 : -1;
+    $("p-" + t).hidden = t !== tab;
+  }
+  if (push !== false) history.replaceState(null, "", "#" + tab);
+  if (!D.ready) return;                         // start() renders these once the data has loaded
+  if (tab === "deals") renderDeals();
+  if (tab === "paper") renderPaper();
+  if (tab === "tm") ensureSymbols();
+}
+for (const t of TABS) $("t-" + t).addEventListener("click", () => show(t));
+$("p-odds").previousElementSibling.addEventListener("keydown", (e) => {
+  const i = TABS.findIndex((t) => $("t-" + t).getAttribute("aria-selected") === "true");
+  if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+    const n = (i + (e.key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length;
+    show(TABS[n]); $("t-" + TABS[n]).focus();
+  }
+});
+
+/* ---------- chips ---------- */
+function chips(el, options, state, key, onChange) {
+  el.innerHTML = options.map(([v, label]) => `<button class="chip" data-v="${esc(v)}" aria-pressed="${state[key] === v}">${esc(label)}</button>`).join("");
+  el.onclick = (e) => {
+    const b = e.target.closest(".chip"); if (!b) return;
+    state[key] = b.dataset.v;
+    for (const c of el.children) c.setAttribute("aria-pressed", c.dataset.v === state[key] ? "true" : "false");
+    onChange();
+  };
+}
+
+/* ---------- ODDS ---------- */
+const OF = lsGet("lab_odds_filters", { src: "all", cap: "3000", ver: "all" });
+let oddsShown = 40;
+function renderOdds() {
+  const o = D.odds;
+  if (!o || !o.stocks) {
+    $("odds-finding").textContent = "Tonight's odds have not been computed yet. They appear after the Trade Lab workflow's first run.";
+    $("odds-list").innerHTML = ""; return;
+  }
+  const P = o.plan;
+  $("odds-plan").textContent = `Rule: +${P.targetPct}% before −${P.stopPct}% within ${P.sessions} sessions, entry at the last close (${o.data_date}). Charges ${pct(P.cost_fraction, 2)} on a ₹1 lakh round trip. Scan ${o.scan_time || "–"}; Cycles ${o.cycles_as_of || "–"}.`;
+  chips($("f-src"), [["all", "All"], ["scan", "Scan"], ["cycles", "Strong Cycles"], ["held", "Held"]], OF, "src", () => { oddsShown = 40; saveOF(); listOdds(); });
+  chips($("f-cap"), [["0", "Any size"], ["3000", "≥ ₹3,000 cr"], ["5000", "≥ ₹5,000 cr"], ["10000", "≥ ₹10,000 cr"]], OF, "cap", () => { oddsShown = 40; saveOF(); listOdds(); });
+  chips($("f-ver"), [["all", "All verdicts"], ["ok", "Edge or coin flip"], ["EDGE", "Leans your way"]], OF, "ver", () => { oddsShown = 40; saveOF(); listOdds(); });
+  listOdds();
+}
+function saveOF() { lsSet("lab_odds_filters", OF); }
+function oddsFiltered() {
+  const cap = +OF.cap || 0;
+  return D.odds.stocks.filter((s) => {
+    if (OF.src === "scan" && !s.tags.some((t) => t.startsWith("scan:"))) return false;
+    if (OF.src === "cycles" && !s.tags.includes("cycles:strong")) return false;
+    if (OF.src === "held" && !s.tags.some((t) => t.startsWith("held:"))) return false;
+    if (cap && OF.src !== "held" && !(s.mcap_cr >= cap)) return false;   // your own holdings always show
+    if (OF.ver === "ok" && !["EDGE", "COIN_FLIP"].includes(s.verdict)) return false;
+    if (OF.ver === "EDGE" && s.verdict !== "EDGE") return false;
+    return true;
+  });
+}
+const TAGW = { "scan:squeeze": "squeeze", "scan:countertrend": "countertrend", "scan:watchlist": "watchlist", "cycles:strong": "Strong cycle", "held:huf": "held HUF", "held:family": "held family" };
+const PHASEW = { BUY_WINDOW: "buy window", BUY_SOON: "buy soon", IN_SEASON: "in season", SELL_WINDOW: "sell window", OFF_SEASON: "off season" };
+function listOdds() {
+  const all = D.odds.stocks, rows = oddsFiltered();
+  const cnt = (v) => rows.filter((s) => s.verdict === v).length;
+  $("odds-finding").innerHTML = rows.length
+    ? `Of <b>${rows.length}</b> stock${rows.length > 1 ? "s" : ""}, <b class="pos">${cnt("EDGE")}</b> lean${cnt("EDGE") === 1 ? "s" : ""} your way, <b>${cnt("COIN_FLIP")}</b> are coin flips and <b class="neg">${cnt("AGAINST")}</b> lean against you${cnt("MIXED") ? `; <b>${cnt("MIXED")}</b> mixed` : ""}.`
+    : `None of the ${all.length} stocks match these filters.`;
+  const shown = rows.slice(0, oddsShown);
+  $("odds-list").innerHTML = shown.length ? shown.map((s) => {
+    const m = s.mc, t = (m.pTarget * 100).toFixed(1), n = (m.pNeither * 100).toFixed(1), st = (m.pStop * 100).toFixed(1);
+    const tags = s.tags.filter((x) => !(x === "cycles:strong" && s.cycle)).map((x) => TAGW[x] || x);
+    if (s.cycle && PHASEW[s.cycle.phase]) tags.push(`${s.cycle.grade.toLowerCase()} cycle, ${PHASEW[s.cycle.phase]}${s.cycle.wf_worked === false ? ", failed latest test" : ""}`);
+    if (s.mcap_cr) tags.push(`₹${Math.round(s.mcap_cr).toLocaleString("en-IN")} cr`);
+    const h = s.verdict_rule !== "any" && s.rules[s.verdict_rule] ? s.rules[s.verdict_rule] : s.any;
+    return `<button class="row" data-sym="${esc(s.symbol)}" aria-label="${esc(s.symbol)}: ${esc(VWORD[s.verdict])}, target first ${t}%, stop first ${st}%, average ${spct(m.meanNet)} a trade">
+      <div><span class="sym">${esc(s.symbol)}</span><span class="badge v-${esc(s.verdict)}">${esc(VWORD[s.verdict] || s.verdict)}</span><div class="tags">${esc(tags.join(" · "))}</div></div>
+      <div class="num ${cls(m.meanNet)}">${spct(m.meanNet)}<small>${h.trades} past trade${h.trades === 1 ? "" : "s"}: ${spct(h.avgNet)}</small></div>
+      <div class="bar" aria-hidden="true"><i class="t" style="width:${t}%"></i><i class="n" style="width:${n}%"></i><i class="s" style="width:${st}%"></i></div>
+    </button>`;
+  }).join("") : `<div class="empty">Nothing to show.</div>`;
+  $("odds-more").hidden = rows.length <= oddsShown;
+}
+$("odds-more").onclick = () => { oddsShown += 60; listOdds(); };
+$("odds-list").onclick = (e) => {
+  const b = e.target.closest(".row"); if (!b) return;
+  const s = D.odds.stocks.find((x) => x.symbol === b.dataset.sym);
+  openInTM(b.dataset.sym, s ? s.verdict_rule : "any", D.odds.plan);
+};
+
+/* ---------- TIME MACHINE ---------- */
+let symbolsLoaded = false;
+async function ensureSymbols() {
+  if (symbolsLoaded) return; symbolsLoaded = true;
+  const meta = await getJSON("data/symbols_meta.json");
+  const syms = Object.keys(meta || {}).sort();
+  $("symlist").innerHTML = syms.map((s) => `<option value="${esc(s)}"></option>`).join("");
+}
+$("tm-rule").innerHTML = Object.entries(E.RULES).map(([k, r]) => `<option value="${k}">${esc(r.label)}</option>`).join("");
+let LAST = null;   // last Time Machine run: {sym, plan, mc, hist, prep}
+function openInTM(sym, rule, plan) {
+  $("tm-sym").value = sym;
+  $("tm-entry").value = "";
+  if (plan) { $("tm-tgt").value = plan.targetPct; $("tm-stop").value = plan.stopPct; $("tm-n").value = plan.sessions; }
+  $("tm-rule").value = rule && E.RULES[rule] ? rule : "any";
+  show("tm");
+  focusResult = true;
+  runTM().finally(() => { focusResult = false; });
+}
+$("tm-sym").addEventListener("change", () => { $("tm-entry").value = ""; });
+$("tm-run").onclick = runTM;
+for (const id of ["tm-sym", "tm-entry", "tm-tgt", "tm-stop", "tm-n"]) $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") runTM(); });
+let focusResult = false;
+async function runTM() {
+  $("tm-err").textContent = ""; $("tm-entry-note").textContent = "";
+  const sym = $("tm-sym").value.trim().toUpperCase();
+  $("tm-sym").value = sym;
+  if (!sym) { $("tm-err").textContent = "Type a stock symbol first."; return; }
+  $("tm-run").disabled = true; $("tm-run").textContent = "Replaying…";
+  try {
+    const st = await loadStock(sym);
+    if (st.error) { $("tm-err").textContent = st.error; $("tm-out").innerHTML = ""; return; }
+    const bars = st.prep.bars, last = bars[bars.length - 1];
+    let entry = parseFloat($("tm-entry").value), note = "";
+    if (!(entry > 0)) {
+      const lp = livePrice(sym);
+      if (lp && lp.date && lp.date >= last.d && lp.price > 0) { entry = lp.price; note = `entry = live price (${lp.at})`; }
+      else { entry = last.c; note = `entry = close of ${last.d}`; }
+      $("tm-entry").value = entry.toFixed(2);
+    }
+    $("tm-entry-note").textContent = note;
+    const plan = { entry, targetPct: +$("tm-tgt").value, stopPct: +$("tm-stop").value, horizon: +$("tm-n").value,
+                   lookback: $("tm-look").value === "all" ? "all" : 250, replays: 10000, seed: 19, block: 3, costFraction: E.costFraction(100000) };
+    await new Promise((r) => setTimeout(r, 20));   // let the button repaint before the replays
+    const mc = E.simulate(st.prep, plan);
+    if (mc.error) { $("tm-err").textContent = mc.error; $("tm-out").innerHTML = ""; return; }
+    const hist = E.history(st.prep, { rule: $("tm-rule").value, targetPct: plan.targetPct, stopPct: plan.stopPct, horizon: plan.horizon, costFraction: plan.costFraction });
+    LAST = { sym, plan, mc, hist, prep: st.prep };
+    renderTM();
+    const first = $("tm-out").querySelector(".panel"); if (first) { first.tabIndex = -1; if (focusResult) first.focus({ preventScroll: false }); }
+    history.replaceState(null, "", "#tm");
+  } finally { $("tm-run").disabled = false; $("tm-run").textContent = "Run 10,000 replays"; }
+}
+function renderTM() {
+  const { sym, plan, mc, hist, prep } = LAST;
+  const v = E.verdict(mc, hist);
+  const tP = mc.pTarget * 100, nP = mc.pNeither * 100, sP = mc.pStop * 100;
+  const seg = (w, c, label) => w >= 0.5 ? `<div style="width:${w}%;background:${c}" title="${label}">${w >= 9 ? w.toFixed(0) + "%" : ""}</div>` : "";
+  const held = heldText(sym), cyc = D.cycles && D.cycles.get(sym);
+  const ctx = [];
+  if (cyc) ctx.push(`Cycles: ${cyc.grade.toLowerCase()} grade, ${PHASEW[cyc.phase] || cyc.phase}${cyc.wf_worked === false ? ", failed its latest test" : cyc.wf_worked ? ", held in latest test" : ""}`);
+  if (held) ctx.push(`held in ${held}`);
+  const mcap = mcapOf(sym); if (mcap) ctx.push(`market cap ₹${Math.round(mcap).toLocaleString("en-IN")} cr`);
+  const H = hist.error ? null : hist;
+  const yrs = H ? Object.entries(H.years) : [];
+  $("tm-out").innerHTML = `
+  <div class="panel">
+    <div class="verdict"><div><div class="word"><span class="badge v-${v.code}" style="font-size:15px;margin:0">${esc(VWORD[v.code])}</span></div>
+      <p class="finding" style="margin:8px 0 0">${esc(sym)} from ${px(plan.entry)}: +${plan.targetPct}% (${px(mc.target)}) before −${plan.stopPct}% (${px(mc.stop)}) within ${plan.horizon} session${plan.horizon > 1 ? "s" : ""}. ${esc(v.text)}</p>
+      ${ctx.length ? `<p class="note">${esc(ctx.join(" · "))}</p>` : ""}</div></div>
+    <div class="outcome" role="img" aria-label="Target first ${tP.toFixed(1)}%, neither ${nP.toFixed(1)}%, stop first ${sP.toFixed(1)}%">
+      ${seg(tP, "var(--up)", "target first")}${seg(nP, "var(--flat)", "neither")}${seg(sP, "var(--down)", "stop first")}</div>
+    <div class="legend"><span><b class="pos">${tP.toFixed(1)}%</b> target first</span><span><b>${nP.toFixed(1)}%</b> neither by session ${plan.horizon}</span><span><b class="neg">${sP.toFixed(1)}%</b> stop first</span></div>
+    <div class="kv">
+      <div><span>Average a trade, after charges</span><b class="${cls(mc.meanNet)}">${spct(mc.meanNet)}</b></div>
+      <div><span>Typical (median)</span><b class="${cls(mc.medianNet)}">${spct(mc.medianNet)}</b></div>
+      <div><span>Bad case (1 in 10)</span><b class="${cls(mc.p10Net)}">${spct(mc.p10Net)}</b></div>
+      <div><span>Good case (1 in 10)</span><b class="${cls(mc.p90Net)}">${spct(mc.p90Net)}</b></div>
+      <div><span>Chance of any profit</span><b>${pct(mc.winNet, 0)}</b></div>
+    </div>
+    <h3>Where the price could be, session by session</h3>
+    ${fanSVG(mc, plan)}
+    <p class="note">Shaded: middle 80% and middle 50% of the 10,000 replays; line: the middle one. Learned from ${mc.lookback} sessions, ${esc(mc.poolFrom)} to ${esc(mc.poolTo)}, drawn in blocks of ${mc.block} days.</p>
+    <div class="acts"><button class="btn primary" id="tm-to-size">Size this trade →</button></div>
+  </div>
+  <div class="panel">
+    <h2>The real record: ${esc(H ? H.label : "–")}</h2>
+    ${H ? (H.trades ? `
+      <p class="note" style="margin-top:0">Entry at the close on every session this fired (one trade at a time), same target, stop and sessions, after charges. ${esc(H.from)} to ${esc(H.to)}.</p>
+      <div class="scroll"><table>
+        <tr><th>Period</th><th>Trades</th><th>Target first</th><th>Stop first</th><th>Neither</th><th>Average</th></tr>
+        ${recRow("All", H)}${H.last12m.trades ? recRow("Last 12 months", H.last12m) : ""}
+        ${yrs.map(([y, r]) => recRow(y, r)).join("")}
+      </table></div>` : `<p class="note">This rule never fired in the clean history.</p>`) : `<p class="err">${esc(hist.error)}</p>`}
+  </div>
+  <div class="panel">
+    <h2>How this was worked out</h2>
+    <ul class="notes">
+      <li>Data: the tracker's daily bars for ${esc(sym)}, ${esc(prep.from)} to ${esc(prep.to)}.</li>
+      ${prep.notes.map((n) => `<li>${esc(n)}</li>`).join("")}
+      <li>A session that touches both the stop and the target is counted as a stop (we can't see which came first in daily bars): ${pct(mc.ambiguousShare, 0)} of the stop-first replays were like that.</li>
+      <li>A session that opens beyond the stop or target exits at the open price (${pct(mc.gapShare, 0)} of exits).</li>
+      <li>Charges: Zerodha equity delivery on a ₹1 lakh round trip, ${pct(plan.costFraction, 2)} (STT, stamp, exchange, SEBI, GST, DP), read ${esc(E.CHARGES.as_of)}.</li>
+      <li>A simulation, not a prediction: results, news or a market fall can do what these sessions never did.</li>
+    </ul>
+  </div>`;
+  $("tm-to-size").onclick = () => {
+    $("sz-sym").value = sym; $("sz-entry").value = plan.entry.toFixed(2);
+    $("sz-stop").value = mc.stop.toFixed(2); $("sz-tgt").value = mc.target.toFixed(2);
+    show("size"); runSize().then(() => { const c = $("sz-out").querySelector(".acct"); if (c) { c.tabIndex = -1; c.focus(); } });
+  };
+}
+function recRow(label, r) {
+  const n = r.trades || 0;
+  return `<tr><td>${esc(label)}</td><td>${n}</td><td>${n ? pct(r.target / n, 0) : "–"}</td><td>${n ? pct(r.stop / n, 0) : "–"}</td><td>${n ? pct(r.neither / n, 0) : "–"}</td><td class="${cls(r.avgNet)}">${spct(r.avgNet)}</td></tr>`;
+}
+function fanSVG(mc, plan) {
+  // drawn at the width it is shown, so the labels stay readable on a phone
+  const W = Math.max(300, Math.min(760, ($("tm-out").clientWidth || 640) - 30)), Hh = W < 500 ? 220 : 250, L = 42, R = 52, T = 14, B = 26, N = mc.fan.length;
+  const vals = mc.fan.flat().concat([plan.targetPct / 100 * 1.15, -plan.stopPct / 100 * 1.15, 0]);
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  const padv = (hi - lo) * 0.06 || 0.01; lo -= padv; hi += padv;
+  const x = (d) => L + (W - L - R) * d / N, y = (v) => T + (Hh - T - B) * (hi - v) / (hi - lo);
+  const pts = (k) => [[0, 0]].concat(mc.fan.map((f, i) => [i + 1, f[k]]));
+  const area = (a, b) => { const up = pts(b), dn = pts(a).reverse(); return "M" + up.map(([d, v]) => `${x(d).toFixed(1)},${y(v).toFixed(1)}`).join("L") + "L" + dn.map(([d, v]) => `${x(d).toFixed(1)},${y(v).toFixed(1)}`).join("L") + "Z"; };
+  const line = (k) => "M" + pts(k).map(([d, v]) => `${x(d).toFixed(1)},${y(v).toFixed(1)}`).join("L");
+  const ty = y(plan.targetPct / 100), sy = y(-plan.stopPct / 100), zy = y(0);
+  const ticks = []; const step = niceStep((hi - lo) * 100 / 5);
+  for (let v = Math.ceil(lo * 100 / step) * step; v <= hi * 100; v += step) ticks.push(v);
+  return `<svg class="fan" viewBox="0 0 ${W} ${Hh}" role="img" aria-label="Fan chart: by session ${N}, the middle replay is at ${spct(mc.fan[N - 1][2], 1)}; 80% of replays end between ${spct(mc.fan[N - 1][0], 1)} and ${spct(mc.fan[N - 1][4], 1)}">
+    ${ticks.map((v) => `<line x1="${L}" x2="${W - R}" y1="${y(v / 100).toFixed(1)}" y2="${y(v / 100).toFixed(1)}" stroke="#1E2D45" stroke-width="1"/><text x="${L - 6}" y="${(y(v / 100) + 4).toFixed(1)}" fill="#8A97B3" font-size="11" text-anchor="end">${v > 0 ? "+" : ""}${+v.toFixed(1)}%</text>`).join("")}
+    <path d="${area(0, 4)}" fill="#00D4AA" fill-opacity=".14"/>
+    <path d="${area(1, 3)}" fill="#00D4AA" fill-opacity=".26"/>
+    <path d="${line(2)}" fill="none" stroke="#00D4AA" stroke-width="2.5"/>
+    <line x1="${L}" x2="${W - R}" y1="${zy.toFixed(1)}" y2="${zy.toFixed(1)}" stroke="#8A97B3" stroke-dasharray="2 4"/>
+    <line x1="${L}" x2="${W - R}" y1="${ty.toFixed(1)}" y2="${ty.toFixed(1)}" stroke="#22C55E" stroke-width="1.5" stroke-dasharray="6 4"/>
+    <line x1="${L}" x2="${W - R}" y1="${sy.toFixed(1)}" y2="${sy.toFixed(1)}" stroke="#EF4444" stroke-width="1.5" stroke-dasharray="6 4"/>
+    <text x="${W - R + 5}" y="${(ty + 4).toFixed(1)}" fill="#22C55E" font-size="12" font-weight="700">Target</text>
+    <text x="${W - R + 5}" y="${(sy + 4).toFixed(1)}" fill="#EF4444" font-size="12" font-weight="700">Stop</text>
+    <text x="${W - R + 5}" y="${(zy + 4).toFixed(1)}" fill="#8A97B3" font-size="12">Entry</text>
+    ${Array.from({ length: N + 1 }, (_, d) => (N <= 12 || d % Math.ceil(N / 10) === 0) ? `<text x="${x(d).toFixed(1)}" y="${Hh - 8}" fill="#8A97B3" font-size="11" text-anchor="middle">${d === 0 ? "now" : d}</text>` : "").join("")}
+  </svg>`;
+}
+function niceStep(s) { const p = Math.pow(10, Math.floor(Math.log10(s))); const m = s / p; return (m < 1.5 ? 1 : m < 3 ? 2 : m < 7 ? 5 : 10) * p; }
+
+/* ---------- SIZE & RISK ---------- */
+const DEF_ACCT = { capital: "", riskPct: 1, maxPosPct: 10 };
+const DEF_RULES = { minRR: 1.3, minMcapCr: 3000, maxOpen: 8 };
+function getAccts() { const a = lsGet("lab_accounts", {}); const o = {}; for (const k of ACCTS) o[k] = Object.assign({}, DEF_ACCT, a[k] || {}); return o; }
+function getRules() { return Object.assign({}, DEF_RULES, lsGet("lab_rules", {})); }
+function limitsForm() {
+  const a = getAccts(), r = getRules();
+  $("limits-form").innerHTML = ACCTS.map((k) => `
+    <h3>${k}</h3><div class="grid">
+      <label class="f">Capital for trading ₹<input data-a="${k}" data-k="capital" type="number" inputmode="numeric" min="0" step="1000" value="${esc(a[k].capital)}"/></label>
+      <label class="f">Max loss a trade, % of capital<input data-a="${k}" data-k="riskPct" type="number" inputmode="decimal" min="0.1" step="0.1" value="${esc(a[k].riskPct)}"/></label>
+      <label class="f">Max position, % of capital<input data-a="${k}" data-k="maxPosPct" type="number" inputmode="decimal" min="1" step="1" value="${esc(a[k].maxPosPct)}"/></label>
+    </div>`).join("") + `
+    <h3>Rules for every account</h3><div class="grid">
+      <label class="f">Min reward to risk, after charges<input data-r="minRR" type="number" inputmode="decimal" min="0.5" step="0.1" value="${esc(r.minRR)}"/></label>
+      <label class="f">Min market cap ₹ cr<input data-r="minMcapCr" type="number" inputmode="numeric" min="0" step="500" value="${esc(r.minMcapCr)}"/></label>
+      <label class="f">Max open paper trades an account<input data-r="maxOpen" type="number" inputmode="numeric" min="1" step="1" value="${esc(r.maxOpen)}"/></label>
+    </div>`;
+}
+$("limits-save").onclick = () => {
+  const a = getAccts(), r = getRules();
+  for (const el of $("limits-form").querySelectorAll("input[data-a]")) a[el.dataset.a][el.dataset.k] = el.value === "" ? "" : +el.value;
+  for (const el of $("limits-form").querySelectorAll("input[data-r]")) { const v = parseFloat(el.value); r[el.dataset.r] = v > 0 || (el.dataset.r === "minMcapCr" && v === 0) ? v : DEF_RULES[el.dataset.r]; }
+  const ok = lsSet("lab_accounts", a) && lsSet("lab_rules", r);
+  $("limits-msg").textContent = ok ? "Saved on this device." : "Could not save (private browsing?).";
+  runSize();
+};
+$("sz-run").onclick = runSize;
+async function runSize() {
+  const sym = $("sz-sym").value.trim().toUpperCase(); $("sz-sym").value = sym;
+  const plan = { entry: +$("sz-entry").value, stop: +$("sz-stop").value, target: +$("sz-tgt").value, exch: $("sz-ex").value };
+  const accts = getAccts(), rules = getRules();
+  const needLimits = ACCTS.every((k) => !(+accts[k].capital > 0));
+  if (needLimits) $("limits").open = true;
+  // Time Machine for exactly this plan, if one was run
+  let mc = null, hist = null;
+  if (LAST && LAST.sym === sym && Math.abs(LAST.plan.entry - plan.entry) < 0.005 && Math.abs(LAST.mc.stop - plan.stop) < 0.005 && Math.abs(LAST.mc.target - plan.target) < 0.005) { mc = LAST.mc; hist = LAST.hist; }
+  else if (sym && plan.entry > 0 && plan.stop > 0 && plan.target > plan.entry && plan.stop < plan.entry) {
+    const st = await loadStock(sym);
+    if (!st.error) {
+      const p = { entry: plan.entry, targetPct: (plan.target / plan.entry - 1) * 100, stopPct: (1 - plan.stop / plan.entry) * 100, horizon: +$("tm-n").value || 5, replays: 10000, seed: 19, lookback: 250, costFraction: E.costFraction(100000) };
+      mc = E.simulate(st.prep, p); hist = E.history(st.prep, Object.assign({ rule: "any" }, p));
+      if (mc.error) mc = null;
+    }
+  }
+  $("sz-tm-note").textContent = mc ? `Time Machine: target first ${pct(mc.pTarget, 0)}, stop first ${pct(mc.pStop, 0)}, ${mc.horizon} sessions` : "";
+  const paper = lsGet("lab_paper", []);
+  await loadPaperBars(paper);
+  const cyc = D.cycles && D.cycles.get(sym);
+  $("sz-out").innerHTML = ACCTS.map((k) => {
+    const a = accts[k];
+    if (!(+a.capital > 0)) return `<div class="acct"><h3>${k}</h3><p class="note">Set this account's capital under “Your limits”.</p></div>`;
+    const z = E.size(plan, a);
+    const held = k === "HUF" ? (D.huf.has(sym) ? "HUF" : null) : (D.fam.has(sym) ? "a family account" : null);
+    const openCount = paper.filter((p) => p.acct === k && evalPaper(p).state === "open").length;
+    const rc = E.riskCheck({ sizing: z, mc, hist, settings: rules, openCount, held, cycle: cyc, regime: D.odds ? D.odds.regime : null, mcapCr: mcapOf(sym) });
+    return `<div class="acct">
+      <h3>${k} <span class="badge v-${rc.result}">${rc.result}</span></h3>
+      ${z.qty > 0 ? `<div class="kv">
+        <div><span>Buy</span><b>${z.qty.toLocaleString("en-IN")} sh</b></div>
+        <div><span>Position</span><b>${rs(z.value)}</b><span>${z.positionPct.toFixed(1)}% of capital</span></div>
+        <div><span>Loss at stop, with charges</span><b class="neg">${rs(-z.lossAtStop)}</b></div>
+        <div><span>Gain at target, after charges</span><b class="pos">${rs(z.gainAtTarget)}</b></div>
+        <div><span>Reward to risk</span><b>${z.rr == null ? "–" : z.rr.toFixed(2)}</b></div>
+      </div>` : ""}
+      <ul class="checks">${rc.checks.map((c) => `<li><span class="st ${c.status}">${c.status}</span><span>${esc(c.text)}</span></li>`).join("")}</ul>
+      ${z.qty > 0 && rc.result !== "BLOCK" ? `<div class="acts"><button class="btn small" data-paper="${k}">Log as paper trade</button></div>` : ""}
+    </div>`;
+  }).join("");
+  $("sz-out").onclick = (e) => {
+    const b = e.target.closest("[data-paper]"); if (!b) return;
+    const k = b.dataset.paper, z = E.size(plan, accts[k]);
+    const day = istToday();                               // judged from the next session after today
+    const list = lsGet("lab_paper", []);
+    list.push({ id: Date.now().toString(36), acct: k, sym, date: day, entry: plan.entry, stop: plan.stop, target: plan.target, qty: z.qty, exch: plan.exch, sessions: +$("tm-n").value || 5 });
+    lsSet("lab_paper", list);
+    b.textContent = "Logged ✓"; b.disabled = true;
+  };
+}
+
+/* ---------- PAPER ---------- */
+const barsCache = {};
+async function loadPaperBars(list) {
+  const syms = [...new Set(list.filter((p) => !p.closed).map((p) => p.sym))].filter((s) => !barsCache[s]);
+  await Promise.all(syms.map(async (s) => {
+    const raw = await getJSON(`data/backtest/raw_ohlc/${encodeURIComponent(s)}.json`);
+    if (Array.isArray(raw) && raw.length) barsCache[s] = E.prepare(raw, [], { raw: true });   // prices as traded
+  }));
+}
+function istToday() { return new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10); }
+function evalPaper(p) {
+  if (p.closed) return p.closed;                       // frozen once closed: later splits can't rewrite it
+  const prep = barsCache[p.sym];
+  if (!prep) return { state: "open", note: "no daily bars yet" };
+  const after = prep.bars.filter((b) => b.d > p.date);
+  for (let i = 0; i < after.length && i < p.sessions; i++) {
+    const x = E.exitOnBar(after[i], p.target, p.stop);
+    if (x) return finishPaper(p, x.px, x.how, after[i].d, i + 1);
+  }
+  if (after.length >= p.sessions) return finishPaper(p, after[p.sessions - 1].c, "time", after[p.sessions - 1].d, p.sessions);
+  const last = after.length ? after[after.length - 1].c : null;
+  return { state: "open", note: `${after.length} of ${p.sessions} sessions`, mark: last };
+}
+function finishPaper(p, exit, how, day, n) {
+  const rt = E.roundTrip(p.entry, exit, p.qty, p.exch);
+  const pnl = p.qty * (exit - p.entry) - rt.total;
+  return { state: how, exit, day, n, pnl, ret: pnl / (p.qty * p.entry) };
+}
+async function renderPaper() {
+  const list = lsGet("lab_paper", []);
+  if (!list.length) { $("paper-finding").textContent = "No paper trades yet."; $("paper-list").innerHTML = ""; return; }
+  await loadPaperBars(list);
+  const ev = list.map((p) => ({ p, r: evalPaper(p) }));
+  let froze = false;
+  for (const x of ev) if (x.r.state !== "open" && !x.p.closed) { x.p.closed = x.r; froze = true; }
+  if (froze) lsSet("lab_paper", list);
+  const closed = ev.filter((x) => x.r.state !== "open");
+  const wins = closed.filter((x) => x.r.pnl > 0).length;
+  const tot = closed.reduce((s, x) => s + x.r.pnl, 0);
+  $("paper-finding").innerHTML = `${list.length} paper trade${list.length > 1 ? "s" : ""}: ${ev.length - closed.length} open, ${closed.length} closed` +
+    (closed.length ? `, ${wins} in profit, total <b class="${cls(tot)}">${rs(tot)}</b> after charges.` : ".");
+  const W = { target: "Target", stop: "Stop", time: "Time up", open: "Open" };
+  $("paper-list").innerHTML = ev.slice().reverse().map(({ p, r }) => `
+    <div class="row" style="cursor:default">
+      <div><span class="sym">${esc(p.sym)}</span> <span class="badge ${r.state === "target" ? "v-PASS" : r.state === "stop" ? "v-BLOCK" : "v-NONE"}">${W[r.state]}</span>
+        <div class="tags">${esc(p.acct)} · ${esc(p.qty)} sh at ${px(p.entry)} on ${esc(p.date)} · stop ${px(p.stop)} · target ${px(p.target)} · ${esc(p.sessions)} sessions</div>
+        <div class="tags">${r.state === "open" ? esc(r.note) + (r.mark ? ` · last close ${px(r.mark)}` : "") : `out at ${px(r.exit)} on ${esc(r.day)} (session ${r.n})`}</div></div>
+      <div class="num">${r.state === "open" ? "" : `<span class="${cls(r.pnl)}">${rs(r.pnl)}</span><small>${spct(r.ret)}</small>`}
+        <button class="btn small" data-del="${esc(p.id)}" aria-label="Delete ${esc(p.sym)} paper trade">Delete</button></div>
+    </div>`).join("");
+}
+$("paper-list").onclick = (e) => {
+  const b = e.target.closest("[data-del]"); if (!b) return;
+  if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Sure?"; return; }
+  lsSet("lab_paper", lsGet("lab_paper", []).filter((p) => p.id !== b.dataset.del));
+  renderPaper();
+};
+$("paper-export").onclick = () => {
+  const blob = new Blob([JSON.stringify({ lab_paper: lsGet("lab_paper", []), lab_accounts: getAccts(), lab_rules: getRules() }, null, 1)], { type: "application/json" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "trade-lab-backup.json"; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+};
+$("paper-import").onclick = () => $("paper-file").click();
+$("paper-file").onchange = async () => {
+  const f = $("paper-file").files[0]; if (!f) return;
+  try {
+    const j = JSON.parse(await f.text());
+    if (!Array.isArray(j.lab_paper)) throw new Error("not a Trade Lab backup");
+    const have = lsGet("lab_paper", []), ids = new Set(have.map((p) => p.id));
+    const ok = (p) => p && /^[a-z0-9]{1,20}$/.test(String(p.id)) && !ids.has(p.id) && ACCTS.includes(p.acct) &&
+      /^[A-Z0-9&_.-]{1,30}$/.test(String(p.sym)) && /^\d{4}-\d{2}-\d{2}$/.test(String(p.date)) &&
+      Number.isInteger(p.qty) && p.qty > 0 && [p.entry, p.stop, p.target].every((v) => typeof v === "number" && v > 0) &&
+      p.stop < p.entry && p.target > p.entry && Number.isInteger(p.sessions) && p.sessions >= 1 && p.sessions <= 60 && ["NSE", "BSE"].includes(p.exch);
+    const add = j.lab_paper.filter(ok).map((p) => ({ id: p.id, acct: p.acct, sym: p.sym, date: p.date, entry: p.entry, stop: p.stop, target: p.target, qty: p.qty, exch: p.exch, sessions: p.sessions }));
+    const num = (v) => (v === "" || (typeof v === "number" && isFinite(v) && v >= 0)) ? v : "";
+    if (j.lab_accounts && typeof j.lab_accounts === "object") { const a = {}; for (const k of ACCTS) { const x = j.lab_accounts[k] || {}; a[k] = { capital: num(x.capital), riskPct: num(x.riskPct), maxPosPct: num(x.maxPosPct) }; } j.lab_accounts = a; }
+    if (j.lab_rules && typeof j.lab_rules === "object") { const r = {}; for (const k of Object.keys(DEF_RULES)) { const v = num(j.lab_rules[k]); r[k] = v === "" ? DEF_RULES[k] : v; } j.lab_rules = r; }
+    lsSet("lab_paper", have.concat(add));
+    if (j.lab_accounts) lsSet("lab_accounts", j.lab_accounts);
+    if (j.lab_rules) lsSet("lab_rules", j.lab_rules);
+    $("paper-msg").textContent = `Imported ${add.length} trade(s) and your limits.`;
+    limitsForm(); renderPaper();
+  } catch (e) { $("paper-msg").textContent = "Could not import: " + e.message; }
+  $("paper-file").value = "";
+};
+
+/* ---------- DEALS ---------- */
+const DF = lsGet("lab_deal_filters", { win: "30", who: "mine", side: "all", min: "1" });
+let dealsData;
+async function renderDeals() {
+  if (dealsData === undefined) dealsData = await getJSON("data/lab/deals.json");
+  const d = dealsData;
+  if (!d) {
+    $("deals-finding").textContent = "No deals collected yet. They appear after the Trade Lab workflow's first run on a trading day.";
+    $("deals-status").innerHTML = ""; $("deals-list").innerHTML = ""; return;
+  }
+  const st = d.status || {};
+  const bad = Object.entries(st).filter(([, v]) => !v.ok);
+  $("deals-status").innerHTML = bad.length
+    ? `<div class="status bad">NSE ${bad.map(([k, v]) => `${k} deals: ${esc(v.error)}`).join("; ")} (checked ${esc(bad[0][1].checked_at)}). Last good file: ${esc(bad[0][1].last_ok_date || "none yet")}. The list below may be out of date.</div>`
+    : `<div class="status ok">Source working · last checked ${esc((st.bulk || {}).checked_at || d.generated_at)} · collected since ${esc(d.first_collected)}</div>`;
+  chips($("d-win"), [["7", "7 days"], ["30", "30 days"], ["90", "90 days"], ["180", "180 days"]], DF, "win", saveDF);
+  chips($("d-who"), [["mine", "Strong Cycles + held"], ["cycles", "Any Cycles stock"], ["all", "All stocks"]], DF, "who", saveDF);
+  chips($("d-side"), [["all", "Buys and sells"], ["BUY", "Buys"], ["SELL", "Sells"]], DF, "side", saveDF);
+  chips($("d-min"), [["0", "Any size"], ["1", "≥ ₹1 cr"], ["10", "≥ ₹10 cr"], ["50", "≥ ₹50 cr"]], DF, "min", saveDF);
+  listDeals();
+}
+function saveDF() { lsSet("lab_deal_filters", DF); listDeals(); }
+function listDeals() {
+  const d = dealsData; if (!d) return;
+  const newest = d.deals.reduce((m, x) => x.date > m ? x.date : m, "");
+  const from = newest ? new Date(Date.parse(newest) - (+DF.win - 1) * 86400000).toISOString().slice(0, 10) : "";
+  const mine = (s) => { const c = D.cycles.get(s); return (c && c.grade === "STRONG") || D.huf.has(s) || D.fam.has(s); };
+  const rows = d.deals.filter((x) => x.date >= from && x.value_cr >= +DF.min &&
+    (DF.side === "all" || x.side === DF.side) &&
+    (DF.who === "all" || (DF.who === "cycles" ? D.cycles.has(x.symbol) : mine(x.symbol))));
+  const by = new Map();
+  for (const x of rows) { if (!by.has(x.symbol)) by.set(x.symbol, []); by.get(x.symbol).push(x); }
+  const groups = [...by.entries()].map(([s, xs]) => ({ s, xs, net: xs.reduce((t, x) => t + (x.side === "BUY" ? x.value_cr : -x.value_cr), 0), gross: xs.reduce((t, x) => t + x.value_cr, 0) }))
+    .sort((a, b) => b.gross - a.gross);
+  const buys = groups.filter((g) => g.net > 0).length;
+  $("deals-finding").innerHTML = groups.length
+    ? `<b>${groups.length}</b> stock${groups.length > 1 ? "s" : ""} with big deals in the last ${DF.win} days (to ${esc(newest)}): <b class="pos">${buys}</b> net bought, <b class="neg">${groups.length - buys}</b> net sold.`
+    : `No big deals match these filters${newest ? ` (data to ${esc(newest)})` : ""}.`;
+  $("deals-list").innerHTML = groups.length ? groups.slice(0, 80).map((g) => {
+    const c = D.cycles.get(g.s), tags = [];
+    if (c) tags.push(`${c.grade.toLowerCase()} cycle, ${PHASEW[c.phase] || c.phase}`);
+    const held = heldText(g.s); if (held) tags.push("held in " + held);
+    return `<details class="row" style="display:block;cursor:default">
+      <summary style="color:inherit;list-style:none;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center">
+        <div><span class="sym">${esc(g.s)}</span> <span class="tags">${g.xs.length} deal${g.xs.length > 1 ? "s" : ""}${tags.length ? " · " + esc(tags.join(" · ")) : ""}</span></div>
+        <div class="num ${cls(g.net)}">${g.net > 0 ? "+" : g.net < 0 ? "−" : ""}₹${Math.abs(g.net).toLocaleString("en-IN", { maximumFractionDigits: 1 })} cr<small>net</small></div>
+      </summary>
+      ${g.xs.map((x) => `<div class="deal">${esc(x.date)} · ${esc(x.kind)} · <b class="${x.side === "BUY" ? "pos" : "neg"}">${esc(x.side)}</b> · ${esc(x.client)} · ${esc((+x.qty).toLocaleString("en-IN"))} at ${px(x.price)} = ₹${x.value_cr.toLocaleString("en-IN", { maximumFractionDigits: 2 })} cr${x.remarks ? " · " + esc(x.remarks) : ""}</div>`).join("")}
+      <div class="acts"><button class="btn small" data-tm="${esc(g.s)}">Time Machine</button></div>
+    </details>`;
+  }).join("") : `<div class="empty">Nothing to show.</div>`;
+}
+$("deals-list").onclick = (e) => { const b = e.target.closest("[data-tm]"); if (b) openInTM(b.dataset.tm, "any", null); };
+
+/* ---------- start ---------- */
+(async function start() {
+  limitsForm();
+  const tab = (location.hash || "#odds").slice(1);
+  show(TABS.includes(tab) ? tab : "odds", false);
+  await loadBase();
+  D.ready = true;
+  renderOdds();
+  if (tab === "deals") renderDeals();
+  if (tab === "paper") renderPaper();
+})();
+</script>
+</body>
+</html>
