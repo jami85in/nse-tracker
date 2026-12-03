@@ -1,0 +1,75 @@
+name: Trade Lab (odds and big deals)
+
+# Feeds the separate Trade Lab page (lab.html). Added Dec 2026; changes nothing else.
+#  - scripts/lab_deals.py: NSE bulk and block deals (public archive reports) -> data/lab/deals.json
+#  - scripts/lab_odds.mjs: Time Machine odds for scan, Strong Cycles and held symbols
+#    (public daily bars only) -> data/lab/odds_latest.json
+# Runs after the daily OHLC refresh and after the scan finish, plus two backup times
+# (GitHub often runs schedules late or not at all) and a manual "Run workflow" button.
+# Each script leaves its file alone when nothing changed, so most runs commit nothing.
+# Writes only under data/lab/. No secrets used.
+on:
+  workflow_run:
+    workflows: ["NSE Daily OHLC Refresh", "NSE Squeeze & Blast Scan"]
+    types: [completed]
+  schedule:
+    - cron: "17 16 * * 1-5"   # 21:47 IST, backup
+    - cron: "47 0 * * 2-6"    # 06:17 IST next morning, backup before the open
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: trade-lab
+  cancel-in-progress: false
+
+jobs:
+  lab:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          # only what the two scripts read (cone mode also brings the files in data/ and the root)
+          sparse-checkout: |
+            lab
+            scripts
+            data/lab
+            data/cycles
+            data/backtest/raw_ohlc
+          sparse-checkout-cone-mode: true
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Big deals (NSE bulk and block)
+        run: python scripts/lab_deals.py
+
+      - name: Time Machine odds
+        if: ${{ !cancelled() }}      # still runs if the NSE deals step failed
+        run: node scripts/lab_odds.mjs
+
+      - name: Commit data/lab
+        if: ${{ !cancelled() }}
+        run: |
+          git config user.name "nse-tracker-bot"
+          git config user.email "actions@github.com"
+          mkdir -p data/lab
+          git add data/lab/
+          if git diff --staged --quiet; then echo "data/lab unchanged."; exit 0; fi
+          git commit -q -m "lab: odds and deals $(TZ=Asia/Kolkata date '+%Y-%m-%d %H:%M IST')"
+          for try in 1 2 3 4; do
+            git pull -q --rebase --autostash origin main && git push -q && { echo "Published data/lab."; exit 0; }
+            git rebase --abort 2>/dev/null || true
+            sleep $((try * 10))
+          done
+          echo "::error::Could not publish data/lab after 4 attempts."
+          exit 1
