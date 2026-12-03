@@ -163,8 +163,7 @@ def main():
     for k in [k for k, d in deals.items() if d["kind"] == "bulk" and same_trade(d) in in_block]:
         del deals[k]
     for d in deals.values():
-        if d["kind"] == "block" and same_trade(d) in in_block:
-            d["also_bulk"] = True
+        d.pop("also_bulk", None)          # an earlier flag that marked every block row; not used
     cutoff = (now.date() - dt.timedelta(days=KEEP_DAYS)).isoformat()
     kept = sorted((d for d in deals.values() if d["date"] >= cutoff),
                   key=lambda d: (d["date"], d["value_cr"]), reverse=True)
