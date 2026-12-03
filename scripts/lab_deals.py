@@ -157,6 +157,14 @@ def main():
                         "last_ok_date": day or prev.get("last_ok_date"),
                         "checked_at": now.strftime("%Y-%m-%d %H:%M IST"), "note": note or ("no deals in the file" if not rows else "")}
         print(f"{kind}: {len(rows)} row(s) for {day or 'no date'}, {added} new")
+    # NSE lists some block-window trades in the bulk report too: keep each trade once (as block).
+    same_trade = lambda d: (d["date"], d["symbol"], d["client"], d["side"], d["qty"], d["price"])
+    in_block = {same_trade(d) for d in deals.values() if d["kind"] == "block"}
+    for k in [k for k, d in deals.items() if d["kind"] == "bulk" and same_trade(d) in in_block]:
+        del deals[k]
+    for d in deals.values():
+        if d["kind"] == "block" and same_trade(d) in in_block:
+            d["also_bulk"] = True
     cutoff = (now.date() - dt.timedelta(days=KEEP_DAYS)).isoformat()
     kept = sorted((d for d in deals.values() if d["date"] >= cutoff),
                   key=lambda d: (d["date"], d["value_cr"]), reverse=True)
