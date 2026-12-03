@@ -404,8 +404,8 @@
     "blast_triggered_date": "2026-11-30",
     "original_squeeze_entry_price": 6.36,
     "original_squeeze_entry_date": "2026-08-26",
-    "confidence": "HIGH",
-    "reason": "Up 42.09% over 7 days since squeeze entry, fastest recent gain this cycle."
+    "confidence": "MEDIUM",
+    "reason": "Up 42.09% over 7 days since entry at 5.75, stoch_d overbought at 96."
   },
   "NMDC": {
     "symbol": "NMDC",
@@ -664,7 +664,7 @@
     "promoted_from_watchlist": true,
     "promoted_date": "2026-09-17",
     "confidence": "MEDIUM",
-    "reason": "BB width nearly flat at 0.87%, stoch_k and stoch_d closely bunched low."
+    "reason": "BB width nearly flat at 0.87%, minimal squeeze progression, stoch neutral."
   },
   "IPCALAB": {
     "symbol": "IPCALAB",
@@ -1134,7 +1134,7 @@
     "first_seen": "2026-11-13",
     "blast_triggered_date": "2026-11-13",
     "confidence": "HIGH",
-    "reason": "Up 70.52% over 24 days since squeeze entry, momentum firmly sustained."
+    "reason": "Up 70.52% over 24 days since squeeze entry at 203.97."
   },
   "SIRCA": {
     "symbol": "SIRCA",
@@ -1220,7 +1220,7 @@
     "first_seen": "2026-11-17",
     "blast_triggered_date": "2026-11-17",
     "confidence": "HIGH",
-    "reason": "Up 45.23% over 30 days since squeeze entry, stoch near 93 holding momentum."
+    "reason": "Up 45.23% over 30 days since squeeze entry at 138.01."
   },
   "INOXINDIA": {
     "symbol": "INOXINDIA",
@@ -2532,8 +2532,8 @@
     "status": "BLAST",
     "first_seen": "2026-11-25",
     "blast_triggered_date": "2026-11-25",
-    "confidence": "HIGH",
-    "reason": "Up 45.12% over 13 days since squeeze entry, stoch_k pinned at maximum 100."
+    "confidence": "MEDIUM",
+    "reason": "Up 45.12% over 13 days since entry at 1.64, stoch at extreme 100."
   },
   "ABINFRA": {
     "symbol": "ABINFRA",
@@ -6398,7 +6398,7 @@
     "first_seen": "2026-11-30",
     "blast_triggered_date": "2026-11-30",
     "confidence": "HIGH",
-    "reason": "Up 31.76% over 24 days since squeeze entry, strong EMA and stoch confirmation."
+    "reason": "Up 31.76% over 24 days since squeeze entry at 290.10."
   },
   "TIMKEN": {
     "symbol": "TIMKEN",
@@ -7106,7 +7106,7 @@
     "first_seen": "2026-12-01",
     "blast_triggered_date": "2026-12-01",
     "confidence": "HIGH",
-    "reason": "Up 53.36% over 10 days since squeeze entry, rapid explosive breakout continuing."
+    "reason": "Up 53.36% over 10 days since squeeze entry at 15.05."
   },
   "BBTC": {
     "symbol": "BBTC",
@@ -7522,7 +7522,7 @@
     "status": "SQUEEZE",
     "first_seen": "2026-12-01",
     "confidence": "HIGH",
-    "reason": "Dramatic BB squeeze to 1.7% from 10.2%, stoch_k surging above stoch_d."
+    "reason": "Dramatic BB squeeze to 1.68% from 10.16%, stoch_k rising above stoch_d."
   },
   "CRAMC": {
     "symbol": "CRAMC",
@@ -9971,7 +9971,7 @@
     "status": "SQUEEZE",
     "first_seen": "2026-12-02",
     "confidence": "MEDIUM",
-    "reason": "BB width slightly wider than 5d ago at 3.8%, stoch turning up moderately."
+    "reason": "BB width slightly wider at 3.80% vs 3.31% five days ago, stoch turning."
   },
   "BAIDFIN": {
     "symbol": "BAIDFIN",
@@ -10968,7 +10968,7 @@
     "first_seen": "2026-12-02",
     "blast_triggered_date": "2026-12-02",
     "confidence": "HIGH",
-    "reason": "Up 58.85% over 30 days since squeeze entry, stoch_k at 94 confirming strength."
+    "reason": "Up 58.85% over 30 days since squeeze entry at 115.77."
   },
   "KPRMILL": {
     "symbol": "KPRMILL",
@@ -11052,48 +11052,6 @@
     "watchlist_first_seen": "2026-12-02",
     "watchlist_first_price": 247.23,
     "reason": "BB width 5.052340270428601% tightening, stoch_k 20 turning up \u2014 not yet confirmed (needs <3.0% width)",
-    "confidence": "WATCHING"
-  },
-  "KRISHIVAL": {
-    "symbol": "KRISHIVAL",
-    "price": 341.05,
-    "bb_width": 7.215277280701474,
-    "bb_width_5d_ago": 7.563401545246999,
-    "stoch_k": 25.237080745625093,
-    "stoch_d": 18.583545456383973,
-    "ema10": 343.9421084729519,
-    "ema30": 353.7646104721471,
-    "pivot_r1": 344.58333333333337,
-    "pivot_r2": 345.9166666666667,
-    "pivot_s1": 342.33333333333337,
-    "predicted_return": 7.18,
-    "setup": "WATCHLIST",
-    "entry_price": 341.05,
-    "entry_date": "2026-12-03",
-    "target_price": 365.54,
-    "target_return_pct": 7.18,
-    "gtt_target": 463.51,
-    "gtt_stop": 317.18,
-    "gtt_target_pct": 35.9,
-    "gtt_trail_note": null,
-    "blast_entry_price": null,
-    "blast_entry_date": null,
-    "exit_price": null,
-    "exit_date": null,
-    "holding_period_days": null,
-    "return_since_entry": null,
-    "trend_conflict": false,
-    "weak_crossover": false,
-    "conviction_score": null,
-    "conviction_note": null,
-    "stoch_k_chart": 22.46053161131145,
-    "stoch_d_chart": 22.670386901589087,
-    "last_seen": "2026-12-03",
-    "status": "WATCHLIST",
-    "first_seen": "2026-12-02",
-    "watchlist_first_seen": "2026-12-02",
-    "watchlist_first_price": 343.25,
-    "reason": "BB width 7.215277280701474% tightening, stoch_k 25 turning up \u2014 not yet confirmed (needs <3.0% width)",
     "confidence": "WATCHING"
   },
   "KRONOX": {
@@ -11342,7 +11300,7 @@
     "status": "SQUEEZE",
     "first_seen": "2026-12-02",
     "confidence": "HIGH",
-    "reason": "BB squeezed to 4.1% from 5.7%, stoch_k crossing above stoch_d strongly."
+    "reason": "BB squeezed to 4.13% from 5.67%, stoch_k crossing above stoch_d strongly."
   },
   "NDRAUTO": {
     "symbol": "NDRAUTO",
@@ -11673,7 +11631,7 @@
     "status": "SQUEEZE",
     "first_seen": "2026-12-02",
     "confidence": "HIGH",
-    "reason": "BB squeezed hard to 1.8% from 5.9%, stoch_k at 4.9 near extreme oversold."
+    "reason": "BB squeezed hard to 1.85% from 5.94%, stoch_k near oversold at 4.92."
   },
   "RAMCOIND": {
     "symbol": "RAMCOIND",
@@ -12129,7 +12087,7 @@
     "first_seen": "2026-12-02",
     "blast_triggered_date": "2026-12-02",
     "confidence": "HIGH",
-    "reason": "Up 32.62% over 24 days since squeeze entry, stoch_k at 94 still elevated."
+    "reason": "Up 32.62% over 24 days since squeeze entry at 142.25."
   },
   "TARMAT": {
     "symbol": "TARMAT",
@@ -12835,7 +12793,7 @@
     "status": "SQUEEZE",
     "first_seen": "2026-12-03",
     "confidence": "HIGH",
-    "reason": "BB tightened to 3.4% from 5.6%, stoch_k at 8.4 beginning sharp reversal turn."
+    "reason": "BB squeezed to 3.36% from 5.56%, stoch_k at 8.38 turning sharply upward."
   },
   "EMUDHRA": {
     "symbol": "EMUDHRA",
@@ -13539,7 +13497,7 @@
     "status": "SQUEEZE",
     "first_seen": "2026-12-03",
     "confidence": "HIGH",
-    "reason": "BB compressed to 4.4% from 7.0%, stoch_k at 6.5 signaling strong oversold reversal."
+    "reason": "BB tightened to 4.43% from 7.03%, stoch_k at 6.50 signaling oversold reversal."
   },
   "PLASTIBLEN": {
     "symbol": "PLASTIBLEN",
@@ -14037,5 +13995,47 @@
     "blast_triggered_date": "2026-12-03",
     "confidence": "HIGH",
     "reason": "Up 10.1% over 3d since entry at 1801.1, stoch_k 90 overbought"
+  },
+  "STEELCITY": {
+    "symbol": "STEELCITY",
+    "price": 86.36,
+    "bb_width": 8.165705363679015,
+    "bb_width_5d_ago": 9.847142091482757,
+    "stoch_k": 32.532365583350206,
+    "stoch_d": 26.828508917817327,
+    "ema10": 83.4202904620902,
+    "ema30": 82.0317970458255,
+    "pivot_r1": 86.37666666666668,
+    "pivot_r2": 88.60333333333334,
+    "pivot_s1": 82.23666666666668,
+    "predicted_return": 9.52,
+    "setup": "WATCHLIST",
+    "entry_price": 86.36,
+    "entry_date": "2026-12-03",
+    "target_price": 94.58,
+    "target_return_pct": 9.52,
+    "gtt_target": 127.48,
+    "gtt_stop": 80.31,
+    "gtt_target_pct": 47.6,
+    "gtt_trail_note": null,
+    "blast_entry_price": null,
+    "blast_entry_date": null,
+    "exit_price": null,
+    "exit_date": null,
+    "holding_period_days": null,
+    "return_since_entry": null,
+    "trend_conflict": false,
+    "weak_crossover": false,
+    "conviction_score": null,
+    "conviction_note": null,
+    "stoch_k_chart": 59.79545226863339,
+    "stoch_d_chart": 56.94448184082835,
+    "last_seen": "2026-12-03",
+    "status": "WATCHLIST",
+    "first_seen": "2026-12-03",
+    "watchlist_first_seen": "2026-12-03",
+    "watchlist_first_price": 86.36,
+    "reason": "BB width 8.165705363679015% tightening, stoch_k 33 turning up \u2014 not yet confirmed (needs <3.0% width)",
+    "confidence": "WATCHING"
   }
 }

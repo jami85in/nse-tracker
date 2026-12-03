@@ -1,5 +1,5 @@
 {
-  "scan_time": "2026-12-03 21:32 IST",
+  "scan_time": "2026-12-04 03:39 IST",
   "market_mood": "CAUTIOUS \u2014 9 clean squeeze entries (In Play) and 156 blast exit signals across 165 tracked setups. 22 lower-conviction countertrend signals held separately.",
   "squeeze_stocks": [
     {
@@ -40,7 +40,7 @@
       "status": "SQUEEZE",
       "first_seen": "2026-12-01",
       "confidence": "HIGH",
-      "reason": "Dramatic BB squeeze to 1.7% from 10.2%, stoch_k surging above stoch_d."
+      "reason": "Dramatic BB squeeze to 1.68% from 10.16%, stoch_k rising above stoch_d."
     },
     {
       "symbol": "BRIGHOTEL",
@@ -255,7 +255,7 @@
       "status": "SQUEEZE",
       "first_seen": "2026-12-03",
       "confidence": "HIGH",
-      "reason": "BB tightened to 3.4% from 5.6%, stoch_k at 8.4 beginning sharp reversal turn."
+      "reason": "BB squeezed to 3.36% from 5.56%, stoch_k at 8.38 turning sharply upward."
     },
     {
       "symbol": "ICRA",
@@ -332,7 +332,7 @@
       "status": "SQUEEZE",
       "first_seen": "2026-12-02",
       "confidence": "HIGH",
-      "reason": "BB squeezed hard to 1.8% from 5.9%, stoch_k at 4.9 near extreme oversold."
+      "reason": "BB squeezed hard to 1.85% from 5.94%, stoch_k near oversold at 4.92."
     },
     {
       "symbol": "MEDPLUS",
@@ -415,7 +415,7 @@
       "status": "SQUEEZE",
       "first_seen": "2026-12-02",
       "confidence": "HIGH",
-      "reason": "BB squeezed to 4.1% from 5.7%, stoch_k crossing above stoch_d strongly."
+      "reason": "BB squeezed to 4.13% from 5.67%, stoch_k crossing above stoch_d strongly."
     },
     {
       "symbol": "SATIA",
@@ -500,7 +500,7 @@
       "status": "SQUEEZE",
       "first_seen": "2026-12-02",
       "confidence": "MEDIUM",
-      "reason": "BB width slightly wider than 5d ago at 3.8%, stoch turning up moderately."
+      "reason": "BB width slightly wider at 3.80% vs 3.31% five days ago, stoch turning."
     },
     {
       "symbol": "GANDHITUBE",
@@ -824,7 +824,7 @@
       "promoted_from_watchlist": true,
       "promoted_date": "2026-09-17",
       "confidence": "MEDIUM",
-      "reason": "BB width nearly flat at 0.87%, stoch_k and stoch_d closely bunched low."
+      "reason": "BB width nearly flat at 0.87%, minimal squeeze progression, stoch neutral."
     },
     {
       "symbol": "LGBBROSLTD",
@@ -1248,7 +1248,7 @@
       "status": "SQUEEZE",
       "first_seen": "2026-12-03",
       "confidence": "HIGH",
-      "reason": "BB compressed to 4.4% from 7.0%, stoch_k at 6.5 signaling strong oversold reversal."
+      "reason": "BB tightened to 4.43% from 7.03%, stoch_k at 6.50 signaling oversold reversal."
     },
     {
       "symbol": "HEIDELBERG",
@@ -1332,7 +1332,7 @@
       "first_seen": "2026-11-13",
       "blast_triggered_date": "2026-11-13",
       "confidence": "HIGH",
-      "reason": "Up 70.52% over 24 days since squeeze entry, momentum firmly sustained."
+      "reason": "Up 70.52% over 24 days since squeeze entry at 203.97."
     },
     {
       "symbol": "KITEX",
@@ -1373,7 +1373,7 @@
       "first_seen": "2026-12-02",
       "blast_triggered_date": "2026-12-02",
       "confidence": "HIGH",
-      "reason": "Up 58.85% over 30 days since squeeze entry, stoch_k at 94 confirming strength."
+      "reason": "Up 58.85% over 30 days since squeeze entry at 115.77."
     },
     {
       "symbol": "BALKRISHNA",
@@ -1414,7 +1414,7 @@
       "first_seen": "2026-12-01",
       "blast_triggered_date": "2026-12-01",
       "confidence": "HIGH",
-      "reason": "Up 53.36% over 10 days since squeeze entry, rapid explosive breakout continuing."
+      "reason": "Up 53.36% over 10 days since squeeze entry at 15.05."
     },
     {
       "symbol": "ARIS",
@@ -1455,7 +1455,7 @@
       "first_seen": "2026-11-17",
       "blast_triggered_date": "2026-11-17",
       "confidence": "HIGH",
-      "reason": "Up 45.23% over 30 days since squeeze entry, stoch near 93 holding momentum."
+      "reason": "Up 45.23% over 30 days since squeeze entry at 138.01."
     },
     {
       "symbol": "VCL",
@@ -1495,8 +1495,8 @@
       "status": "BLAST",
       "first_seen": "2026-11-25",
       "blast_triggered_date": "2026-11-25",
-      "confidence": "HIGH",
-      "reason": "Up 45.12% over 13 days since squeeze entry, stoch_k pinned at maximum 100."
+      "confidence": "MEDIUM",
+      "reason": "Up 45.12% over 13 days since entry at 1.64, stoch at extreme 100."
     },
     {
       "symbol": "GOYALALUM",
@@ -1538,8 +1538,8 @@
       "blast_triggered_date": "2026-11-30",
       "original_squeeze_entry_price": 6.36,
       "original_squeeze_entry_date": "2026-08-26",
-      "confidence": "HIGH",
-      "reason": "Up 42.09% over 7 days since squeeze entry, fastest recent gain this cycle."
+      "confidence": "MEDIUM",
+      "reason": "Up 42.09% over 7 days since entry at 5.75, stoch_d overbought at 96."
     },
     {
       "symbol": "SUKHJITS",
@@ -1580,7 +1580,7 @@
       "first_seen": "2026-12-02",
       "blast_triggered_date": "2026-12-02",
       "confidence": "HIGH",
-      "reason": "Up 32.62% over 24 days since squeeze entry, stoch_k at 94 still elevated."
+      "reason": "Up 32.62% over 24 days since squeeze entry at 142.25."
     },
     {
       "symbol": "THOMASCOTT",
@@ -1621,7 +1621,7 @@
       "first_seen": "2026-11-30",
       "blast_triggered_date": "2026-11-30",
       "confidence": "HIGH",
-      "reason": "Up 31.76% over 24 days since squeeze entry, strong EMA and stoch confirmation."
+      "reason": "Up 31.76% over 24 days since squeeze entry at 290.10."
     },
     {
       "symbol": "SPORTKING",
@@ -10730,48 +10730,6 @@
       "confidence": "WATCHING"
     },
     {
-      "symbol": "KRISHIVAL",
-      "price": 341.05,
-      "bb_width": 7.215277280701474,
-      "bb_width_5d_ago": 7.563401545246999,
-      "stoch_k": 25.237080745625093,
-      "stoch_d": 18.583545456383973,
-      "ema10": 343.9421084729519,
-      "ema30": 353.7646104721471,
-      "pivot_r1": 344.58333333333337,
-      "pivot_r2": 345.9166666666667,
-      "pivot_s1": 342.33333333333337,
-      "predicted_return": 7.18,
-      "setup": "WATCHLIST",
-      "entry_price": 341.05,
-      "entry_date": "2026-12-03",
-      "target_price": 365.54,
-      "target_return_pct": 7.18,
-      "gtt_target": 463.51,
-      "gtt_stop": 317.18,
-      "gtt_target_pct": 35.9,
-      "gtt_trail_note": null,
-      "blast_entry_price": null,
-      "blast_entry_date": null,
-      "exit_price": null,
-      "exit_date": null,
-      "holding_period_days": null,
-      "return_since_entry": null,
-      "trend_conflict": false,
-      "weak_crossover": false,
-      "conviction_score": null,
-      "conviction_note": null,
-      "stoch_k_chart": 22.46053161131145,
-      "stoch_d_chart": 22.670386901589087,
-      "last_seen": "2026-12-03",
-      "status": "WATCHLIST",
-      "first_seen": "2026-12-02",
-      "watchlist_first_seen": "2026-12-02",
-      "watchlist_first_price": 343.25,
-      "reason": "BB width 7.215277280701474% tightening, stoch_k 25 turning up \u2014 not yet confirmed (needs <3.0% width)",
-      "confidence": "WATCHING"
-    },
-    {
       "symbol": "GILLETTE",
       "price": 7401.0,
       "bb_width": 7.318944343338231,
@@ -12239,6 +12197,48 @@
       "watchlist_first_seen": "2026-12-03",
       "watchlist_first_price": 373.95,
       "reason": "BB width 8.163904707256558% tightening, stoch_k 5 turning up \u2014 not yet confirmed (needs <3.0% width)",
+      "confidence": "WATCHING"
+    },
+    {
+      "symbol": "STEELCITY",
+      "price": 86.36,
+      "bb_width": 8.165705363679015,
+      "bb_width_5d_ago": 9.847142091482757,
+      "stoch_k": 32.532365583350206,
+      "stoch_d": 26.828508917817327,
+      "ema10": 83.4202904620902,
+      "ema30": 82.0317970458255,
+      "pivot_r1": 86.37666666666668,
+      "pivot_r2": 88.60333333333334,
+      "pivot_s1": 82.23666666666668,
+      "predicted_return": 9.52,
+      "setup": "WATCHLIST",
+      "entry_price": 86.36,
+      "entry_date": "2026-12-03",
+      "target_price": 94.58,
+      "target_return_pct": 9.52,
+      "gtt_target": 127.48,
+      "gtt_stop": 80.31,
+      "gtt_target_pct": 47.6,
+      "gtt_trail_note": null,
+      "blast_entry_price": null,
+      "blast_entry_date": null,
+      "exit_price": null,
+      "exit_date": null,
+      "holding_period_days": null,
+      "return_since_entry": null,
+      "trend_conflict": false,
+      "weak_crossover": false,
+      "conviction_score": null,
+      "conviction_note": null,
+      "stoch_k_chart": 59.79545226863339,
+      "stoch_d_chart": 56.94448184082835,
+      "last_seen": "2026-12-03",
+      "status": "WATCHLIST",
+      "first_seen": "2026-12-03",
+      "watchlist_first_seen": "2026-12-03",
+      "watchlist_first_price": 86.36,
+      "reason": "BB width 8.165705363679015% tightening, stoch_k 33 turning up \u2014 not yet confirmed (needs <3.0% width)",
       "confidence": "WATCHING"
     },
     {
@@ -14105,25 +14105,6 @@
       "weak_crossover": false,
       "conviction_score": "MODERATE",
       "conviction_note": "Price is between EMA10 and EMA30 \u2014 trend structure is mixed, not clearly aligned."
-    },
-    {
-      "symbol": "INDOUS",
-      "setup": "SHORT_SQUEEZE",
-      "price": 65.18,
-      "entry_price": 65.18,
-      "entry_date": "2026-12-03",
-      "target_price": 54.63,
-      "target_drop_pct": 16.19,
-      "bb_width": 4.23,
-      "stoch_k": 81.7,
-      "stoch_d": 83.7,
-      "ema10": 65.89,
-      "ema30": 67.88,
-      "stop_price": 67.88,
-      "trend_conflict": false,
-      "weak_crossover": true,
-      "conviction_score": "MODERATE",
-      "conviction_note": "Stoch K/D crossover is thin (2.0 pts) \u2014 momentum shift not yet strongly confirmed."
     }
   ],
   "short_breakdown_stocks": [
@@ -14364,23 +14345,6 @@
       "stoch_d": 1.0,
       "ema10": 10.76,
       "ema30": 11.09
-    },
-    {
-      "symbol": "NATHBIOGEN",
-      "setup": "SHORT_BREAKDOWN",
-      "price": 128.43,
-      "entry_price": 128.43,
-      "entry_date": "2026-12-03",
-      "cover_target": 124.53,
-      "cover_drop_pct": 3.04,
-      "stop_price": 130.18,
-      "handoff_note": "Cover zone \u2248 potential next long-squeeze formation",
-      "bb_width": 13.83,
-      "bb_lower": 124.53,
-      "stoch_k": 0.0,
-      "stoch_d": 0.0,
-      "ema10": 130.18,
-      "ema30": 133.71
     },
     {
       "symbol": "NDL",
@@ -15488,23 +15452,6 @@
       "ema30": 1692.57
     },
     {
-      "symbol": "DIGIDRIVE",
-      "setup": "SHORT_BREAKDOWN",
-      "price": 16.66,
-      "entry_price": 16.66,
-      "entry_date": "2026-12-03",
-      "cover_target": 16.18,
-      "cover_drop_pct": 2.9,
-      "stop_price": 16.93,
-      "handoff_note": "Cover zone \u2248 potential next long-squeeze formation",
-      "bb_width": 14.73,
-      "bb_lower": 16.18,
-      "stoch_k": 5.1,
-      "stoch_d": 4.3,
-      "ema10": 16.93,
-      "ema30": 17.44
-    },
-    {
       "symbol": "INTENTECH",
       "setup": "SHORT_BREAKDOWN",
       "price": 53.65,
@@ -16525,7 +16472,7 @@
       "ema30": 39.45
     }
   ],
-  "scanned_count": 2051,
+  "scanned_count": 2074,
   "candidates_found": 188,
   "ledger_squeeze_total": 31,
   "clean_squeeze_total": 9,
@@ -16533,8 +16480,8 @@
   "ledger_blast_total": 156,
   "ledger_watchlist_total": 151,
   "promoted_from_watchlist_today": 0,
-  "short_squeeze_total": 4,
-  "short_breakdown_total": 141,
+  "short_squeeze_total": 3,
+  "short_breakdown_total": 139,
   "exit_watch": {
     "20MICRONS": {
       "failed_squeeze": false,
@@ -16727,6 +16674,14 @@
       "any": true,
       "bb_width": 28.9,
       "recent_min_bb_width": 27.71
+    },
+    "ABSL10BANK": {
+      "failed_squeeze": false,
+      "trend_flip": false,
+      "momentum_down": true,
+      "any": true,
+      "bb_width": 15.59,
+      "recent_min_bb_width": 18.76
     },
     "ABSLAMC": {
       "failed_squeeze": false,
@@ -19792,14 +19747,6 @@
       "bb_width": 10.72,
       "recent_min_bb_width": 12.26
     },
-    "DIGIDRIVE": {
-      "failed_squeeze": false,
-      "trend_flip": true,
-      "momentum_down": false,
-      "any": true,
-      "bb_width": 14.73,
-      "recent_min_bb_width": 9.91
-    },
     "DIGITIDE": {
       "failed_squeeze": false,
       "trend_flip": true,
@@ -21512,6 +21459,14 @@
       "bb_width": 9.9,
       "recent_min_bb_width": 11.19
     },
+    "GUJAPOLLO": {
+      "failed_squeeze": false,
+      "trend_flip": true,
+      "momentum_down": false,
+      "any": true,
+      "bb_width": 18.94,
+      "recent_min_bb_width": 11.38
+    },
     "GUJRAFFIA": {
       "failed_squeeze": false,
       "trend_flip": true,
@@ -22399,14 +22354,6 @@
       "any": true,
       "bb_width": 26.35,
       "recent_min_bb_width": 18.06
-    },
-    "INDOUS": {
-      "failed_squeeze": false,
-      "trend_flip": true,
-      "momentum_down": true,
-      "any": true,
-      "bb_width": 4.23,
-      "recent_min_bb_width": 4.1
     },
     "INDRAMEDCO": {
       "failed_squeeze": false,
@@ -23552,6 +23499,14 @@
       "bb_width": 12.43,
       "recent_min_bb_width": 12.02
     },
+    "KOTHARIPRO": {
+      "failed_squeeze": false,
+      "trend_flip": true,
+      "momentum_down": true,
+      "any": true,
+      "bb_width": 11.9,
+      "recent_min_bb_width": 9.77
+    },
     "KOTIC": {
       "failed_squeeze": false,
       "trend_flip": true,
@@ -23623,14 +23578,6 @@
       "any": false,
       "bb_width": 5.05,
       "recent_min_bb_width": 6.68
-    },
-    "KRISHIVAL": {
-      "failed_squeeze": false,
-      "trend_flip": true,
-      "momentum_down": false,
-      "any": true,
-      "bb_width": 7.22,
-      "recent_min_bb_width": 6.46
     },
     "KRISHNADEF": {
       "failed_squeeze": false,
@@ -24015,6 +23962,14 @@
       "any": false,
       "bb_width": 9.38,
       "recent_min_bb_width": 10.42
+    },
+    "LOTUSEYE": {
+      "failed_squeeze": false,
+      "trend_flip": true,
+      "momentum_down": true,
+      "any": true,
+      "bb_width": 9.82,
+      "recent_min_bb_width": 10.52
     },
     "LPDC": {
       "failed_squeeze": false,
@@ -24760,6 +24715,14 @@
       "bb_width": 15.25,
       "recent_min_bb_width": 18.96
     },
+    "MOHITIND": {
+      "failed_squeeze": false,
+      "trend_flip": true,
+      "momentum_down": false,
+      "any": true,
+      "bb_width": 4.81,
+      "recent_min_bb_width": 4.68
+    },
     "MOIL": {
       "failed_squeeze": false,
       "trend_flip": false,
@@ -24871,6 +24834,14 @@
       "any": true,
       "bb_width": 7.82,
       "recent_min_bb_width": 8.0
+    },
+    "MPSLTD": {
+      "failed_squeeze": false,
+      "trend_flip": true,
+      "momentum_down": true,
+      "any": true,
+      "bb_width": 16.07,
+      "recent_min_bb_width": 10.85
     },
     "MRPL": {
       "failed_squeeze": false,
@@ -25055,14 +25026,6 @@
       "any": false,
       "bb_width": 4.8,
       "recent_min_bb_width": 5.63
-    },
-    "NATHBIOGEN": {
-      "failed_squeeze": false,
-      "trend_flip": true,
-      "momentum_down": false,
-      "any": true,
-      "bb_width": 13.83,
-      "recent_min_bb_width": 10.33
     },
     "NATIONALUM": {
       "failed_squeeze": false,
@@ -25280,6 +25243,14 @@
       "bb_width": 7.78,
       "recent_min_bb_width": 9.81
     },
+    "NGLFINE": {
+      "failed_squeeze": false,
+      "trend_flip": true,
+      "momentum_down": false,
+      "any": true,
+      "bb_width": 15.2,
+      "recent_min_bb_width": 17.57
+    },
     "NH": {
       "failed_squeeze": false,
       "trend_flip": false,
@@ -25463,14 +25434,6 @@
       "any": true,
       "bb_width": 3.36,
       "recent_min_bb_width": 2.8
-    },
-    "NUCLEUS": {
-      "failed_squeeze": false,
-      "trend_flip": true,
-      "momentum_down": true,
-      "any": true,
-      "bb_width": 7.83,
-      "recent_min_bb_width": 7.0
     },
     "NURECA": {
       "failed_squeeze": false,
@@ -25999,14 +25962,6 @@
       "any": true,
       "bb_width": 12.64,
       "recent_min_bb_width": 13.12
-    },
-    "PGHH": {
-      "failed_squeeze": false,
-      "trend_flip": true,
-      "momentum_down": true,
-      "any": true,
-      "bb_width": 6.61,
-      "recent_min_bb_width": 6.61
     },
     "PGIL": {
       "failed_squeeze": false,
@@ -28640,14 +28595,6 @@
       "bb_width": 8.6,
       "recent_min_bb_width": 10.58
     },
-    "STARPAPER": {
-      "failed_squeeze": false,
-      "trend_flip": true,
-      "momentum_down": true,
-      "any": true,
-      "bb_width": 13.98,
-      "recent_min_bb_width": 14.59
-    },
     "STCINDIA": {
       "failed_squeeze": false,
       "trend_flip": false,
@@ -28663,6 +28610,14 @@
       "any": true,
       "bb_width": 11.52,
       "recent_min_bb_width": 11.39
+    },
+    "STEELCITY": {
+      "failed_squeeze": false,
+      "trend_flip": false,
+      "momentum_down": false,
+      "any": false,
+      "bb_width": 8.17,
+      "recent_min_bb_width": 7.63
     },
     "STEELXIND": {
       "failed_squeeze": false,
@@ -30680,14 +30635,6 @@
       "bb_width": 11.49,
       "recent_min_bb_width": 12.29
     },
-    "WORTHPERI": {
-      "failed_squeeze": false,
-      "trend_flip": false,
-      "momentum_down": true,
-      "any": true,
-      "bb_width": 5.62,
-      "recent_min_bb_width": 5.45
-    },
     "WPIL": {
       "failed_squeeze": false,
       "trend_flip": true,
@@ -30922,6 +30869,7 @@
     "ABINFRA": false,
     "ABLBL": false,
     "ABREL": true,
+    "ABSL10BANK": true,
     "ABSLAMC": false,
     "ACC": false,
     "ACCELYA": false,
@@ -31303,7 +31251,6 @@
     "DHARMAJ": false,
     "DIACABS": true,
     "DIFFNKG": true,
-    "DIGIDRIVE": false,
     "DIGITIDE": false,
     "DIGJAMLMTD": false,
     "DIVGIITTS": false,
@@ -31518,6 +31465,7 @@
     "GTPL": false,
     "GUFICBIO": true,
     "GUJALKALI": false,
+    "GUJAPOLLO": false,
     "GUJRAFFIA": false,
     "GUJTHEM": false,
     "GULFOILLUB": false,
@@ -31628,7 +31576,6 @@
     "INDORAMA": true,
     "INDOSTAR": false,
     "INDOTHAI": false,
-    "INDOUS": false,
     "INDRAMEDCO": false,
     "INDSWFTLAB": false,
     "INDTERRAIN": false,
@@ -31772,6 +31719,7 @@
     "KOTAKBANK": true,
     "KOTARISUG": false,
     "KOTHARIPET": false,
+    "KOTHARIPRO": false,
     "KOTIC": false,
     "KPEL": false,
     "KPIGREEN": false,
@@ -31781,7 +31729,6 @@
     "KPRMILL": true,
     "KRBL": true,
     "KRISHANA": false,
-    "KRISHIVAL": false,
     "KRISHNADEF": true,
     "KRITIKA": false,
     "KRONOX": true,
@@ -31830,6 +31777,7 @@
     "LODHA": true,
     "LORDSCHLO": false,
     "LOTUSDEV": true,
+    "LOTUSEYE": false,
     "LPDC": false,
     "LT": true,
     "LTF": false,
@@ -31923,6 +31871,7 @@
     "MMTC": false,
     "MOBIKWIK": true,
     "MODIS": true,
+    "MOHITIND": false,
     "MOIL": false,
     "MOKSH": false,
     "MOL": false,
@@ -31937,6 +31886,7 @@
     "MOTILALOFS": true,
     "MOTISONS": false,
     "MPHASIS": false,
+    "MPSLTD": false,
     "MRPL": false,
     "MSPL": false,
     "MSTCLTD": true,
@@ -31960,7 +31910,6 @@
     "NARMADA": false,
     "NATCAPSUQ": false,
     "NATCOPHARM": false,
-    "NATHBIOGEN": false,
     "NATIONALUM": false,
     "NATIONSTD": false,
     "NAUKRI": false,
@@ -31988,6 +31937,7 @@
     "NEWGEN": false,
     "NEXTMEDIA": false,
     "NFL": false,
+    "NGLFINE": false,
     "NH": true,
     "NHPC": true,
     "NIACL": false,
@@ -32011,7 +31961,6 @@
     "NSLNISP": false,
     "NTPC": false,
     "NTPCGREEN": false,
-    "NUCLEUS": false,
     "NURECA": false,
     "NUVAMA": false,
     "NUVOCO": true,
@@ -32078,7 +32027,6 @@
     "PFIZER": false,
     "PFS": false,
     "PGEL": true,
-    "PGHH": false,
     "PGIL": false,
     "PHOENIXLTD": true,
     "PICCADIL": false,
@@ -32406,9 +32354,9 @@
     "STAR": false,
     "STARCEMENT": false,
     "STARHEALTH": true,
-    "STARPAPER": false,
     "STCINDIA": false,
     "STEELCAS": true,
+    "STEELCITY": true,
     "STEELXIND": false,
     "STOVEKRAFT": false,
     "STUDDS": false,
@@ -32655,7 +32603,6 @@
     "WIPRO": true,
     "WOCKPHARMA": true,
     "WONDERLA": false,
-    "WORTHPERI": true,
     "WPIL": false,
     "WSI": true,
     "WSTCSTPAPR": false,
@@ -32803,6 +32750,11 @@
       "adx14": 62.0,
       "pct_below_52wh": 25.7,
       "trend_quality_ok": false
+    },
+    "ABSL10BANK": {
+      "adx14": 86.5,
+      "pct_below_52wh": 1.3,
+      "trend_quality_ok": true
     },
     "ABSLAMC": {
       "adx14": 50.7,
@@ -34719,11 +34671,6 @@
       "pct_below_52wh": 8.8,
       "trend_quality_ok": true
     },
-    "DIGIDRIVE": {
-      "adx14": 52.9,
-      "pct_below_52wh": 40.8,
-      "trend_quality_ok": false
-    },
     "DIGITIDE": {
       "adx14": 30.0,
       "pct_below_52wh": 59.3,
@@ -35794,6 +35741,11 @@
       "pct_below_52wh": 26.8,
       "trend_quality_ok": false
     },
+    "GUJAPOLLO": {
+      "adx14": 40.8,
+      "pct_below_52wh": 31.2,
+      "trend_quality_ok": false
+    },
     "GUJRAFFIA": {
       "adx14": 64.2,
       "pct_below_52wh": 41.0,
@@ -36347,11 +36299,6 @@
     "INDOTHAI": {
       "adx14": 33.0,
       "pct_below_52wh": 94.1,
-      "trend_quality_ok": false
-    },
-    "INDOUS": {
-      "adx14": 38.3,
-      "pct_below_52wh": 56.8,
       "trend_quality_ok": false
     },
     "INDRAMEDCO": {
@@ -37069,6 +37016,11 @@
       "pct_below_52wh": 24.4,
       "trend_quality_ok": false
     },
+    "KOTHARIPRO": {
+      "adx14": 39.4,
+      "pct_below_52wh": 31.4,
+      "trend_quality_ok": false
+    },
     "KOTIC": {
       "adx14": 30.5,
       "pct_below_52wh": 49.0,
@@ -37112,11 +37064,6 @@
     "KRISHANA": {
       "adx14": 55.0,
       "pct_below_52wh": 66.7,
-      "trend_quality_ok": false
-    },
-    "KRISHIVAL": {
-      "adx14": 31.4,
-      "pct_below_52wh": 30.3,
       "trend_quality_ok": false
     },
     "KRISHNADEF": {
@@ -37358,6 +37305,11 @@
       "adx14": 41.5,
       "pct_below_52wh": 5.4,
       "trend_quality_ok": true
+    },
+    "LOTUSEYE": {
+      "adx14": 35.1,
+      "pct_below_52wh": 30.3,
+      "trend_quality_ok": false
     },
     "LPDC": {
       "adx14": 23.2,
@@ -37824,6 +37776,11 @@
       "pct_below_52wh": 3.8,
       "trend_quality_ok": true
     },
+    "MOHITIND": {
+      "adx14": 18.0,
+      "pct_below_52wh": 36.0,
+      "trend_quality_ok": false
+    },
     "MOIL": {
       "adx14": 15.9,
       "pct_below_52wh": 41.0,
@@ -37892,6 +37849,11 @@
     "MPHASIS": {
       "adx14": 9.9,
       "pct_below_52wh": 19.4,
+      "trend_quality_ok": false
+    },
+    "MPSLTD": {
+      "adx14": 62.4,
+      "pct_below_52wh": 29.6,
       "trend_quality_ok": false
     },
     "MRPL": {
@@ -38007,11 +37969,6 @@
     "NATCOPHARM": {
       "adx14": 28.9,
       "pct_below_52wh": 32.7,
-      "trend_quality_ok": false
-    },
-    "NATHBIOGEN": {
-      "adx14": 34.7,
-      "pct_below_52wh": 34.5,
       "trend_quality_ok": false
     },
     "NATIONALUM": {
@@ -38149,6 +38106,11 @@
       "pct_below_52wh": 30.3,
       "trend_quality_ok": false
     },
+    "NGLFINE": {
+      "adx14": 30.2,
+      "pct_below_52wh": 19.6,
+      "trend_quality_ok": false
+    },
     "NH": {
       "adx14": 42.3,
       "pct_below_52wh": 1.4,
@@ -38262,11 +38224,6 @@
     "NTPCGREEN": {
       "adx14": 9.6,
       "pct_below_52wh": 31.7,
-      "trend_quality_ok": false
-    },
-    "NUCLEUS": {
-      "adx14": 42.3,
-      "pct_below_52wh": 36.1,
       "trend_quality_ok": false
     },
     "NURECA": {
@@ -38597,11 +38554,6 @@
     "PGEL": {
       "adx14": 20.1,
       "pct_below_52wh": 9.8,
-      "trend_quality_ok": false
-    },
-    "PGHH": {
-      "adx14": 14.1,
-      "pct_below_52wh": 46.0,
       "trend_quality_ok": false
     },
     "PGIL": {
@@ -40249,11 +40201,6 @@
       "pct_below_52wh": 6.3,
       "trend_quality_ok": true
     },
-    "STARPAPER": {
-      "adx14": 19.9,
-      "pct_below_52wh": 12.9,
-      "trend_quality_ok": false
-    },
     "STCINDIA": {
       "adx14": 68.4,
       "pct_below_52wh": 26.3,
@@ -40263,6 +40210,11 @@
       "adx14": 14.6,
       "pct_below_52wh": 7.1,
       "trend_quality_ok": false
+    },
+    "STEELCITY": {
+      "adx14": 42.8,
+      "pct_below_52wh": 13.8,
+      "trend_quality_ok": true
     },
     "STEELXIND": {
       "adx14": 39.4,
@@ -41523,11 +41475,6 @@
       "adx14": 16.3,
       "pct_below_52wh": 13.7,
       "trend_quality_ok": false
-    },
-    "WORTHPERI": {
-      "adx14": 25.3,
-      "pct_below_52wh": 10.6,
-      "trend_quality_ok": true
     },
     "WPIL": {
       "adx14": 51.0,
