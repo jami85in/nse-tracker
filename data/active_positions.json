@@ -405,7 +405,7 @@
     "original_squeeze_entry_price": 6.36,
     "original_squeeze_entry_date": "2026-08-26",
     "confidence": "HIGH",
-    "reason": "Up 56.17% over 8 days since squeeze entry, momentum accelerating strongly."
+    "reason": "Up 56.17% over 8 days since squeeze entry, stoch_k 80 strong momentum"
   },
   "NMDC": {
     "symbol": "NMDC",
@@ -1181,7 +1181,7 @@
     "first_seen": "2026-11-17",
     "blast_triggered_date": "2026-11-17",
     "confidence": "HIGH",
-    "reason": "Up 46.55% over 30 days since squeeze entry, stoch_k 89 holding strong."
+    "reason": "Up 46.55% over 30 days since squeeze entry, stoch_k 89 still elevated"
   },
   "PTCIL": {
     "symbol": "PTCIL",
@@ -2246,8 +2246,8 @@
     "status": "BLAST",
     "first_seen": "2026-11-25",
     "blast_triggered_date": "2026-11-25",
-    "confidence": "HIGH",
-    "reason": "Up 43.37% over 17 days since squeeze entry, stoch_k 83 rising sharply."
+    "confidence": "MEDIUM",
+    "reason": "Up 43.37% over 17 days since squeeze entry, stoch_k 83 below stoch_d 91"
   },
   "TATATECH": {
     "symbol": "TATATECH",
@@ -2410,8 +2410,8 @@
     "status": "BLAST",
     "first_seen": "2026-11-25",
     "blast_triggered_date": "2026-11-25",
-    "confidence": "HIGH",
-    "reason": "Up 40.85% over 14 days since squeeze entry, stoch_k 96 near peak."
+    "confidence": "MEDIUM",
+    "reason": "Up 40.85% over 14 days since squeeze entry, stoch_k 96 near stoch_d 98"
   },
   "ABINFRA": {
     "symbol": "ABINFRA",
@@ -6437,7 +6437,7 @@
     "first_seen": "2026-12-01",
     "blast_triggered_date": "2026-12-01",
     "confidence": "HIGH",
-    "reason": "Up 49.24% over 11 days since squeeze entry, BB width 77.9% expanding."
+    "reason": "Up 49.24% over 11 days since squeeze entry, stoch_k 78 holding firm"
   },
   "BBTC": {
     "symbol": "BBTC",
@@ -6853,7 +6853,7 @@
     "status": "SQUEEZE",
     "first_seen": "2026-12-01",
     "confidence": "HIGH",
-    "reason": "Tight 1.68% BB width collapsed from 6.43%, stoch_k 41 rising cleanly."
+    "reason": "BB crushed from 6.43% to 1.68%, stoch_k 41 rising above stoch_d 35"
   },
   "CRAMC": {
     "symbol": "CRAMC",
@@ -9301,7 +9301,7 @@
     "status": "SQUEEZE",
     "first_seen": "2026-12-02",
     "confidence": "MEDIUM",
-    "reason": "BB width 3.40% tightening slightly, stoch_k 47 crossing above stoch_d 39."
+    "reason": "BB width 3.40% tightening slightly, stoch_k 47 crossing above stoch_d 39"
   },
   "BAIDFIN": {
     "symbol": "BAIDFIN",
@@ -10298,7 +10298,7 @@
     "first_seen": "2026-12-02",
     "blast_triggered_date": "2026-12-02",
     "confidence": "HIGH",
-    "reason": "Up 59.89% over 30 days since squeeze entry, stoch_k 96 still elevated."
+    "reason": "Up 59.89% over 30 days since squeeze entry, stoch_k 96 still surging"
   },
   "KPRMILL": {
     "symbol": "KPRMILL",
@@ -11417,7 +11417,7 @@
     "first_seen": "2026-12-02",
     "blast_triggered_date": "2026-12-02",
     "confidence": "HIGH",
-    "reason": "Up 32.55% over 25 days since squeeze entry, stoch_k 96 remains elevated."
+    "reason": "Up 32.55% over 25 days since squeeze entry, stoch_k 96 above stoch_d 93"
   },
   "TARMAT": {
     "symbol": "TARMAT",
@@ -12123,7 +12123,7 @@
     "status": "SQUEEZE",
     "first_seen": "2026-12-03",
     "confidence": "HIGH",
-    "reason": "BB tightened 4.83% to 3.30%, stoch_k 14 crossing above stoch_d 7.5."
+    "reason": "BB tightened from 4.83% to 3.30%, stoch_k 14 crossing above stoch_d 7.5"
   },
   "EMUDHRA": {
     "symbol": "EMUDHRA",
@@ -12458,7 +12458,7 @@
     "promoted_from_watchlist": true,
     "promoted_date": "2026-12-04",
     "confidence": "HIGH",
-    "reason": "BB collapsed from 11.36% to 4.10%, stoch_k 8.9 turning above stoch_d 5."
+    "reason": "BB compressed from 11.36% to 4.10%, stoch_k 8.9 rising above stoch_d 5"
   },
   "MAGADSUGAR": {
     "symbol": "MAGADSUGAR",
@@ -12666,7 +12666,7 @@
     "promoted_from_watchlist": true,
     "promoted_date": "2026-12-04",
     "confidence": "HIGH",
-    "reason": "BB squeezed sharply from 6.93% to 4.22%, stoch_k 10.6 turning up."
+    "reason": "BB squeezed from 6.93% to 4.22%, stoch_k 10.6 turning up from oversold"
   },
   "NESTLEIND": {
     "symbol": "NESTLEIND",
@@ -12956,7 +12956,7 @@
     "first_seen": "2026-12-03",
     "blast_triggered_date": "2026-12-03",
     "confidence": "HIGH",
-    "reason": "Up 29.66% over 14 days since squeeze entry, stoch_k 98 at peak."
+    "reason": "Up 29.66% over 14 days since squeeze entry, stoch_k 98 leading stoch_d 89"
   },
   "SAHLIBHFI": {
     "symbol": "SAHLIBHFI",
@@ -14326,7 +14326,7 @@
     "status": "SQUEEZE",
     "first_seen": "2026-12-04",
     "confidence": "HIGH",
-    "reason": "BB crushed from 12.15% to 3.73%, stoch_k 9.6 beginning upward turn."
+    "reason": "BB collapsed from 12.15% to 3.73%, stoch_k 9.6 turning up from extreme low"
   },
   "GMRAIRPORT": {
     "symbol": "GMRAIRPORT",
@@ -15663,7 +15663,7 @@
     "status": "SQUEEZE",
     "first_seen": "2026-12-04",
     "confidence": "MEDIUM",
-    "reason": "Modest BB tightening 4.88% to 3.92%, stoch_k 26 crossing above stoch_d 18."
+    "reason": "BB narrowing from 4.88% to 3.92%, stoch_k 26 lifting above stoch_d 17"
   },
   "SHREDIGCEM": {
     "symbol": "SHREDIGCEM",
