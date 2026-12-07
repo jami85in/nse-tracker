@@ -68,6 +68,7 @@ from cycles import clean_bars, adjust_corporate_actions, load_history, load_json
 
 RAW_DIR = os.environ.get("RANGES_RAW_DIR", "data/backtest/raw_ohlc")
 EXTRA_DIR = os.environ.get("RANGES_EXTRA_DIR", "data/ranges/extra_ohlc")
+SME_DIR = os.environ.get("RANGES_SME_DIR", "data/sme/raw_ohlc")   # public NSE SME bhavcopy
 EXTRA_META = os.environ.get("RANGES_EXTRA_META", "data/ranges/extra_meta.json")
 OUT = os.environ.get("RANGES_OUT", "data/ranges/summary.json")
 OUT_MORE = os.environ.get("RANGES_OUT_MORE", "data/ranges/more.json")
@@ -478,8 +479,10 @@ def main():
     for s in syms:
         path = os.path.join(RAW_DIR, f"{s}.json")
         extra = not os.path.exists(path)
-        if extra:
-            path = os.path.join(EXTRA_DIR, f"{s}.json")
+        if extra:   # public NSE SME bhavcopy first; Kite bars (must stay private) only as a fallback (review R03-6)
+            path = os.path.join(SME_DIR, f"{s}.json")
+            if not os.path.exists(path):
+                path = os.path.join(EXTRA_DIR, f"{s}.json")
         if not os.path.exists(path):
             missing.append(s)
             continue

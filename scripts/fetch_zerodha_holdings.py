@@ -57,7 +57,7 @@ def main():
     try:
         raw_holdings = kite.holdings()
     except Exception as e:
-        print(f"  ERROR fetching holdings: {e}. Preserving existing file.")
+        print(f"  ERROR fetching holdings ({type(e).__name__}). Preserving existing file.")
         return
 
     holdings = {}
@@ -83,7 +83,7 @@ def main():
         qty = ((h.get("quantity") or 0) + (h.get("t1_quantity") or 0)
                + (h.get("collateral_quantity") or 0))
         if qty <= 0:
-            skipped.append((h, f"zero/negative total quantity ({qty})"))
+            skipped.append((h, "zero/negative total quantity"))   # no quantity: this log is public (review R09)
             continue
         # NO avg_price filter — a prior version dropped any holding with a
         # falsy average_price, which incorrectly treats a legitimate 0
@@ -94,9 +94,7 @@ def main():
 
     print(f"  Fetched {len(raw_holdings)} raw holdings from Kite, {len(holdings)} captured "
           f"(no exchange/avg_price filtering), {len(skipped)} genuinely skipped.")
-    print(f"  All captured symbols: {sorted(holdings.keys())}")
-    for h, reason in skipped:
-        print(f"    SKIPPED {h.get('tradingsymbol')}: {reason}")
+    # PUBLIC log: counts only - no symbols, quantities or which ones were skipped (review R09)
 
     # Recently-bought stocks can sit in kite.positions() for up to a day
     # before they settle into kite.holdings() (T+1 settlement) — a real,
@@ -119,14 +117,11 @@ def main():
             qty = p.get("quantity") or 0
             if qty <= 0:
                 continue
-            holdings[sym] = {"exchange": p.get("exchange"), "pending_settlement": True}
+            holdings[sym] = {"exchange": p.get("exchange")}   # no flag: it would mark a buy in the last day (review R09)
             added_from_positions.append(sym)
-        if added_from_positions:
-            print(f"  +{len(added_from_positions)} symbols from positions() not yet in "
-                  f"holdings() (likely bought very recently, pending T+1 settlement): "
-                  f"{added_from_positions}")
+        # nothing printed here: even a count says "bought something today" in a public log (review R09)
     except Exception as e:
-        print(f"  WARNING: kite.positions() fetch failed ({e}) — continuing with "
+        print(f"  WARNING: kite.positions() fetch failed ({type(e).__name__}) — continuing with "
               f"holdings()-only data, not fatal.")
 
     # Sanity guard: the frontend now treats "symbol absent from this file"

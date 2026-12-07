@@ -32,8 +32,9 @@ from kite_token_reader import get_kite_token  # noqa: E402
 HOLDINGS = "data/zerodha_holdings.json"
 WATCH = "data/ranges/watch.txt"
 RAW_DIR = "data/backtest/raw_ohlc"
-OUT_DIR = "data/ranges/extra_ohlc"
-META = "data/ranges/extra_meta.json"
+# Kite-derived bars stay private: the ranges workflow points these at the runner's temp folder (review R02).
+OUT_DIR = os.environ.get("RANGES_EXTRA_DIR", "data/ranges/extra_ohlc")
+META = os.environ.get("RANGES_EXTRA_META", "data/ranges/extra_meta.json")
 START = dt.date(2020, 9, 1)          # same start as the main archive
 WINDOW_DAYS = 1900                   # Kite allows up to 2000 days of daily candles per call
 REFETCH_DAYS = 21                    # re-read the last three weeks each run (late corrections)
