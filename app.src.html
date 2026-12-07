@@ -359,7 +359,7 @@ const RAW_BASE    = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_R
 // instead of requiring a manual file diff to find out. This exists because
 // PWA/service-worker caching has repeatedly made "is this actually deployed
 // yet" the hardest part of diagnosing issues in this app.
-const BUILD_VERSION = "2026-12-02.5";
+const BUILD_VERSION = "2026-12-07.1";
 
 // NSE trading calendar — keep in step with scripts/market_session.py.
 // Special sessions on a weekend (Diwali Muhurat) and weekday holidays.
@@ -5057,6 +5057,8 @@ function ReturnsCard({ r }) {
 // long-term 12.5% above ₹1.25 lakh a year. Short-term losses can absorb
 // long-term gains; long-term losses only long-term gains.
 const LTCG_EXEMPT = 125000;
+// ledger.py long_term_from = buy date + 12 months, and a sale counts as long-term only AFTER it (d_sell > that day)
+const ltFirstDay = d => new Date(Date.parse(d) + 86400000).toISOString().slice(0, 10);
 function cgTax(st, lt) {
   let s = st, l = lt;
   if (s < 0) { l += s; s = 0; }
@@ -5088,7 +5090,7 @@ function TaxCard({ data, H, fy }) {
     if (h.px == null) return;
     (h.lots || []).forEach(l => {
       const g = (h.px - l.cost_ps) * l.qty;
-      if (l.long_term_from > today && l.long_term_from <= in60 && g > 0) soon.push({ sym: h.symbol, on: l.long_term_from, g });
+      if (l.long_term_from >= today && l.long_term_from <= in60 && g > 0) soon.push({ sym: h.symbol, on: ltFirstDay(l.long_term_from), g });
     });
   });
   soon.sort((a, b) => a.on.localeCompare(b.on));
@@ -5131,7 +5133,7 @@ function TaxCard({ data, H, fy }) {
           )}
           {soon.length > 0 && (
             <div style={{ fontSize: 11, color: T.warn, marginTop: 8, lineHeight: 1.6 }}>
-              Turning long-term soon (wait to sell, 12.5% instead of 20%): {soon.slice(0, 6).map(x => `${x.sym} on ${x.on} (gain ${sgnRs(x.g)})`).join(" · ")}
+              Turning long-term soon (wait to sell, 12.5% instead of 20%): {soon.slice(0, 6).map(x => `${x.sym} from ${x.on} (gain ${sgnRs(x.g)})`).join(" · ")}
             </div>
           )}
           <div style={{ fontSize: 10, color: T.muted, marginTop: 8, lineHeight: 1.6 }}>
@@ -5197,11 +5199,12 @@ function LedgerPanel({ livePrices }) {
   }).sort((a, b) => (b.value || 0) - (a.value || 0));
   const priced = H.filter(h => h.value != null);
   const value = priced.reduce((s, h) => s + h.value, 0);
-  const effInv = priced.reduce((s, h) => s + h.net_invested, 0);
+  const effTot = h => (typeof h.effective_cost === "number" ? h.effective_cost * h.qty : h.net_invested);   // incl. an earlier round's loss, as the effective cost is (review R17)
+  const effInv = priced.reduce((s, h) => s + effTot(h), 0);
   const taxInv = priced.reduce((s, h) => s + h.tax_cost_total, 0);
   const fyR = (data?.realized_by_fy || {})[fy] || {};
   const today = istToday();
-  const nextLT = h => (h.lots || []).filter(l => l.long_term_from > today).map(l => l.long_term_from).sort()[0];
+  const nextLT = h => (h.lots || []).filter(l => l.long_term_from >= today).map(l => ltFirstDay(l.long_term_from)).sort()[0];
   const stale = data && data.sources?.holdings_snapshot && data.sources.holdings_snapshot < today;
 
   return (
@@ -5260,7 +5263,7 @@ function LedgerPanel({ livePrices }) {
           </div>
           <BookedCard rows={data.booked_by_fy} />
           <ReturnsCard r={data.returns} />
-          <TaxCard data={data} H={H} fy={fy} />
+          {!(data.account && data.account.family) && <TaxCard data={data} H={H} fy={fy} />}
 
           {(data.warnings || []).length > 0 && (
             <div style={{ background: T.warnDim, border: `1px solid ${T.warn}55`, borderRadius: 10, padding: 12, marginBottom: 12 }}>
@@ -5299,7 +5302,7 @@ function LedgerPanel({ livePrices }) {
                   <Stat label="Original buy price" value={h.original_cost != null ? rs(h.original_cost) : "—"} sub={pctTxt(po)} />
                   <Stat label="Effective cost (all-in)" value={rs(h.effective_cost)} sub={pctTxt(pe)} />
                   <Stat label="Tax cost (FIFO)" value={rs(h.tax_cost)} sub={pctTxt(pt)} />
-                  <Stat label="Value" value={rs(h.value)} sub={h.value != null ? `P&L ${sgnRs(h.value - h.net_invested)}` : null} />
+                  <Stat label="Value" value={rs(h.value)} sub={h.value != null ? `P&L ${sgnRs(h.value - effTot(h))}` : null} />
                 </div>
                 {h.bank && (() => { const b = liveBank(h.bank, h.px, h.qty); return (
                   <div style={{ marginTop: 8, padding: "6px 8px", borderRadius: 6, background: (b.vs_bank >= 0 ? T.green : T.red) + "12", color: b.vs_bank >= 0 ? T.green : T.red, fontSize: 11, lineHeight: 1.5 }}>
@@ -5914,6 +5917,9 @@ function App() {
 
   const loadData = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
+    // the trade ledger too (review R18): it was fetched once per page load, so a phone that kept the app
+    // in memory showed yesterday's holdings and quantities until the 📒 Ledger sub-tab was opened
+    if (silent && lsGet("ledger_pat", "")) loadLedgerShared(true).catch(() => {});
     setError(null);
     try {
       const [data, status] = await Promise.all([fetchScanData(), fetchMarketStatus()]);
@@ -5999,6 +6005,16 @@ function App() {
     loadData();
     intervalRef.current = setInterval(() => loadData(true), 30 * 60 * 1000);
     return () => clearInterval(intervalRef.current);
+  }, [loadData]);
+  // Back on screen after 10+ minutes away (review R18): fetch the scan, prices and ledger again.
+  const hiddenAtRef = useRef(0);
+  useEffect(() => {
+    const onVis = () => {
+      if (document.visibilityState === "hidden") { hiddenAtRef.current = Date.now(); return; }
+      if (hiddenAtRef.current && Date.now() - hiddenAtRef.current > 10 * 60 * 1000) { hiddenAtRef.current = 0; loadData(true); }
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
   }, [loadData]);
 
   useEffect(() => {
