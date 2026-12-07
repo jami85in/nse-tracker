@@ -50,17 +50,23 @@ jobs:
           KITE_API_KEY: ${{ secrets.KITE_API_KEY }}
           SECRETS_REPO_PAT: ${{ secrets.SECRETS_REPO_PAT }}
           SECRETS_REPO: ${{ secrets.SECRETS_REPO }}
+          RANGES_EXTRA_DIR: ${{ runner.temp }}/extra_ohlc        # Kite bars never reach the public repo (R02)
+          RANGES_EXTRA_META: ${{ runner.temp }}/extra_meta.json
         run: |
           pip install -q kiteconnect
           python scripts/kite_history.py
 
       - name: Compute ranges
+        env:
+          RANGES_EXTRA_DIR: ${{ runner.temp }}/extra_ohlc
+          RANGES_EXTRA_META: ${{ runner.temp }}/extra_meta.json
         run: python scripts/ranges.py
 
       - name: Commit results
         run: |
           git config user.name "nse-tracker-bot"
           git config user.email "actions@github.com"
+          git rm -r -q --ignore-unmatch data/ranges/extra_ohlc data/ranges/extra_meta.json   # Kite data: private only (R02)
           git add -A data/ranges
           git diff --staged --quiet && { echo "No changes."; exit 0; }
           git commit -q -m "ranges: $(TZ=Asia/Kolkata date +'%Y-%m-%d %H:%M IST')"
