@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-05 13:34 UTC",
+  "generated": "2026-12-12 19:55 UTC",
   "params": {
     "bb_threshold": 4.5,
     "target_pct": 3.0,
@@ -7,13 +7,13 @@
     "max_hold_days": 20
   },
   "overall": {
-    "trades": 7421,
-    "target_pct": 51.9,
-    "stop_pct": 28.4,
-    "timeout_pct": 19.6,
-    "expectancy_pct": -0.319,
-    "gross_pct": 0.123,
-    "buyhold_net_pct": -0.328,
+    "trades": 7560,
+    "target_pct": 51.2,
+    "stop_pct": 28.0,
+    "timeout_pct": 20.8,
+    "expectancy_pct": -0.325,
+    "gross_pct": 0.117,
+    "buyhold_net_pct": -0.334,
     "edge_vs_buyhold": 0.009
   },
   "by_year": {
@@ -78,34 +78,34 @@
       "edge_vs_buyhold": 0.518
     },
     "2026": {
-      "trades": 1660,
-      "target_pct": 39.2,
-      "stop_pct": 37.3,
-      "timeout_pct": 23.4,
-      "expectancy_pct": -1.331,
-      "gross_pct": -0.872,
-      "buyhold_net_pct": -1.791,
-      "edge_vs_buyhold": 0.461
+      "trades": 1799,
+      "target_pct": 37.1,
+      "stop_pct": 34.7,
+      "timeout_pct": 28.1,
+      "expectancy_pct": -1.279,
+      "gross_pct": -0.818,
+      "buyhold_net_pct": -1.703,
+      "edge_vs_buyhold": 0.424
     }
   },
   "trend_aligned": {
-    "trades": 5811,
-    "target_pct": 50.9,
-    "stop_pct": 29.2,
-    "timeout_pct": 19.9,
-    "expectancy_pct": -0.39,
-    "gross_pct": 0.053,
-    "buyhold_net_pct": -0.338,
+    "trades": 5936,
+    "target_pct": 50.0,
+    "stop_pct": 28.7,
+    "timeout_pct": 21.3,
+    "expectancy_pct": -0.399,
+    "gross_pct": 0.045,
+    "buyhold_net_pct": -0.346,
     "edge_vs_buyhold": -0.053
   },
   "trend_conflict": {
-    "trades": 1610,
-    "target_pct": 55.7,
-    "stop_pct": 25.6,
-    "timeout_pct": 18.8,
-    "expectancy_pct": -0.061,
-    "gross_pct": 0.376,
-    "buyhold_net_pct": -0.293,
-    "edge_vs_buyhold": 0.232
+    "trades": 1624,
+    "target_pct": 55.6,
+    "stop_pct": 25.4,
+    "timeout_pct": 19.0,
+    "expectancy_pct": -0.056,
+    "gross_pct": 0.381,
+    "buyhold_net_pct": -0.289,
+    "edge_vs_buyhold": 0.233
   }
 }
