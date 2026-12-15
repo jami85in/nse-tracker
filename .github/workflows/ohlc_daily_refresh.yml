@@ -26,6 +26,12 @@ on:
         description: "Trailing days to re-fetch and merge"
         required: false
         default: "12"
+      wait_minutes:
+        description: "Keep re-checking for today's bars (the price loop's after-close start)"
+        required: false
+        default: "0"
+        type: choice                      # fixed list: no free text in the shell
+        options: ["0", "240"]
 
 permissions:
   contents: write
@@ -37,7 +43,7 @@ concurrency:
 jobs:
   refresh:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 300   # 40 was enough for 3 tries; the after-close start waits up to 4 h for NSE's file
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -56,11 +62,18 @@ jobs:
           # The 04:45 backup lands 5-16 h late: it only has to find the previous session's bar
           # (landing 17:30-19:00 it would otherwise demand today's before NSE publishes it).
           BACKUP: ${{ github.event.schedule == '15 23 * * 1-5' }}
+          # Started by the price loop after the close: wait for TODAY's bars (NSE publishes ~17:30-19:00 IST),
+          # instead of the 19:00 schedule GitHub starts at 02:00-09:00 IST (review-20 R01).
+          WAIT_MIN: ${{ github.event.inputs.wait_minutes || '0' }}
         # The 3-day dip rule needs the latest session's bar: retry (3 min apart) until reference
         # stocks have it, and fail the run (red) if they still don't, instead of passing silently.
         run: |
-          for try in 1 2 3; do
+          START=$(date +%s); try=0
+          while :; do
+            try=$((try+1))
             python scripts/backtest_fetch_ohlc.py || echo "::warning::fetch attempt $try failed"
+            # before NSE publishes, a day can come back as a copy of the previous file: drop it so the check keeps waiting
+            python scripts/purge_holiday_bars.py || true
             if python - <<'PY'
           import datetime, json, os, sys
           sys.path.insert(0, "scripts")
@@ -68,6 +81,7 @@ jobs:
           now = datetime.datetime.now(M.IST)
           s = M.session(now.date())
           late = s and now.date().weekday() < 5 and now >= s[1] + datetime.timedelta(hours=2)
+          late = late or (os.environ.get("WAIT_MIN", "0") != "0" and s and now.date().weekday() < 5 and now >= s[1])
           d = now.date() if (late and os.environ.get("BACKUP") != "true") else now.date() - datetime.timedelta(days=1)
           while d.weekday() >= 5 or d.isoformat() in M.HOLIDAYS:
               d -= datetime.timedelta(days=1)
@@ -81,9 +95,15 @@ jobs:
           sys.exit(0 if ok >= 4 else 1)
           PY
             then exit 0; fi
-            [ "$try" -lt 3 ] && sleep 180
+            if [ "$WAIT_MIN" = "240" ]; then
+              [ $(( $(date +%s) - START )) -lt 14400 ] || break
+              sleep 900
+            else
+              [ "$try" -lt 3 ] || break
+              sleep 180
+            fi
           done
-          echo "::error::The latest session's bars are still missing after 3 tries"; exit 1
+          echo "::error::The latest session's bars are still missing after $try tries"; exit 1
 
       # NSE hands back the previous session's file for a holiday, so each
       # holiday turned into a fake copy of the day before. Drop those.

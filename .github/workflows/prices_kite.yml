@@ -147,6 +147,10 @@ jobs:
           if [ "$LIMIT" -gt "$Q1" ] && [ "$LIMIT" -lt "$Q2" ] && [ "$(now)" -lt "$Q1" ]; then LIMIT=$Q1; fi
           [ "$LIMIT" -lt "$END" ] && END=$LIMIT
 
+          if [ "$(now)" -lt "$(TZ=Asia/Kolkata date -d 'today 07:00' +%s)" ]; then
+            echo "Started before 07:00 IST ($(ist)) - a late backup from yesterday; the login worker starts today's loop."
+            exit 0
+          fi
           if [ "$(now)" -ge "$END" ]; then
             echo "Started after today's close ($(ist)) — nothing to do."
             exit 0
@@ -320,7 +324,13 @@ jobs:
           s = market_session.session(now.date())
           sys.exit(0 if s and now >= s[1] else 1)
           PY
-          then gh workflow run minute_archive.yml --ref "${GITHUB_REF_NAME:-main}" && echo "Minute archive started."; else echo "Session not over yet — not starting the archive."; fi
+          then
+            gh workflow run minute_archive.yml --ref "${GITHUB_REF_NAME:-main}" && echo "Minute archive started."
+            # Today's bhavcopy bars by ~18:00-19:00 IST instead of whenever GitHub starts the 19:00 schedule
+            # (02:00-09:00 IST in Nov-Dec 2026): the refresh waits for NSE's file itself (review-20 R01).
+            gh workflow run ohlc_daily_refresh.yml --ref "${GITHUB_REF_NAME:-main}" -f wait_minutes=240 -f lookback_days=4 \
+              && echo "OHLC refresh started (waits for today's bars)." || echo "::warning::Could not start the OHLC refresh; its schedules remain."
+          else echo "Session not over yet — not starting the archive."; fi
 
       # Right after the close, ask the private repo's Trade Ledger to capture
       # today's trades and holdings now, instead of waiting for GitHub's evening

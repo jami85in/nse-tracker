@@ -7,11 +7,20 @@ name: NSE Relative Strength & Sector Analysis
 
 on:
   schedule:
-    - cron: "0 19 * * *"   # once daily, 7pm UTC (~12:30am IST, after the day's scan)
+    - cron: "0 19 * * *"   # once daily, 7pm UTC (~12:30am IST, after the day's scan) - backup
   workflow_dispatch:
+  # Also when the index collector finishes: the cron alone left Friday 4 Dec's figures on Thursday's
+  # Nifty bar until Sunday 06:11 IST (review-20 R01).
+  workflow_run:
+    workflows: ["NSE Index & Sectoral Data Collector"]
+    types: [completed]
 
 permissions:
   contents: write
+
+concurrency:
+  group: relative-strength
+  cancel-in-progress: false
 
 jobs:
   analyze:

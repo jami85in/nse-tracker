@@ -46,5 +46,8 @@ jobs:
           git config user.email "actions@github.com"
           git add data/nse_security_names.json
           git diff --staged --quiet || git commit -m "security-names: refresh $(date -u +'%Y-%m-%d %H:%M UTC')"
-          git pull --rebase --autostash origin main || true
-          git push
+          for try in 1 2 3 4; do
+            git pull -q --rebase --autostash origin main && git push -q && exit 0
+            git rebase --abort 2>/dev/null || true; sleep 15
+          done
+          echo "::error::Could not push after 4 attempts."; exit 1
