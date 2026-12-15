@@ -973,6 +973,9 @@ def analyse_symbol(sym, prep, bench):
         "beat_rate": best.get("beat_rate"), "excess_median": best.get("excess_median"),
         "wf_worked": (best.get("walk_forward") or {}).get("worked"),
         "wf_ret": (best.get("walk_forward") or {}).get("ret"),
+        # R13: the walk-forward tests the window the method would have picked on earlier seasons, which is NOT the
+        # shown window for most stocks (103 of 141 STRONG on 4 Dec 2026). Say which it is.
+        "wf_same_window": (lambda wf: None if not wf else (wf.get("entry"), wf.get("hold")) == (best["entry"], best["hold"]))(best.get("walk_forward")),
         "phase": status["phase"], "months_to_entry": status["months_to_entry"],
         "cycle_return": status.get("cycle_return"),
         "last_close": round(last_close, 2), "as_of": last_date,

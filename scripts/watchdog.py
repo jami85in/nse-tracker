@@ -95,7 +95,29 @@ def scan_ok(scan, now):
     runs before Monday's open, so Monday reports the scan missing."""
     raw = str((scan or {}).get("scan_time") or "")
     at, prev = _ist_at(raw), prev_session_close(now)
-    return (at is not None and prev is not None and at > prev), (raw[:16] or "never")
+    # and on that session's bars: a late backup refresh (17:00-18:30, before NSE's file) passes on the day
+    # before's bars, and its scan is stamped after the close (2 Dec 2026: scan 17:28 IST on 1 Dec bars)
+    dd = str((scan or {}).get("data_date") or "")
+    bars_ok = not dd or prev is None or dd >= prev.date().isoformat()
+    return (at is not None and prev is not None and at > prev and bars_ok), \
+        (raw[:16] or "never") + ("" if bars_ok else f" on {dd} bars")
+
+
+def load_scan():
+    """scan_time from data/scan_latest.json and data_date (the session of the bars it scanned) from
+    data/prices_scan_baseline.json, which the scan writes with it; None when the scan is unreadable."""
+    d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data")
+    try:
+        scan = json.load(open(os.path.join(d, "scan_latest.json")))
+        out = {"scan_time": scan.get("scan_time"), "data_date": scan.get("data_date")}
+    except Exception:
+        return None
+    if not out["data_date"]:                      # scans from before data_date was added to scan_latest.json
+        try:
+            out["data_date"] = json.load(open(os.path.join(d, "prices_scan_baseline.json"))).get("data_date")
+        except Exception:
+            pass
+    return out
 
 
 def checks(now, digest, progress, scan, state, prices=None, login_ok=None, checkin_day=None, cal_drift=None,
@@ -176,12 +198,47 @@ def checks(now, digest, progress, scan, state, prices=None, login_ok=None, check
                     "Holiday / special-session lists differ from scripts/market_session.py: " + "; ".join(cal_drift)
                     + ". Update them together.", 3))
     # 9. nightly cycle signals not built for today (cs: its date fields; None = not read)
-    if sess_today and cs is not None and sess_today[0] - dt.timedelta(minutes=30) <= now <= sess_today[1] \
+    # (not on a weekend special session: cycle_signals.py builds levels for weekday sessions only, and
+    # notify.py's WATCH alerts are off on those days)
+    if sess_today and cs is not None and today.weekday() < 5 \
+            and sess_today[0] - dt.timedelta(minutes=30) <= now <= sess_today[1] \
             and cs.get("levels_for") != today.isoformat():
         out.append((f"cycle-signals-stale|{today}", "Cycle signals not built for today",
                     f"market/cycle_signals.json is for {cs.get('levels_for') or 'no date'} (built "
                     f"{cs.get('generated_at') or 'never'}): the level/volume WATCH alerts and the Cycles panel use an "
                     f"older build. Check the 'Cycle signals' and 'NSE Daily OHLC Refresh' workflows.", 3))
+    if sess_today and cs is not None and sess_today[0] - dt.timedelta(minutes=30) <= now <= sess_today[1] \
+            and cs.get("levels_for") == today.isoformat():
+        gaps = [w for k, w in (("nifty_as_of_ok", "Nifty 50 bar (index collector)"),
+                               ("minute_as_of_ok", "1-minute candles (minute archive; Kite keeps 60 days)"))
+                if cs.get(k) is False]
+        if gaps:
+            out.append((f"cycle-signals-inputs|{today}", "Cycle signals built without some data",
+                        f"The build for {cs.get('as_of') or 'the last session'} has no {' and no '.join(gaps)}. Check "
+                        f"those workflows; the build reruns when the data lands.", 3))
+    # 10. per account: a ledger not rebuilt since the last close (a family build that failed and was kept), and
+    #     for the HUF no evening Kite holdings capture for it (review R16). Check 2 reads the digest's own time,
+    #     so a rebuild whose capture failed still looked current. 8 h after the close leaves time to re-run the
+    #     Trade Ledger before the login expires (~06:00); Kite has no earlier days' trades.
+    lc10 = last_close(now)
+    if lc10 and now >= lc10 + dt.timedelta(hours=8):
+        lcd = lc10.date().isoformat()
+        for aid, a in sorted((digest or {}).get("accounts", {}).items()):
+            name = a.get("short") or aid
+            try:
+                gen_ok = dt.datetime.fromisoformat(str(a.get("generated_at")).replace("Z", "+00:00")).astimezone(IST) >= lc10
+            except Exception:
+                gen_ok = False
+            if a.get("missing") or not gen_ok:
+                out.append((f"acct-stale|{aid}|{lcd}", "Account ledger not rebuilt",
+                            f"{name}: ledger not rebuilt since the {lc10:%d %b} close (failed or missing). "
+                            f"Check the Trade Ledger log in the private repo.", 4))
+            elif aid == "huf" and (not a.get("snapshot") or a["snapshot"] < lcd
+                                   or (a["snapshot"] == lcd and a.get("snapshot_intraday"))):
+                out.append((f"capture-missed|{lcd}", "Kite capture missed",
+                            f"{name}: no evening Zerodha capture for {lc10:%d %b} (latest {a.get('snapshot') or 'none'}). "
+                            f"Late trades that day are not in the ledger: re-run the Trade Ledger before ~06:00 while "
+                            f"the login is valid, or upload that day's tradebook.", 4))
     return out
 
 
@@ -294,10 +351,7 @@ def morning(priv, topic, now):
     except Exception as e:
         print(f"::warning::watchdog: private files unreadable this round ({type(e).__name__})")
         return 0
-    try:
-        scan = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "scan_latest.json")))
-    except Exception:
-        scan = None
+    scan = load_scan()
     try:
         from kite_token_reader import get_kite_token      # reads the token file; only its freshness is used here
         tok, stale = get_kite_token()
@@ -333,10 +387,7 @@ def main():
         return morning(priv, topic, now)
     digest, _ = priv.get_json("ledger/digest.json", None)
     progress, _ = priv.get_json("market/minute_progress.json", None)
-    try:
-        scan = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "scan_latest.json")))
-    except Exception:
-        scan = None
+    scan = load_scan()
     try:
         prices = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "prices_live.json")))
     except Exception:
@@ -366,7 +417,7 @@ def main():
         try:   # only the date fields are kept
             doc, _ = priv.get_json("market/cycle_signals.json", None)
             doc = doc if isinstance(doc, dict) else {}
-            cs = {k: doc.get(k) for k in ("as_of", "levels_for", "generated_at", "nifty_as_of_ok")}
+            cs = {k: doc.get(k) for k in ("as_of", "levels_for", "generated_at", "nifty_as_of_ok", "minute_as_of_ok")}
             del doc
         except Exception:
             cs = None
@@ -387,7 +438,7 @@ def main():
     if cal_drift is None:
         unknown.add("calendar-drift")
     if cs is None:
-        unknown.add("cycle-signals-stale")
+        unknown |= {"cycle-signals-stale", "cycle-signals-inputs"}
     for k in list(sent):
         if k not in keys and k.split("|")[0] not in unknown:
             sent.pop(k)

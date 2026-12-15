@@ -74,6 +74,7 @@ OUT = os.environ.get("RANGES_OUT", "data/ranges/summary.json")
 OUT_MORE = os.environ.get("RANGES_OUT_MORE", "data/ranges/more.json")
 WATCH = os.environ.get("RANGES_WATCH", "data/ranges/watch.txt")
 HOLDINGS = os.environ.get("RANGES_HOLDINGS", "data/zerodha_holdings.json")
+FAMILY_HOLDINGS = os.environ.get("RANGES_FAMILY_HOLDINGS", "data/family_holdings.json")
 SCAN = os.environ.get("RANGES_SCAN", "data/scan_latest.json")
 CYCLES = os.environ.get("RANGES_CYCLES", "data/cycles/summary.json")
 
@@ -339,7 +340,7 @@ def analyse(sym, raw):
         bars = bars[LISTING_SKIP:]
     if len(bars) < 60:
         return None
-    bars, events, warnings = adjust_corporate_actions(bars)
+    bars, events, warnings = adjust_corporate_actions(bars, sym)   # R13: with the symbol, so KNOWN_CA (BRIGADE 1:3) applies
     last = bars[-1]
     out = {"symbol": sym, "as_of": last["date"], "close": round(last["c"], 2),
            "history_from": bars[0]["date"], "days": len(bars)}
@@ -451,11 +452,12 @@ def universe():
             if reason not in why[s]:
                 why[s].append(reason)
 
-    h = load_json(HOLDINGS, {}) or {}
-    hold = h.get("holdings") or {}
-    for s in (hold.keys() if isinstance(hold, dict) else
-              [x.get("tradingsymbol") or x.get("symbol") if isinstance(x, dict) else x for x in hold]):
-        add(s, "holding")
+    for hp in (HOLDINGS, FAMILY_HOLDINGS):   # the family accounts' stocks too (review R03-2)
+        h = load_json(hp, {}) or {}
+        hold = h.get("holdings") or {}
+        for s in (hold.keys() if isinstance(hold, dict) else
+                  [x.get("tradingsymbol") or x.get("symbol") if isinstance(x, dict) else x for x in hold]):
+            add(s, "holding")
     if os.path.exists(WATCH):
         for line in open(WATCH, encoding="utf-8"):
             line = line.split("#")[0].strip()

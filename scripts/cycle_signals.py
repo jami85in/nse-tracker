@@ -506,7 +506,8 @@ def _alert_texts(sym, sigs, ctx):
         pass
     parts.append(se["label"])
     if (ctx.get("wf_worked") is False):
-        parts.append("✗ failed its latest cycle test")
+        parts.append("✗ failed its latest cycle test" if ctx.get("wf_same_window") is not False
+                     else "✗ the cycle method failed its latest test here (on a different window)")
     body = f"{tag} · " + " · ".join(parts) + "."
     if now_txt:
         body += f" {now_txt[0].upper() + now_txt[1:]}."
@@ -542,7 +543,8 @@ def live_alerts(summary, live, nightly, now, quotes=None, data_dir=None, bars_fn
     INFO.clear()
     for sym, sigs in found.items():
         ctx = {"season": season(rows[sym], now.date()), "nightly": nst.get(sym) or {}, "price": sigs[0]["price"],
-               "at": at, "wf_worked": rows[sym].get("wf_worked")}
+               "at": at, "wf_worked": rows[sym].get("wf_worked"),
+               "wf_same_window": rows[sym].get("wf_same_window")}
         for x in sigs:
             key = f"sig:{sym}:{x['signal']}"
             INFO[key] = (sym, x, ctx)

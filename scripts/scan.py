@@ -488,11 +488,18 @@ def is_trading_day(check_date: datetime.date, session: requests.Session = None) 
 
 
 # ── NSE session (cookies required) ───────────────────────────────────────
-def get_nse_session() -> requests.Session:
+def get_nse_session():
+    """None unless SCAN_LIVE_FETCH=1. nseindia.com is bot-protected and off limits, and an
+    unguarded homepage timeout here used to kill the whole scan (review R03-4). The normal
+    scan needs no network: committed OHLC + market_session's shared holiday calendar."""
+    if not SCAN_LIVE_FETCH:
+        return None
     s = requests.Session()
     s.headers.update(HEADERS)
-    # Hitting the homepage first sets the cookies NSE's API requires
-    s.get(NSE_BASE, timeout=10)
+    try:
+        s.get(NSE_BASE, timeout=10)   # sets the cookies NSE's API requires
+    except requests.RequestException as e:
+        print(f"NSE homepage unreachable ({type(e).__name__}); continuing without cookies")
     time.sleep(0.3)
     return s
 
@@ -570,9 +577,44 @@ def load_committed_ohlc(symbol: str):
         if "volume" not in df:
             df["volume"] = 0
         cols = [c for c in ["date", "open", "high", "low", "close", "volume"] if c in df]
-        return df[cols].dropna(subset=["close"]).sort_values("date").reset_index(drop=True)
+        df = df[cols].dropna(subset=["close"]).sort_values("date").reset_index(drop=True)
+        return _ca_adjust(symbol, df)
     except Exception:
         return None
+
+
+def _ca_adjust(symbol, df):
+    """R13: back-adjust split/bonus gaps exactly as cycles.py does (Cycles, Ranges, relative strength and cycle
+    signals already use it). The bhavcopy bars are unadjusted: a 1:1 bonus (-50%) passes indicators_look_broken and
+    reads as a breakdown (TECHM 30 Nov 2026: SHORT_BREAKDOWN + EXIT WATCH) and skews EMA30, the weekly EMAs and the
+    52-week high for months. The latest bar is never scaled, so live prices are unchanged. Any failure: bars as given."""
+    try:
+        if len(df) < 2 or not all(c in df for c in ("open", "high", "low")):
+            return df
+        import sys as _sys
+        _here = os.path.dirname(os.path.abspath(__file__))
+        if _here not in _sys.path:
+            _sys.path.insert(0, _here)
+        import cycles as _cy
+        ds = df["date"].dt.strftime("%Y-%m-%d")
+        raw = [{"date": d, "open": o, "high": h, "low": l, "close": c}
+               for d, o, h, l, c in zip(ds, df["open"], df["high"], df["low"], df["close"])]
+        bars = _cy.clean_bars(raw)
+        if len(bars) < 2:
+            return df
+        adj, events, _ = _cy.adjust_corporate_actions(bars, symbol)
+        if not events:
+            return df
+        f = pd.Series({a["date"]: a["c"] / b["c"] for a, b in zip(adj, bars)})
+        k = ds.map(f).ffill().bfill().fillna(1.0).values     # dropped phantom bars copy the previous session
+        df = df.copy()
+        for c in ("open", "high", "low", "close"):
+            df[c] = df[c] * k
+        if "volume" in df:
+            df["volume"] = df["volume"] / k
+        return df
+    except Exception:
+        return df
 
 
 def fetch_history(session: requests.Session, symbol: str):
@@ -1138,6 +1180,7 @@ def diagnose(symbol: str, df: pd.DataFrame, scan_date: str = None) -> dict:
     bb_width_5d_min = float(df["bb_width_pct"].iloc[-5:].min()) if len(df) >= 5 else bb_width
 
     atr_return = round(((price + 3 * atr14) - price) / price * 100, 2) if atr14 and atr14 > 0 else 0
+    atr_target_price = price + 3 * atr14 if atr14 and atr14 > 0 else float(last["r1"])   # R13: was undefined (NameError)
 
     checks = {
         "bb_tight": bb_width < 4.5,
@@ -2151,13 +2194,19 @@ def scan_all_symbols(session: requests.Session, universe: list, as_of_date: str 
             print(f"  trend_quality FAILED for {symbol}: {type(e).__name__}: {e}")
         if tq is not None:
             trend_quality[symbol] = tq
-        cand = classify(symbol, df_ind, scan_date=as_of_date)
+        # R13: never stamp an older close with the scan's date (2 Dec 2026: 90 entries carried 1 Dec closes, 24 of them
+        # new entries frozen at the wrong day's price). A symbol without a bar for the scan day makes no new signal;
+        # open positions still refresh through scan_indicators / reconcile_open_positions.
+        fresh_bar = (not as_of_date) or pd.to_datetime(df_ind["date"].iloc[-1]) >= pd.to_datetime(as_of_date)
+        if not fresh_bar:
+            scan_all_symbols._stale_bar = getattr(scan_all_symbols, "_stale_bar", 0) + 1
+        cand = classify(symbol, df_ind, scan_date=as_of_date) if fresh_bar else None
         if cand:
             all_candidates.append(cand)
         # Independent short detection — a symbol can only be one or the
         # other (the conditions are mutually exclusive by direction), but
         # we run both so nothing in the long path is disturbed.
-        short = classify_short(symbol, df_ind, scan_date=as_of_date)
+        short = classify_short(symbol, df_ind, scan_date=as_of_date) if fresh_bar else None
         if short:
             short_candidates.append(short)
 
@@ -2175,6 +2224,18 @@ def scan_all_symbols(session: requests.Session, universe: list, as_of_date: str 
         print(f"Skipped {scan_all_symbols._skipped_broken} symbol(s) with corrupted "
               f"indicators (likely unadjusted splits).")
     return all_candidates, fetched_histories
+
+
+def newest_reference_bar() -> str:
+    """Newest bar date (median of 5 large caps) in the committed data/backtest/raw_ohlc, '' if unreadable."""
+    dates = []
+    for sym in ("RELIANCE", "TCS", "HDFCBANK", "INFY", "ITC"):
+        try:
+            with open(os.path.join("data", "backtest", "raw_ohlc", f"{sym}.json")) as f:
+                dates.append(max(str(b.get("date", "")) for b in json.load(f)))
+        except Exception:
+            pass
+    return sorted(dates)[len(dates) // 2] if len(dates) >= 3 else ""
 
 
 def session_date_ist(ist_now=None) -> datetime.date:
@@ -2276,11 +2337,20 @@ def run(backfill_days: int = 0, allow_weekend: bool = False):
         with open("data/zerodha_holdings.json") as f:
             zh = json.load(f)
         held = set(zh.get("holdings", {}).keys())
+        try:   # the family accounts' holdings need exit_watch too (review R03-2)
+            with open("data/family_holdings.json") as f2:
+                held |= set((json.load(f2).get("holdings") or {}).keys())
+        except Exception as e2:
+            print(f"  Warning: family_holdings.json unreadable ({type(e2).__name__})")
+        held = {re.sub(r"-(SM|ST|BE|BZ)$", "", h) for h in held}
+        no_bars = sorted(h for h in held if not os.path.exists(f"data/backtest/raw_ohlc/{h}.json"))
+        if no_bars:
+            print(f"::warning::{len(no_bars)} held symbol(s) have no daily bars, so no exit-watch")
         added = held - set(universe)
         if added:
             universe = universe + sorted(added)
-            print(f"  +{len(added)} real Zerodha holdings added to the scan universe "
-                  f"(not otherwise in the standard EQ list): {sorted(added)}")
+            print(f"  +{len(added)} held symbol(s) added to the scan universe "
+                  f"(not otherwise in the standard EQ list)")   # counts only in logs
     except Exception as e:
         print(f"  Warning: couldn't extend universe with Zerodha holdings: {e}")
 
@@ -2320,6 +2390,13 @@ def run(backfill_days: int = 0, allow_weekend: bool = False):
         scan_date = candidate_dates[-1].isoformat() if candidate_dates else today.isoformat()
     else:
         scan_date = today.isoformat()
+        # A refresh that ran before NSE published today's file (the 04:45 backup started by GitHub after the
+        # close) leaves the previous session's bars: stamp the scan with the bars' own date, never today's
+        # (2 Dec 2026: a 17:28 IST scan for "2 Dec" carried 1 Dec closes - review-20 R01).
+        newest = newest_reference_bar()
+        if newest and newest < scan_date:
+            print(f"Newest committed bars are for {newest}, not {scan_date}: scanning as of {newest}.")
+            scan_date = newest
         all_candidates, _ = scan_all_symbols(session, universe, as_of_date=scan_date)
         ledger = update_ledger(ledger, all_candidates, scan_date,
                                scan_indicators=getattr(scan_all_symbols, "last_indicators", {}))
@@ -2435,7 +2512,7 @@ def run(backfill_days: int = 0, allow_weekend: bool = False):
     def watchlist_reason(entry: dict) -> str:
         bbw = entry.get("bb_width", 0) or 0
         sk = entry.get("stoch_k", 0) or 0
-        return f"BB width {bbw}% tightening, stoch_k {sk:.0f} turning up — not yet confirmed (needs <3.0% width)"
+        return f"BB width {bbw}% tightening, stoch_k {sk:.0f} turning up — not yet confirmed (needs <4.5% width)"
 
     for v in watchlist_sorted:
         if not v.get("reason"):
@@ -2539,6 +2616,7 @@ def run(backfill_days: int = 0, allow_weekend: bool = False):
 
     output = {
         "scan_time": now_ist_str(),
+        "data_date": scan_date,                        # the session the bars belong to (watchdog, dashboard)
         "market_mood": market_mood,
         "squeeze_stocks": clean_squeeze,               # trend-aligned only
         "countertrend_stocks": countertrend_squeeze,   # below both EMAs, lower conviction
@@ -2625,7 +2703,9 @@ def run(backfill_days: int = 0, allow_weekend: bool = False):
     with open("data/prices_scan_baseline.json", "w") as f:
         dump_json_safe({
             "updated_at": now_ist_str(),
-            "data_date": ohlc_data_date,   # trading day these closes belong to
+            # never later than the session this scan used: a part-refreshed night (15 Dec 2026) left progress_ohlc
+            # on the new day while the scan fell back to the previous session's bars (review G1-A)
+            "data_date": (min(str(ohlc_data_date), scan_date) if ohlc_data_date else ohlc_data_date),
             "in_market_hours": False,
             "market_open": False,
             "source": "scan baseline (EOD closes) — fallback only",

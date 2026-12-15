@@ -161,6 +161,10 @@ def swing_alerts(priv, prices, plans=({}, {}), prev=None, plan_account="huf"):
             if aid == plan_account and pday and str(since) >= str(pday):
                 continue
             pc = (prev or {}).get(sym) or (prev or {}).get(h.get("zerodha_symbol") or "") or (prev or {}).get(f"{sym}-SM")
+            # a 1:10 / 1:5 / 1:4 bonus ex-date falls 9.1% / 16.7% / 20%, inside the 0.8 guard below (review R15)
+            # ... and a split the ledger hasn't applied yet leaves the price far under the old levels on later days
+            ca_like = ((bool(pc) and any(abs(p / pc / f - 1) <= 0.02 for f in (10 / 11, 5 / 6, 4 / 5)))
+                       or bool(sw.get("stop") and p < 0.8 * sw["stop"]))
             if pc and p < 0.8 * pc:
                 # down >20% on yesterday (beyond any circuit band): a bonus/split ex-date the ledger
                 # hasn't applied yet - no sell button for the whole pre-bonus quantity (review E6)
@@ -186,8 +190,10 @@ def swing_alerts(priv, prices, plans=({}, {}), prev=None, plan_account="huf"):
             elif sw.get("stop") and p <= sw["stop"]:
                 # exit: a limit 0.5% under the price so the order fills while the price is falling
                 out.append((f"swing-s:{aid}:{sym}:{sw['stop']}:{since}", f"🛑 {sym} at swing exit level ({label})",
-                            f"Now {rupees(p)}. Target and exit are on the dashboard's Swing levels.", 5, "warning",
-                            spec(p * 0.995)))
+                            f"Now {rupees(p)}. Target and exit are on the dashboard's Swing levels."
+                            + (" The price matches a bonus ratio or sits far under the levels: check for a bonus/split"
+                               " ex-date the ledger hasn't applied before selling. No order button." if ca_like else ""), 5, "warning",
+                            None if ca_like else spec(p * 0.995)))
     return out
 
 
@@ -475,7 +481,7 @@ def _daily_closes(sym, today):
     import cycles as C
     raw = C.load_json(os.path.join(C.RAW_DIR, f"{sym}.json"), []) or []
     bars = [b for b in C.clean_bars(raw[-90:]) if b["date"] < today]
-    bars, _, _ = C.adjust_corporate_actions(bars)
+    bars, _, _ = C.adjust_corporate_actions(bars, sym)
     return [(b["date"], b["c"]) for b in bars]
 
 
@@ -933,6 +939,9 @@ def login_reminders(priv, now):
     return out
 
 
+SKIPPED = []   # checks that raised this round: main() then exits 3, so the price loop's guard alerts after 3 rounds
+
+
 def main():
     topic = os.environ.get("NTFY_TOPIC", "").strip()
     priv = PrivateRepo()
@@ -953,6 +962,9 @@ def main():
     CIRCUITS.update((live.get("circuits") or {}) if fresh else {})
     prices = dict(live.get("prices") or {}) if fresh else {}
     prev = (live.get("prev_close") or {}) if fresh else {}
+    if fresh and isinstance(live.get("traded_today"), list):   # no trade yet today: no %-change (dip rules) on it
+        tt_ = set(live["traded_today"])
+        prev = {k: v for k, v in prev.items() if k in tt_}
     links_on, buy_cfg = _links_config(priv)
 
     # GTT and order checks also refresh the private gtt/orders files the dashboard
@@ -974,6 +986,7 @@ def main():
             alerts += fn()
         except Exception as e:
             print(f"::warning::{name} check skipped this round ({type(e).__name__})")
+            SKIPPED.append(name)
     if not topic:
         return 0                                  # nowhere to send alerts (NTFY_TOPIC not set)
     for aid_, made_ in REFUSED.items():           # today's login file is in, but Kite refuses it (logged out,
@@ -1029,11 +1042,13 @@ def main():
                 dips_ok = True
             except Exception as e:
                 print(f"::warning::1-day cycle-dip check skipped this round ({type(e).__name__})")
+                SKIPPED.append("dip1")
             try:
                 a3, papers3 = dip3_alerts(cycles, prices, prev, now.month, now, buy_cfg)
                 dips3_ok = True
             except Exception as e:
                 print(f"::warning::3-day cycle-dip check skipped this round ({type(e).__name__})")
+                SKIPPED.append("dip3")
                 if closing_now:
                     why = ("Last night's price-history update is missing (or couldn't be read)"
                            if isinstance(e, RuntimeError) else f"The check failed ({type(e).__name__})")
@@ -1056,8 +1071,14 @@ def main():
             a_s, f_s, l_s, st_s = CS.live_alerts(summ_, live, CS.nightly_doc(priv, now), now)
             alerts += a_s
             sig_rec = (f_s, l_s, st_s)
+            if st_s.get("priced") and 2 * st_s.get("levels_stale", 0) > st_s["priced"] and now.time() >= dt.time(9, 45):
+                alerts.append(("sys:levels-stale", "⚠️ Level WATCH alerts are off",
+                               f"{st_s['levels_stale']} of {st_s['priced']} cycle stocks have no daily history up to the previous "
+                               "session (or it disagrees with Kite's previous close): their 20/55-day, 52-week and resistance "
+                               "breaks aren't checked today. Check the nightly OHLC refresh.", 3, "warning"))
         except Exception as e:
             print(f"::warning::cycle level/volume check skipped this round ({type(e).__name__})")
+            SKIPPED.append("watch")
     try:   # prices stuck although today's HUF login is in (Kite outage, subscription, failing fetch)
         import market_session as M
         from kite_token_reader import token_is_stale
@@ -1215,7 +1236,7 @@ def main():
         batch_keys[f"dip-basket:{'+'.join(syms_)}"] = [a[0] for a in singles]
     links = _save_links(priv, today, now, new) if links_on else {}
     new = [a for a in new if not a[0].startswith("dip-basket:") or a[0] in links]   # its only point is the button
-    delivered, unsure = [], {}
+    delivered, unsure, send_fail = [], {}, 0
     for a_ in new:
         key, title, body, prio, tags = a_[:5]
         try:
@@ -1225,6 +1246,7 @@ def main():
             delivered.append(key)
         except Exception as e:
             print(f"::warning::a notification could not be sent ({type(e).__name__})")
+            send_fail += 1
             if not isinstance(e, urllib.error.HTTPError):   # timeout / dropped answer: ntfy may have it anyway
                 unsure[key] = (title, body)
     if unsure:   # a re-send next round would carry a second order button for the same buy (review E8)
@@ -1235,6 +1257,7 @@ def main():
                          (json.loads(l_) for l_ in r_.read().decode("utf-8").splitlines() if l_.strip())}
             got_ = [k_ for k_, tb_ in unsure.items() if tb_ in have_]
             delivered += got_
+            send_fail -= len(got_)
             if got_:
                 print(f"::notice::{len(got_)} notification(s) reached ntfy although the answer was lost")
         except Exception as e:
@@ -1297,7 +1320,7 @@ def main():
             CS.record_today(priv, *sig_rec, now)
         except Exception as e:
             print(f"::warning::cycle signals record skipped ({type(e).__name__})")
-    return 0
+    return 3 if (SKIPPED or send_fail > 0) else 0   # a check that raised, or a failed send: the loop's guard counts it: 3 rounds in a row -> its own notice
 
 
 if __name__ == "__main__":

@@ -277,6 +277,8 @@ def main():
         "prices": prices,
         # previous session's close, for today's % change (cycle-dip alerts)
         "prev_close": {k: v for k, v in PREV_CLOSE.items() if k in prices},
+        # symbols with a trade today: the others' last_price is yesterday's last trade, not today's move (review R15)
+        "traded_today": sorted(s for s in TRADED_TODAY if s in prices),
         # today's circuit band, so order links never carry a limit Kite would reject
         "circuits": {k: v for k, v in CIRCUITS.items() if k in prices},
     }

@@ -120,7 +120,7 @@ def main():
             continue
         if day_gap(bars[-1]["date"], nifty_dates[-1]) > 7:
             continue   # no bar for over a week: suspended, delisted or renamed - a frozen price isn't strength
-        bars, _events, _warn = adjust_corporate_actions(bars)   # CONCORDBIO's 1:1 bonus read as -70% vs Nifty
+        bars, _events, _warn = adjust_corporate_actions(bars, symbol)   # CONCORDBIO's 1:1 bonus read as -70% vs Nifty; R13: KNOWN_CA too
         by_date = {b["date"]: b["c"] for b in bars}
 
         stock_ret_20d, nifty_ret_20d, corr_nifty = aligned_stats(by_date, nifty_by_date)
