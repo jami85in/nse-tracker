@@ -359,7 +359,7 @@ const RAW_BASE    = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_R
 // instead of requiring a manual file diff to find out. This exists because
 // PWA/service-worker caching has repeatedly made "is this actually deployed
 // yet" the hardest part of diagnosing issues in this app.
-const BUILD_VERSION = "2026-12-07.1";
+const BUILD_VERSION = "2026-12-15.1";
 
 // NSE trading calendar — keep in step with scripts/market_session.py.
 // Special sessions on a weekend (Diwali Muhurat) and weekday holidays.
@@ -437,6 +437,67 @@ async function fetchHistoricalScan(dateStr) {
 }
 async function fetchMarketStatus() {
   try { return await fetchFile("market_status.json"); } catch { return null; }
+}
+
+// ── Delivery % and research links (Dec 2026) ─────────────────────────────────
+// data/lab/delivery.json: NSE's public full bhavcopy (DELIV_PER) for the last 30 sessions,
+// built nightly by scripts/lab_delivery.py. Loaded once an hour and shared by every card.
+let _deliv = { at: 0, p: null };
+function loadDelivery() {
+  if (_deliv.p && Date.now() - _deliv.at < 3600000) return _deliv.p;
+  _deliv = { at: Date.now(), p: fetchFile("lab/delivery.json").catch(() => null) };
+  return _deliv.p;
+}
+function useDelivery() {
+  const [d, setD] = useState(null);
+  useEffect(() => { let live = true; loadDelivery().then(x => { if (live) setD(x); }); return () => { live = false; }; }, []);
+  return d;
+}
+const baseSym = s => String(s || "").toUpperCase().replace(/-(SM|ST|BE|BZ|EQ)$/, "");
+const DELIV_MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function delivFor(D, sym) {
+  if (!D || !D.symbols || !Array.isArray(D.dates)) return null;
+  const v = D.symbols[baseSym(sym)];
+  if (!Array.isArray(v)) return null;
+  let i = v.length - 1;
+  while (i >= 0 && typeof v[i] !== "number") i--;
+  if (i < 0 || !D.dates[i]) return null;
+  const prior = v.slice(Math.max(0, i - 20), i).filter(x => typeof x === "number");
+  const avg = prior.length >= 5 ? prior.reduce((a, b) => a + b, 0) / prior.length : null;
+  const [, m, dd] = String(D.dates[i]).split("-");
+  return { pct: v[i], day: `${+dd} ${DELIV_MON[+m - 1] || ""}`, avg };
+}
+function DeliveryLine({ symbol }) {
+  const d = delivFor(useDelivery(), symbol);
+  if (!d) return null;
+  const hi = d.avg != null && d.pct >= d.avg * 1.3 && d.pct - d.avg >= 10;
+  const lo = d.avg != null && d.pct <= d.avg * 0.7 && d.avg - d.pct >= 10;
+  return (
+    <div style={{ color: hi ? T.green : lo ? T.warn : T.muted, fontSize: 10, marginTop: 2 }}
+         title="Share of the day's traded shares taken into demat (NSE). High: buyers kept the shares. Low: mostly same-day trading.">
+      Delivery {d.pct.toFixed(0)}% on {d.day}{d.avg != null ? ` · 20-day avg ${d.avg.toFixed(0)}%` : ""}{hi ? " · unusually high" : lo ? " · unusually low" : ""}
+    </div>
+  );
+}
+// One tap to the stock's chart, financials, news and investor forum (opens a new tab; no data is sent).
+function ResearchLinks({ symbol }) {
+  const s = baseSym(symbol);
+  if (!/^[A-Z0-9&_-]{1,20}$/.test(s) || /^INE[A-Z0-9]{9}$/.test(s)) return null;
+  const q = encodeURIComponent(s);
+  const links = [
+    ["Chart", `https://www.tradingview.com/chart/?symbol=NSE%3A${encodeURIComponent(s.replace(/[&-]/g, "_"))}`],
+    ["Financials", `https://www.screener.in/company/${q}/`],
+    ["News", `https://news.google.com/search?q=${encodeURIComponent(s + " share")}&hl=en-IN&gl=IN&ceid=IN%3Aen`],
+    ["Forum", `https://forum.valuepickr.com/search?q=${q}`],
+  ];
+  return (
+    <div style={{ display: "flex", gap: 10, flexWrap: "wrap", fontSize: 10, marginTop: 3 }}>
+      {links.map(([t, u]) => (
+        <a key={t} href={u} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()}
+           style={{ color: T.accent, textDecoration: "none" }}>{t} ↗</a>
+      ))}
+    </div>
+  );
 }
 
 // ── Backtest report (per-stock historical zone/cycle stats) ────────────────────
@@ -1015,6 +1076,8 @@ function SqueezeCard({ stock, onInvest, rank, livePrice, zoneStats, relStrength,
               🟢 Squeeze triggered: <span style={{ color: T.accent }}>{stock.entry_date}</span>
             </div>
           )}
+          <DeliveryLine symbol={stock.symbol} />
+          <ResearchLinks symbol={stock.symbol} />
         </div>
         <div style={{ textAlign: "right", flexShrink: 0 }}>
           <div style={{ color: T.white, fontWeight: 700, fontSize: 17 }}>{curr(price)}{livePrice && !stale && <span style={{ color: T.accent, fontSize: 9, marginLeft: 3 }}>●live</span>}</div>
@@ -3063,6 +3126,8 @@ function CycleDetail({ symbol, summaryRow, held, onClose, sizeNote, onBuy, longR
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontWeight: 800, fontSize: 16, color: T.text }}>{symbol} {held && <span style={{ fontSize: 10, color: "#000", background: T.warn, borderRadius: 6, padding: "1px 6px", marginLeft: 4 }}>YOU HOLD</span>}</div>
           <div style={{ color: T.muted, fontSize: 11 }}>{summaryRow && cyCr(summaryRow.mcap_cr) ? `mcap ${cyCr(summaryRow.mcap_cr)} · ` : ""}{d ? `as of ${cyDate(d.as_of)} · ${cyRs(d.last_close)}` : "loading…"}</div>
+          <DeliveryLine symbol={symbol} />
+          <ResearchLinks symbol={symbol} />
         </div>
         {d && <span style={{ fontSize: 10, fontWeight: 800, color: CY_GRADE[d.grade], border: `1px solid ${CY_GRADE[d.grade]}`, borderRadius: 6, padding: "2px 6px" }}>{d.grade}</span>}
       </div>
@@ -5292,6 +5357,8 @@ function LedgerPanel({ livePrices }) {
                       <div style={{ color: T.accent, fontSize: 10 }}>{h.accounts.map(a => `${a.acct} ${a.qty}`).join(" · ")}</div>
                     )}
                     {pe != null && pe < 0 && h.px > 0 && <div style={{ color: T.warn, fontSize: 10 }}>needs +{((h.effective_cost / h.px - 1) * 100).toFixed(1)}% to break even</div>}
+                    {!h.unlisted && <DeliveryLine symbol={h.symbol} />}
+                    {!h.unlisted && <ResearchLinks symbol={h.symbol} />}
                   </div>
                   <div style={{ textAlign: "right" }}>
                     <div style={{ color: T.text, fontWeight: 700 }}>{h.px != null ? rs(h.px) : "no price"}</div>
