@@ -359,7 +359,7 @@ const RAW_BASE    = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_R
 // instead of requiring a manual file diff to find out. This exists because
 // PWA/service-worker caching has repeatedly made "is this actually deployed
 // yet" the hardest part of diagnosing issues in this app.
-const BUILD_VERSION = "2026-12-15.1";
+const BUILD_VERSION = "2026-12-16.1";
 
 // NSE trading calendar — keep in step with scripts/market_session.py.
 // Special sessions on a weekend (Diwali Muhurat) and weekday holidays.
@@ -2478,11 +2478,14 @@ function MonitorPage({ scanData, positions, holdings, livePrices, priceUpdated, 
           <Stat label="Holdings" value={(ledger?.holdings || holdings || []).length} sub={openPos.length ? `+${new Set(openPos.map(p => p.symbol)).size} swing` : null} />
         </div>
         <div style={{ color: T.muted, fontSize: 10, marginTop: 10, textAlign: "center" }}>
-          Scan for the {scanSessionDate(scanData.scan_time)} session (ran {scanData.scan_time}) · {priceUpdated ? `prices ${priceUpdated}` : "prices pending"}
+          Scan for the {scanData.data_date || scanSessionDate(scanData.scan_time)} session (ran {scanData.scan_time}) · {priceUpdated ? `prices ${priceUpdated}` : "prices pending"}
         </div>
         {(() => {
           // The scan should be at most one trading session behind the prices.
-          const sd = scanSessionDate(scanData.scan_time), pd = (priceUpdated || "").slice(0, 10);
+          // ...and behind the calendar (review R18): from 06:00 IST the previous session's scan should be in,
+          // even when the price files are stuck too
+          const td = new Date(Date.now() - 0.5 * 3600000).toISOString().slice(0, 10);   // IST date, day starting 06:00
+          const sd = scanData.data_date || scanSessionDate(scanData.scan_time), pd = [(priceUpdated || "").slice(0, 10), td].sort().pop();
           if (!sd || !pd || pd <= sd) return null;
           // count weekdays after the scan date up to the price date (weekends don't count)
           let gap = 0;
@@ -2493,7 +2496,7 @@ function MonitorPage({ scanData, positions, holdings, livePrices, priceUpdated, 
           if (gap < 2) return null;
           return (
             <div style={{ background: T.red + "14", border: `1px solid ${T.red}44`, borderRadius: 8, padding: "8px 10px", marginTop: 10, fontSize: 11, color: T.red, textAlign: "center" }}>
-              ⚠ The daily scan is {gap} trading days behind the prices (scan {sd}, prices {pd}). Signals may be out of date — run the “NSE Squeeze & Blast Scan” workflow from the ↻ menu.
+              ⚠ The daily scan is {gap} trading days behind (scan for {sd}, now {pd}). Signals may be out of date — run the “NSE Squeeze & Blast Scan” workflow from the ↻ menu.
             </div>
           );
         })()}
@@ -2536,14 +2539,14 @@ function MonitorPage({ scanData, positions, holdings, livePrices, priceUpdated, 
             <AccountsTable ledger={ledger} />
             <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, padding: 14 }}>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(2,1fr)", gap: 12 }}>
-                <Stat label="Value" value={rs(value)} />
+                <Stat label="Value" value={rs(value)} sub={H.length < (ledger.holdings || []).length ? `${(ledger.holdings || []).length - H.length} without a price left out` : null} />
                 <Stat label="P&L on shares held" value={sgnRs(value - eff)} color={value - eff >= 0 ? T.green : T.red} sub={eff ? `${value - eff >= 0 ? "+" : ""}${((value / eff - 1) * 100).toFixed(1)}%` : null} />
               </div>
               <ProfitStrip ledger={ledger} />
               <SwingLevels ledger={ledger} livePrices={livePrices} pricesStale={pricesStale} />
               <GttList ledger={ledger} livePrices={livePrices} />
               <TodayOrders ledger={ledger} livePrices={livePrices} />
-              <div style={{ color: T.muted, fontSize: 10, marginTop: 6 }}>Dividends {currentFY()}: <b style={{ color: T.green }}>{rs(fyR.dividends_gross || 0)}</b></div>
+              <div style={{ color: T.muted, fontSize: 10, marginTop: 6 }}>Ledger {ledgerRunStamp(ledger) || "—"} IST · Dividends {currentFY()}: <b style={{ color: T.green }}>{rs(fyR.dividends_gross || 0)}</b></div>
               {movers.length > 1 && (
                 <div style={{ color: T.muted, fontSize: 10, marginTop: 10, lineHeight: 1.6 }}>
                   Weakest: {movers.slice(0, 3).map(m => `${m.sym} ${m.r >= 0 ? "+" : ""}${m.r.toFixed(1)}%`).join(" · ")}<br/>
@@ -4049,9 +4052,9 @@ function AutoPortfolio({ ledger, livePrices, scanData }) {
       </div>
 
       <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 12, padding: 14, marginBottom: 12 }}>
-        <div style={{ color: T.muted, fontSize: 11, letterSpacing: 1, marginBottom: 10 }}>FROM YOUR TRADES · UPDATES ITSELF</div>
+        <div style={{ color: T.muted, fontSize: 11, letterSpacing: 1, marginBottom: 10 }}>FROM YOUR TRADES · LEDGER {ledgerRunStamp(ledger) || (ledger.sources && ledger.sources.holdings_snapshot) || "—"}</div>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(2,1fr)", gap: 12 }}>
-          <Stat label="Holdings value" value={rs(value)} sub={`${H.length} stocks`} />
+          <Stat label="Holdings value" value={rs(value)} sub={priced.length < H.length ? `${priced.length} of ${H.length} stocks · ${H.length - priced.length} without a price left out` : `${H.length} stocks`} />
           <Stat label="Unrealised P&L" value={sgnRs(value - invested)} color={value - invested >= 0 ? T.green : T.red}
             sub={invested ? `${pct((value / invested - 1) * 100)} on shares still held` : null} />
           <Stat label={`Booked P&L ${fy}`} value={sgnRs(booked)} color={booked >= 0 ? T.green : T.red}
@@ -5041,7 +5044,7 @@ function ReturnsCard({ r }) {
             <div style={{ display: "grid", gridTemplateColumns: "1.2fr 1fr 1fr", gap: 6, fontSize: 9, color: T.muted, letterSpacing: 0.5, marginTop: 8 }}>
               <span></span><span style={{ textAlign: "right" }}>YOU</span><span style={{ textAlign: "right" }}>NIFTY 50</span>
             </div>
-            {cell("Value today", s.current_value, s.nifty_same_money_value, rs)}
+            {cell(s.to ? `Value on ${s.to}` : "Value today", s.current_value, s.nifty_same_money_value, rs)}
             {cell("Gain", s.gain, s.nifty_same_money_gain, sgnRs)}
             {cell("Return a year (XIRR)", s.xirr_pct, s.nifty_same_money_xirr_pct, pcTxt)}
             <div style={{ color: T.muted, fontSize: 10, marginTop: 6, lineHeight: 1.5 }}>
@@ -5083,7 +5086,7 @@ function ReturnsCard({ r }) {
       })()}
       <div style={{ color: T.muted, fontSize: 11, marginTop: 10, lineHeight: 1.6 }}>
         Gain <b style={{ color: s.gain >= 0 ? T.green : T.red }}>{sgnRs(s.gain)}</b>: you put in {rs(s.money_in)}, took out {rs(s.money_out)},
-        received {rs(s.dividends)} in dividends, and hold {rs(s.current_value)} now.
+        received {rs(s.dividends)} in dividends, and held {rs(s.current_value)}{s.to ? ` on ${s.to}` : " now"} (the ledger's last update).
       </div>
       <div onClick={() => setOpen(v => !v)} style={{ color: T.muted, fontSize: 10, letterSpacing: 0.6, margin: "12px 0 4px", cursor: "pointer" }}>MARKET VALUE, YEAR BY YEAR — includes paper gains on shares still held {open ? "▲" : "▼"}</div>
       {open && (
@@ -5271,6 +5274,10 @@ function LedgerPanel({ livePrices }) {
   const today = istToday();
   const nextLT = h => (h.lots || []).filter(l => l.long_term_from >= today).map(l => ltFirstDay(l.long_term_from)).sort()[0];
   const stale = data && data.sources?.holdings_snapshot && data.sources.holdings_snapshot < today;
+  const isSession = k => { const wd = new Date(k + "T00:00:00Z").getUTCDay(); return !!NSE_SPECIAL_SESSIONS[k] || (wd !== 0 && wd !== 6 && !NSE_HOLIDAYS[k]); };
+  const liveAcct = !(data && data.account && data.account.live === false);
+  // trading sessions after the snapshot day and before today: each should have had an evening ledger run (review R17)
+  const missedRuns = stale && liveAcct ? (() => { let n = 0; for (let t = Date.parse(data.sources.holdings_snapshot) + 864e5; t < Date.parse(today); t += 864e5) if (isSession(new Date(t).toISOString().slice(0, 10))) n++; return n; })() : 0;
 
   return (
     <div>
@@ -5305,7 +5312,7 @@ function LedgerPanel({ livePrices }) {
               </div>
             </div>
             <div style={{ color: T.muted, fontSize: 10, marginTop: 10, lineHeight: 1.5 }}>
-              Trades to {data.sources?.last_trade || "—"} · Zerodha holdings as of {data.sources?.holdings_snapshot || "—"}{stale ? " (updates after today's close)" : ""} · {data.sources?.tradebooks?.length || 0} tradebook file(s) + {data.sources?.kite_days || 0} auto-captured day(s).
+              Trades to {data.sources?.last_trade || "—"} · Zerodha holdings as of {data.sources?.holdings_snapshot || "—"}{missedRuns ? <b style={{ color: T.warn }}> ⚠ {missedRuns} trading session{missedRuns > 1 ? "s" : ""} behind: the evening ledger run hasn't brought it up to date</b> : stale && liveAcct && isSession(today) ? " (updates after today's close)" : ""} · {data.sources?.tradebooks?.length || 0} tradebook file(s) + {data.sources?.kite_days || 0} auto-captured day(s).
               {priced.length < H.length && <> {H.length - priced.length} holding(s) have no price yet and are left out of the totals.</>}
             </div>
             {priced.length > 1 && value > 0 && (() => {
@@ -5860,6 +5867,19 @@ function NewBuildBanner() {
   );
 }
 
+// One bad field in a data file used to blank the whole page (window.onerror replaces #root). Each tab now
+// fails on its own and says so; the other tabs, the header and the navigation keep working (review R18).
+class TabBoundary extends React.Component {
+  constructor(p) { super(p); this.state = { err: null }; }
+  static getDerivedStateFromError(err) { return { err }; }
+  componentDidCatch(err) { console.error("[tab error]", err); }
+  render() {
+    if (!this.state.err) return this.props.children;
+    return <div style={{ background: T.red + "22", border: `1px solid ${T.red}44`, borderRadius: 10, padding: 14, color: T.red, fontSize: 13, lineHeight: 1.5 }}>
+      ⚠️ This tab couldn't be shown ({String(this.state.err && this.state.err.message || this.state.err)}). The other tabs still work; pull down or ↻ to retry.</div>;
+  }
+}
+
 function App() {
   const [tab, setTab] = useState("scanner");
   const [loading, setLoading] = useState(false);
@@ -6040,7 +6060,6 @@ function App() {
   }, [holdings, positions]);
   const livePriceRef = useRef(null);
   useEffect(() => {
-    if (!scanData) return;
     const refreshPrices = async () => {
       const { prices, updatedAt, marketOpen, liveFeed, kiteDelayed } = await fetchLivePrices();
       let merged = { ...prices };
@@ -6065,6 +6084,7 @@ function App() {
       }
     };
     livePriceRef.current = setInterval(refreshPrices, 60 * 1000);  // every minute while open: a new price (every 2 min) shows within a minute
+    if (!scanData) refreshPrices();   // the scan file failed: holdings still get live prices (review R18)
     return () => clearInterval(livePriceRef.current);
   }, [scanData, holdings, positions]);
 
@@ -6406,6 +6426,7 @@ function App() {
       )}
 
       <PullToRefresh onRefresh={handlePullRefresh} refreshing={loading}>
+        <TabBoundary key={`${tab}|${scanData && scanData.scan_time}`}>
         <div style={{ padding: 16 }}>
           {error && (
             <div style={{ background: T.red + "22", border: `1px solid ${T.red}44`, borderRadius: 10, padding: 14, marginBottom: 16, color: T.red, fontSize: 13, lineHeight: 1.5 }}>
@@ -6720,8 +6741,8 @@ function App() {
               )}
 
               <div style={{ marginTop: 22, color: T.muted, fontSize: 11, textAlign: "center" }}>
-                Last scan: {scanData.scan_time} · {scanData.scanned_count} stocks scanned · fetched {new Date().toLocaleTimeString("en-IN", {hour:"2-digit", minute:"2-digit"})}
-                {priceUpdated && <span style={{ color: T.accent }}> · prices live {priceUpdated}</span>}
+                Last scan: {scanData.scan_time} · {scanData.scanned_count} stocks scanned
+                {priceUpdated && <span style={{ color: pricesStale ? T.muted : T.accent }}> · prices {pricesStale ? "as of" : "live"} {priceUpdated}</span>}
               </div>
             </div>
           )}
@@ -7104,6 +7125,7 @@ function App() {
             </div>
           )}
         </div>
+        </TabBoundary>
       </PullToRefresh>
 
       <BottomNav tab={tab} setTab={setTab}
