@@ -1,6 +1,6 @@
 {
   "date": "2026-12-15",
   "market_open": true,
-  "reason": "Regular trading day (live NSE calendar)",
-  "checked_at": "2026-12-15 22:19 IST"
+  "reason": "Regular trading day (fallback calendar (live API unavailable))",
+  "checked_at": "2026-12-16 02:32 IST"
 }
