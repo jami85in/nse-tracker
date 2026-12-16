@@ -1,6 +1,6 @@
 {
-  "date": "2026-12-15",
+  "date": "2026-12-16",
   "market_open": true,
-  "reason": "Regular trading day (fallback calendar (live API unavailable))",
-  "checked_at": "2026-12-16 02:32 IST"
+  "reason": "Market open \u2014 scan deferred until candle settles at 15:30 IST",
+  "checked_at": "2026-12-16 12:15 IST"
 }
