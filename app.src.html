@@ -359,7 +359,7 @@ const RAW_BASE    = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_R
 // instead of requiring a manual file diff to find out. This exists because
 // PWA/service-worker caching has repeatedly made "is this actually deployed
 // yet" the hardest part of diagnosing issues in this app.
-const BUILD_VERSION = "2026-12-16.1";
+const BUILD_VERSION = "2026-12-16.2";
 
 // NSE trading calendar — keep in step with scripts/market_session.py.
 // Special sessions on a weekend (Diwali Muhurat) and weekday holidays.
@@ -3833,25 +3833,86 @@ function SwingLevels({ ledger, livePrices, pricesStale }) {
 // Active GTT orders in Kite for the account on screen, saved by the price loop
 // (scripts/notify.py) on days the account logged in: ledger/gtt.json (HUF) or
 // ledger/accounts/<id>/gtt.json.
+// Compare the account's active sell GTTs with what the ledger says it holds. Pure: no
+// network, no state. Runs only in the browser on private data, so nothing here is public.
+function gttCheck(holdings, gtts, priceOf, tradedToday) {
+  const held = new Map();
+  holdings = (holdings || []).filter(Boolean); gtts = (gtts || []).filter(Boolean);
+  holdings.forEach(h => { const q = Number(h.qty) || 0; if (q > 0) held.set(baseSym(h.symbol), (held.get(baseSym(h.symbol)) || 0) + q); });
+  const frozen = new Set((holdings || []).filter(h => h.suspended).map(h => baseSym(h.symbol)));
+  const bySym = new Map();
+  (gtts || []).forEach(g => {
+    const trig = (g.triggers || []).map(Number).filter(t => t > 0), ords = g.orders || [];
+    const hi = trig.length > 1 ? Math.max(...trig) : null;
+    trig.forEach((t, i) => {
+      const o = ords[i] || ords[0] || {};
+      if (String(o.side || "").toUpperCase() !== "SELL") return;
+      const sym = baseSym(g.symbol);
+      if (!bySym.has(sym)) bySym.set(sym, []);
+      bySym.get(sym).push({ t, qty: Number(o.qty) || 0, set: Number(g.set_at_price) || null, pair: hi != null ? (t === hi ? "up" : "down") : null });
+    });
+  });
+  const issues = [];
+  let ok = 0;
+  [...bySym.keys()].sort().forEach(sym => {
+    const legs = bySym.get(sym), have = held.get(sym) || 0, p = priceOf(sym);
+    let up = 0, down = 0, loose = 0;          // loose: a single GTT with no price to say which side it is on
+    legs.forEach(l => { const ref = p != null ? p : l.set; const side = l.pair || (ref != null ? (l.t > ref ? "up" : "down") : null); if (side === "up") up += l.qty; else if (side === "down") down += l.qty; else loose = Math.max(loose, l.qty); });
+    const most = Math.max(up, down, loose), later = tradedToday && tradedToday.has(sym) ? " · traded today, so re-check after tonight's ledger run" : "";
+    let bad = true;
+    if (!have) issues.push({ sym, sev: 2, text: `GTT would sell ${most}, but the ledger holds none${later}` });
+    else if (most > have) issues.push({ sym, sev: 2, text: `GTT would sell ${most}, you hold ${have}${later}` });
+    else if (most < have) issues.push({ sym, sev: 1, text: `GTT covers ${most} of ${have} held${later}` });
+    else bad = false;
+    if (!bad) ok++;
+  });
+  const noGtt = [...held.keys()].filter(s => !bySym.has(s) && !frozen.has(s) && !/^IN[A-Z0-9]{10}$/.test(s)).sort();
+  issues.sort((a, b) => b.sev - a.sev || a.sym.localeCompare(b.sym));
+  const buys = [...new Set((gtts || []).filter(g => (g.orders || []).some(o => String(o.side || "").toUpperCase() === "BUY")).map(g => baseSym(g.symbol)))].sort();
+  return { issues, noGtt, ok, symbols: bySym.size, buys };
+}
+
 function GttList({ ledger, livePrices }) {
   const acct = useLedgerAccount();
   const [g, setG] = useState(null);
+  const [ord, setOrd] = useState(null);
   useEffect(() => {
     let on = true;
     const pat = lsGet("ledger_pat", "");
     if (!pat || acct === "family") { setG(null); return; }
     const repo = lsGet("ledger_repo", "jami85in/nse-tracker-secrets");
     const load = () => ghGet(repo, pat, acct === "huf" ? "ledger/gtt.json" : `ledger/accounts/${acct}/gtt.json`)
-      .then(d => { if (on) setG(d); }).catch(() => { if (on) setG(null); });
+      .then(d => { if (on) setG(d); }).catch(() => { if (on) setG(null); })
+      .then(() => ghGet(repo, pat, acct === "huf" ? "ledger/orders.json" : `ledger/accounts/${acct}/orders.json`))
+      .then(d => { if (on) setOrd(d); }).catch(() => { if (on) setOrd(null); });
     load();
     const t = setInterval(load, 2 * 60 * 1000);       // the price loop refreshes it every 2 min
     return () => { on = false; clearInterval(t); };
   }, [acct]);
-  if (!g || !(g.gtts || []).length || (ledger && ledger.account && ledger.account.family)) return null;
+  if (!g || !ledger || (ledger.account && ledger.account.family)) return null;
+  const today = istToday();
+  const traded = new Set(((ord && ord.date === today && ord.orders) || []).filter(o => o.status === "COMPLETE").map(o => baseSym(o.symbol)));
+  const chk = gttCheck(ledger.holdings, g.gtts, s => { const v = Number(livePrices[s] ?? livePrices[`${s}-SM`]); return v > 0 ? v : null; }, traded);
+  const old = g.date && g.date < today;
+  if (!(g.gtts || []).length && !chk.noGtt.length) return null;
   return (
     <div style={{ marginTop: 12, paddingTop: 10, borderTop: `1px solid ${T.border}` }}>
-      <div style={{ color: T.muted, fontSize: 11, letterSpacing: 1, marginBottom: 8 }}>GTT ORDERS IN KITE · {g.updated_at || g.date}</div>
-      {g.gtts.map(o => {
+      <div style={{ color: T.muted, fontSize: 11, letterSpacing: 1, marginBottom: 8 }}>GTT CHECK · AGAINST THE LEDGER</div>
+      {chk.issues.map((x, i) => (
+        <div key={i} style={{ fontSize: 11, color: x.sev === 2 ? T.red : T.warn, padding: "3px 0" }}>
+          {x.sev === 2 ? "⛔" : "⚠"} <b style={{ fontFamily: "monospace", fontSize: 12 }}>{x.sym}</b> {x.text}
+        </div>
+      ))}
+      {!chk.issues.length && chk.symbols > 0 && <div style={{ fontSize: 11, color: T.green, padding: "3px 0" }}>✓ Every sell GTT matches the shares held ({chk.symbols} stock{chk.symbols > 1 ? "s" : ""}).</div>}
+      {chk.noGtt.length > 0 && <div style={{ fontSize: 11, color: T.text, padding: "3px 0", lineHeight: 1.5 }}>
+        <span style={{ color: T.muted }}>No sell GTT ({chk.noGtt.length}):</span> <span style={{ fontFamily: "monospace" }}>{chk.noGtt.map(s => traded.has(s) ? `${s} (traded today)` : s).join(", ")}</span>
+      </div>}
+      {chk.buys.length > 0 && <div style={{ fontSize: 11, color: T.muted, padding: "3px 0" }}>Buy GTTs waiting: <span style={{ fontFamily: "monospace" }}>{chk.buys.join(", ")}</span></div>}
+      <div style={{ color: T.muted, fontSize: 10, marginTop: 4, marginBottom: 10, lineHeight: 1.5 }}>
+        Sell GTTs from Kite ({g.updated_at || g.date}{old ? " — not refreshed yet today" : ""}) against the ledger's holdings ({ledgerRunStamp(ledger) || "—"} IST). Separate GTTs on one stock are added up on each side of the price.
+      </div>
+      {(g.gtts || []).length > 0 && <div style={{ color: T.muted, fontSize: 11, letterSpacing: 1, marginBottom: 8 }}>GTT ORDERS IN KITE · {g.updated_at || g.date}</div>}
+      {(g.gtts || []).map(o => {
         const p = livePrices[o.symbol] ?? livePrices[`${o.symbol}-SM`];
         return (
           <div key={o.id} style={{ padding: "6px 0", borderBottom: `1px solid ${T.border}55` }}>
