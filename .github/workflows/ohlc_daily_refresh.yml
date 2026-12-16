@@ -35,6 +35,7 @@ on:
 
 permissions:
   contents: write
+  actions: write     # a run the price loop started must start the scan and the other follow-on jobs itself
 
 concurrency:
   group: nse-ohlc-daily
@@ -46,6 +47,8 @@ jobs:
     timeout-minutes: 300   # 40 was enough for 3 tries; the after-close start waits up to 4 h for NSE's file
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: main     # a run queued behind another refresh must start from that run's commit, not its own start-time commit
       - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
@@ -122,6 +125,44 @@ jobs:
           # (the loop's last command was sleep, so three failed pushes passed green - review E3)
           for try in 1 2 3; do
             git pull -q --rebase --autostash origin main && git push -q && exit 0
+            git rebase --abort 2>/dev/null || true
+            # Another refresh saved the same day's bars first (16 Dec 2026: the late scheduled run queued behind
+            # the after-close one, failed here, and its failure made the scan skip). The bar files are one line
+            # each, so the two commits always clash: keep whichever side has the newer bars.
+            if git fetch -q origin main && python - <<'PY'
+          import json, subprocess, sys
+          def newest(ref):
+              out = ""
+              for sym in ("RELIANCE", "TCS", "HDFCBANK", "INFY", "ITC"):
+                  try:
+                      raw = subprocess.run(["git", "show", f"{ref}:data/backtest/raw_ohlc/{sym}.json"],
+                                           capture_output=True, text=True, check=True).stdout
+                      out = max(out, max(b.get("date", "") for b in json.loads(raw)))
+                  except Exception:
+                      pass
+              return out
+          mine, theirs = newest("HEAD"), newest("origin/main")
+          print(f"Newest bar: this run {mine or '-'}, already saved {theirs or '-'}")
+          sys.exit(0 if theirs and theirs > mine else 1)
+          PY
+            then
+              git reset -q --hard origin/main
+              echo "::notice::Newer bars were already saved by another run: nothing to push"; exit 0
+            fi
+            git pull -q --rebase --autostash -X theirs origin main && git push -q && exit 0   # in a rebase, "theirs" is this run's commit
             git rebase --abort 2>/dev/null || true; sleep 15
           done
           echo "::error::Could not push the refreshed OHLC after 3 attempts"; exit 1
+
+      # GitHub does not start "workflow_run" jobs after a run that another workflow started (the price loop's
+      # after-close start), so on 16 Dec 2026 the bars landed at 17:08 and no scan followed. Start them here.
+      # A run started by the schedule or by hand still triggers them the usual way, so this step skips itself.
+      - name: Start the follow-on jobs (after-close start only)
+        if: ${{ success() && github.event_name == 'workflow_dispatch' && endsWith(github.actor, '[bot]') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          go() { for t in 1 2 3; do gh workflow run "$@" --ref main && return 0; sleep 10; done; echo "::warning::could not start $1"; return 0; }
+          go scan.yml -f force_weekend=false; go ranges.yml; go index_collect.yml
+          sleep 600      # the scan (~2 min) and the index collector (~3 min) finish first
+          go lab_nightly.yml; go relative_strength.yml; go cycle_signals.yml
