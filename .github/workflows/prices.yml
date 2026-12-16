@@ -51,7 +51,11 @@ jobs:
         run: pip install requests
 
       - name: Fetch live prices from NSE (fallback source)
-        run: python scripts/prices.py
+        # Retired: www.nseindia.com/api is off limits, and its output has no prev_close/circuits, which would
+        # switch the cycle-dip checks off (review-20 R02-8). The step fails before anything is fetched.
+        run: |
+          echo "::error::Retired - NSE live endpoints are off limits; use 'NSE Live Price Update (Kite Connect)'."
+          exit 1
 
       - name: Commit price data
         run: |

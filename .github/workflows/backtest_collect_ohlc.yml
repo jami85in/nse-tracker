@@ -26,7 +26,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: nse-backtest-ohlc
+  group: nse-ohlc-daily        # writes the same raw_ohlc/progress files as the daily refresh: never both at once (R20-7)
   cancel-in-progress: false
 
 jobs:

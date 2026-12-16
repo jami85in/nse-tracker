@@ -13,8 +13,34 @@ name: NSE OHLC Trade-to-Trade Gap Fill
 # until the log says "OHLC collection already complete", then this file can
 # be deleted.
 
+# Also used (17 Dec 2026) for stocks added to the universe with only a few weeks of bars (558 files on
+# 16 Dec): run with series "EQ,BE,BZ", a NEW progress file name and only_short_bars "60". And for
+# whole-market holes: put the dates in "dates". Start it in the evening after the daily refresh has
+# finished or at a weekend: it shares the refresh's queue, and GitHub keeps only one waiting run per queue.
+
 on:
   workflow_dispatch:
+    inputs:
+      series:
+        description: "Bhavcopy series to fill (EQ,BE,BZ also backfills stocks with a short history)"
+        required: false
+        default: "BE,BZ"
+        type: choice                      # fixed lists and patterns: no free text reaches the shell
+        options: ["BE,BZ", "EQ,BE,BZ"]
+      progress:
+        description: "Progress file name inside data/backtest (a new name starts a new pass from 2020-09-01)"
+        required: false
+        default: "progress_t2t_gapfill.json"
+      only_short_bars:
+        description: "Only stocks holding fewer than this many bars when the pass starts (0 = every stock)"
+        required: false
+        default: "0"
+        type: choice
+        options: ["0", "60", "250"]
+      dates:
+        description: "Instead of a pass: fetch exactly these past dates (YYYY-MM-DD, comma separated)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -29,6 +55,8 @@ jobs:
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: main     # a run queued behind the daily refresh must start from that run's commit (one-line bar files always clash)
       - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
@@ -37,14 +65,29 @@ jobs:
         env:
           BACKTEST_WORKER_URL: ${{ secrets.BACKTEST_WORKER_URL }}
           BACKTEST_UNIVERSE: "all"
-          BACKTEST_SERIES: "BE,BZ"
+          BACKTEST_SERIES: ${{ github.event.inputs.series || 'BE,BZ' }}
           BACKTEST_MERGE: "fill"
           BACKTEST_START_DATE: "2020-09-01"
-          BACKTEST_PROGRESS_PATH: "data/backtest/progress_t2t_gapfill.json"
+          PROGRESS_NAME: ${{ github.event.inputs.progress || 'progress_t2t_gapfill.json' }}
+          BACKTEST_ONLY_SHORT_BARS: ${{ github.event.inputs.only_short_bars || '0' }}
+          DATES_IN: ${{ github.event.inputs.dates }}
           BACKTEST_CHUNK_DAYS: "28"
           BACKTEST_TIME_BUDGET_SECONDS: "2400"
           BACKTEST_PAUSE_SECONDS: "3"
-        run: python scripts/backtest_fetch_ohlc.py
+        run: |
+          # inputs arrive as environment values and are checked before use
+          case "$PROGRESS_NAME" in
+            progress_ohlc.json|progress_indices.json|progress_ohlc_extend.json|progress.json)
+              echo "::error::That progress file belongs to another job"; exit 1 ;;
+          esac
+          if ! printf '%s' "$PROGRESS_NAME" | grep -Eq '^progress_[a-z0-9_]{1,40}\.json$'; then
+            echo "::error::Progress file name must look like progress_<name>.json"; exit 1
+          fi
+          if [ -n "$DATES_IN" ] && ! printf '%s' "$DATES_IN" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}(, ?[0-9]{4}-[0-9]{2}-[0-9]{2}){0,19}$'; then
+            echo "::error::dates must be YYYY-MM-DD, comma separated (20 at most)"; exit 1
+          fi
+          export BACKTEST_PROGRESS_PATH="data/backtest/$PROGRESS_NAME" BACKTEST_DATES="$DATES_IN"
+          python scripts/backtest_fetch_ohlc.py
 
       - name: Remove holiday copies
         if: always()
@@ -55,7 +98,7 @@ jobs:
         run: |
           git config user.name "nse-tracker-bot"
           git config user.email "actions@github.com"
-          git add data/backtest/raw_ohlc/ data/backtest/progress_t2t_gapfill.json 2>/dev/null || true
+          git add data/backtest/raw_ohlc/ data/backtest/progress_*.json 2>/dev/null || true
           if git diff --staged --quiet; then echo "Nothing new."; exit 0; fi
           git commit -q -m "ohlc: fill trade-to-trade gaps $(date -u +'%Y-%m-%d %H:%M UTC')"
           for try in 1 2 3; do

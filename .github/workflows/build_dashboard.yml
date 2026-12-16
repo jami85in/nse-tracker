@@ -12,6 +12,7 @@ on:
     paths:
       - app.src.html
       - scripts/build_dashboard.py
+      - scripts/market_session.py
   workflow_dispatch:
 
 permissions:
@@ -41,6 +42,7 @@ jobs:
           git config user.email "actions@github.com"
           git add index.html version.json
           if git diff --staged --quiet; then echo "index.html and version.json unchanged."; exit 0; fi
+          if git diff --staged --quiet -- version.json; then echo "::error::index.html changed but BUILD_VERSION did not: phones on the old build would never be offered the new one. Bump BUILD_VERSION in app.src.html."; exit 1; fi
           VER=$(grep -o 'BUILD_VERSION = "[^"]*"' index.html | head -1 | cut -d'"' -f2)
           git commit -q -m "dashboard: build ${VER}"
           for try in 1 2 3; do
