@@ -352,7 +352,7 @@ const GITHUB_USER = "jami85in";
 const GITHUB_REPO = "nse-tracker";
 const GITHUB_API = `https://api.github.com/repos/${GITHUB_USER}/${GITHUB_REPO}/contents/data`;
 const RAW_BASE = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_REPO}/main/data`;
-const BUILD_VERSION = "2026-12-16.1";
+const BUILD_VERSION = "2026-12-16.2";
 const NSE_SPECIAL_SESSIONS = { "2026-11-08": [14 * 60 + 20, 15 * 60 + 30, "Muhurat trading"] };
 const NSE_HOLIDAYS = { "2026-11-10": "Diwali Balipratipada", "2026-11-24": "Guru Nanak Jayanti", "2026-12-25": "Christmas" };
 function nseMarketOpenNow() {
@@ -2463,9 +2463,56 @@ function SwingLevels({ ledger, livePrices, pricesStale }) {
     return /* @__PURE__ */ React.createElement("div", { key: h.symbol, style: { padding: "7px 0", borderBottom: `1px solid ${T.border}55` } }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", gap: 8, alignItems: "baseline" } }, /* @__PURE__ */ React.createElement("span", { style: { fontFamily: "monospace", fontWeight: 700, fontSize: 13, color: T.text } }, h.symbol), /* @__PURE__ */ React.createElement("span", { style: { color: T.muted, fontSize: 10 } }, sw.qty, " sh since ", sw.since, " · cost ", rs(sw.entry), p != null ? ` · now ${rs(p)}` : "")), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 14, marginTop: 3, fontSize: 11, flexWrap: "wrap" } }, /* @__PURE__ */ React.createElement("span", { style: { color: hitT ? T.green : T.text, fontWeight: hitT ? 700 : 400 } }, "🎯 ₹", fmt(sw.target), " ", hitT ? "· reached" : toT != null ? `· ${toT.toFixed(1)}% away` : ""), sw.stop != null && /* @__PURE__ */ React.createElement("span", { style: { color: hitS ? T.red : T.text, fontWeight: hitS ? 700 : 400 } }, "🛑 ₹", fmt(sw.stop), " ", hitS ? "· at exit level" : toS != null ? `· ${toS.toFixed(1)}% above` : ""), sw.custom && /* @__PURE__ */ React.createElement("span", { style: { color: T.muted } }, "your levels")));
   }), /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, fontSize: 10, marginTop: 6, lineHeight: 1.5 } }, '🎯 = +1.5% after selling charges, before tax · 🛑 = 1.5% under your cost, unless marked "your levels" (swing.csv). For shares bought in the last 30 days', pricesStale ? " · prices from the last close" : "", ". Reminders only — nothing is sold automatically."));
 }
+function gttCheck(holdings, gtts, priceOf, tradedToday) {
+  const held = /* @__PURE__ */ new Map();
+  holdings = (holdings || []).filter(Boolean);
+  gtts = (gtts || []).filter(Boolean);
+  holdings.forEach((h) => {
+    const q = Number(h.qty) || 0;
+    if (q > 0) held.set(baseSym(h.symbol), (held.get(baseSym(h.symbol)) || 0) + q);
+  });
+  const frozen = new Set((holdings || []).filter((h) => h.suspended).map((h) => baseSym(h.symbol)));
+  const bySym = /* @__PURE__ */ new Map();
+  (gtts || []).forEach((g) => {
+    const trig = (g.triggers || []).map(Number).filter((t) => t > 0), ords = g.orders || [];
+    const hi = trig.length > 1 ? Math.max(...trig) : null;
+    trig.forEach((t, i) => {
+      const o = ords[i] || ords[0] || {};
+      if (String(o.side || "").toUpperCase() !== "SELL") return;
+      const sym = baseSym(g.symbol);
+      if (!bySym.has(sym)) bySym.set(sym, []);
+      bySym.get(sym).push({ t, qty: Number(o.qty) || 0, set: Number(g.set_at_price) || null, pair: hi != null ? t === hi ? "up" : "down" : null });
+    });
+  });
+  const issues = [];
+  let ok = 0;
+  [...bySym.keys()].sort().forEach((sym) => {
+    const legs = bySym.get(sym), have = held.get(sym) || 0, p = priceOf(sym);
+    let up = 0, down = 0, loose = 0;
+    legs.forEach((l) => {
+      const ref = p != null ? p : l.set;
+      const side = l.pair || (ref != null ? l.t > ref ? "up" : "down" : null);
+      if (side === "up") up += l.qty;
+      else if (side === "down") down += l.qty;
+      else loose = Math.max(loose, l.qty);
+    });
+    const most = Math.max(up, down, loose), later = tradedToday && tradedToday.has(sym) ? " · traded today, so re-check after tonight's ledger run" : "";
+    let bad = true;
+    if (!have) issues.push({ sym, sev: 2, text: `GTT would sell ${most}, but the ledger holds none${later}` });
+    else if (most > have) issues.push({ sym, sev: 2, text: `GTT would sell ${most}, you hold ${have}${later}` });
+    else if (most < have) issues.push({ sym, sev: 1, text: `GTT covers ${most} of ${have} held${later}` });
+    else bad = false;
+    if (!bad) ok++;
+  });
+  const noGtt = [...held.keys()].filter((s) => !bySym.has(s) && !frozen.has(s) && !/^IN[A-Z0-9]{10}$/.test(s)).sort();
+  issues.sort((a, b) => b.sev - a.sev || a.sym.localeCompare(b.sym));
+  const buys = [...new Set((gtts || []).filter((g) => (g.orders || []).some((o) => String(o.side || "").toUpperCase() === "BUY")).map((g) => baseSym(g.symbol)))].sort();
+  return { issues, noGtt, ok, symbols: bySym.size, buys };
+}
 function GttList({ ledger, livePrices }) {
   const acct = useLedgerAccount();
   const [g, setG] = useState(null);
+  const [ord, setOrd] = useState(null);
   useEffect(() => {
     let on = true;
     const pat = lsGet("ledger_pat", "");
@@ -2478,6 +2525,10 @@ function GttList({ ledger, livePrices }) {
       if (on) setG(d);
     }).catch(() => {
       if (on) setG(null);
+    }).then(() => ghGet(repo, pat, acct === "huf" ? "ledger/orders.json" : `ledger/accounts/${acct}/orders.json`)).then((d) => {
+      if (on) setOrd(d);
+    }).catch(() => {
+      if (on) setOrd(null);
     });
     load();
     const t = setInterval(load, 2 * 60 * 1e3);
@@ -2486,16 +2537,25 @@ function GttList({ ledger, livePrices }) {
       clearInterval(t);
     };
   }, [acct]);
-  if (!g || !(g.gtts || []).length || ledger && ledger.account && ledger.account.family) return null;
-  return /* @__PURE__ */ React.createElement("div", { style: { marginTop: 12, paddingTop: 10, borderTop: `1px solid ${T.border}` } }, /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, fontSize: 11, letterSpacing: 1, marginBottom: 8 } }, "GTT ORDERS IN KITE · ", g.updated_at || g.date), g.gtts.map((o) => {
+  if (!g || !ledger || ledger.account && ledger.account.family) return null;
+  const today = istToday();
+  const traded = new Set((ord && ord.date === today && ord.orders || []).filter((o) => o.status === "COMPLETE").map((o) => baseSym(o.symbol)));
+  const chk = gttCheck(ledger.holdings, g.gtts, (s) => {
+    var _a;
+    const v = Number((_a = livePrices[s]) != null ? _a : livePrices[`${s}-SM`]);
+    return v > 0 ? v : null;
+  }, traded);
+  const old = g.date && g.date < today;
+  if (!(g.gtts || []).length && !chk.noGtt.length) return null;
+  return /* @__PURE__ */ React.createElement("div", { style: { marginTop: 12, paddingTop: 10, borderTop: `1px solid ${T.border}` } }, /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, fontSize: 11, letterSpacing: 1, marginBottom: 8 } }, "GTT CHECK · AGAINST THE LEDGER"), chk.issues.map((x, i) => /* @__PURE__ */ React.createElement("div", { key: i, style: { fontSize: 11, color: x.sev === 2 ? T.red : T.warn, padding: "3px 0" } }, x.sev === 2 ? "⛔" : "⚠", " ", /* @__PURE__ */ React.createElement("b", { style: { fontFamily: "monospace", fontSize: 12 } }, x.sym), " ", x.text)), !chk.issues.length && chk.symbols > 0 && /* @__PURE__ */ React.createElement("div", { style: { fontSize: 11, color: T.green, padding: "3px 0" } }, "✓ Every sell GTT matches the shares held (", chk.symbols, " stock", chk.symbols > 1 ? "s" : "", ")."), chk.noGtt.length > 0 && /* @__PURE__ */ React.createElement("div", { style: { fontSize: 11, color: T.text, padding: "3px 0", lineHeight: 1.5 } }, /* @__PURE__ */ React.createElement("span", { style: { color: T.muted } }, "No sell GTT (", chk.noGtt.length, "):"), " ", /* @__PURE__ */ React.createElement("span", { style: { fontFamily: "monospace" } }, chk.noGtt.map((s) => traded.has(s) ? `${s} (traded today)` : s).join(", "))), chk.buys.length > 0 && /* @__PURE__ */ React.createElement("div", { style: { fontSize: 11, color: T.muted, padding: "3px 0" } }, "Buy GTTs waiting: ", /* @__PURE__ */ React.createElement("span", { style: { fontFamily: "monospace" } }, chk.buys.join(", "))), /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, fontSize: 10, marginTop: 4, marginBottom: 10, lineHeight: 1.5 } }, "Sell GTTs from Kite (", g.updated_at || g.date, old ? " — not refreshed yet today" : "", ") against the ledger's holdings (", ledgerRunStamp(ledger) || "—", " IST). Separate GTTs on one stock are added up on each side of the price."), (g.gtts || []).length > 0 && /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, fontSize: 11, letterSpacing: 1, marginBottom: 8 } }, "GTT ORDERS IN KITE · ", g.updated_at || g.date), (g.gtts || []).map((o) => {
     var _a;
     const p = (_a = livePrices[o.symbol]) != null ? _a : livePrices[`${o.symbol}-SM`];
     return /* @__PURE__ */ React.createElement("div", { key: o.id, style: { padding: "6px 0", borderBottom: `1px solid ${T.border}55` } }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", gap: 8 } }, /* @__PURE__ */ React.createElement("span", { style: { fontFamily: "monospace", fontWeight: 700, fontSize: 13, color: T.text } }, o.symbol), /* @__PURE__ */ React.createElement("span", { style: { color: T.muted, fontSize: 10 } }, p != null ? `now ${rs(p)}` : "")), (o.triggers || []).map((t, i) => {
       var _a2;
-      const ord = (o.orders || [])[i] || (o.orders || [])[0] || {};
+      const ord2 = (o.orders || [])[i] || (o.orders || [])[0] || {};
       const gap = p != null ? (p / t - 1) * 100 : null;
       const near = gap != null && Math.abs(gap) <= 1;
-      return /* @__PURE__ */ React.createElement("div", { key: i, style: { fontSize: 11, color: near ? T.warn : T.text, marginTop: 2 } }, "⚡ trigger ₹", fmt(t), " → ", (ord.side || "").toLowerCase(), " ", (_a2 = ord.qty) != null ? _a2 : "", ord.price ? ` @ ₹${fmt(ord.price)}` : "", gap != null ? ` · ${Math.abs(gap).toFixed(1)}% ${gap >= 0 ? "above" : "below"}` : "");
+      return /* @__PURE__ */ React.createElement("div", { key: i, style: { fontSize: 11, color: near ? T.warn : T.text, marginTop: 2 } }, "⚡ trigger ₹", fmt(t), " → ", (ord2.side || "").toLowerCase(), " ", (_a2 = ord2.qty) != null ? _a2 : "", ord2.price ? ` @ ₹${fmt(ord2.price)}` : "", gap != null ? ` · ${Math.abs(gap).toFixed(1)}% ${gap >= 0 ? "above" : "below"}` : "");
     }));
   }));
 }
