@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com; manifest-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Trade Lab · NSE Tracker</title>
 <meta name="theme-color" content="#0A0E1A" />
@@ -612,6 +613,11 @@ function evalPaper(p) {
   if (!prep) return { state: "open", note: "no daily bars yet" };
   const after = prep.bars.filter((b) => b.d > p.date);
   for (let i = 0; i < after.length && i < p.sessions; i++) {
+    // raw bars: a split or bonus shows as a one-day gap, which would book a false stop (or target) and freeze it
+    const prev = i ? after[i - 1] : prep.bars[prep.bars.length - after.length - 1];
+    const gr = prev && prev.c > 0 ? [after[i].o / prev.c, after[i].c / prev.c] : null;
+    if (gr && (Math.min(gr[0], gr[1]) < E.BREAK_LOW || Math.max(gr[0], gr[1]) > E.BREAK_HIGH))
+      return { state: "open", note: `${after[i].d}: split-like gap (split or bonus?) — not judged, check by hand`, mark: null };
     const x = E.exitOnBar(after[i], p.target, p.stop);
     if (x) return finishPaper(p, x.px, x.how, after[i].d, i + 1);
   }

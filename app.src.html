@@ -2,6 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
+<!-- Limits where this page can send data (the ledger key is saved here): only GitHub. A new data host, e.g. a
+     PRICE_PROXY_URL worker, must be added to connect-src or the browser blocks it. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com; manifest-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>NSE Squeeze Tracker</title>
 <meta name="theme-color" content="#0A0E1A" />
@@ -14,7 +17,7 @@
 <script>
 window.onerror = function(msg, src, line, col, err) {
   var root = document.getElementById("root");
-  if (root) root.innerHTML = '<div style="background:#1a0000;color:#ff6666;padding:20px;font-family:monospace;font-size:13px;white-space:pre-wrap;min-height:100vh;">⚠️ ERROR: ' + msg + '\n\nLine: ' + line + ', Col: ' + col + (err && err.stack ? '\n\n' + err.stack : '') + '</div>';
+  if (root) { var box = document.createElement("div"); box.setAttribute("style", "background:#1a0000;color:#ff6666;padding:20px;font-family:monospace;font-size:13px;white-space:pre-wrap;min-height:100vh;"); box.textContent = '⚠️ ERROR: ' + msg + '\n\nLine: ' + line + ', Col: ' + col + (err && err.stack ? '\n\n' + err.stack : ''); root.textContent = ""; root.appendChild(box); }
 };
 </script>
 <script>
@@ -359,10 +362,15 @@ const RAW_BASE    = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_R
 // instead of requiring a manual file diff to find out. This exists because
 // PWA/service-worker caching has repeatedly made "is this actually deployed
 // yet" the hardest part of diagnosing issues in this app.
-const BUILD_VERSION = "2026-12-16.2";
+const BUILD_VERSION = "2026-12-17.1";
 
 // NSE trading calendar — keep in step with scripts/market_session.py.
 // Special sessions on a weekend (Diwali Muhurat) and weekday holidays.
+// Hand copy of scripts/market_session.py (SPECIAL_SESSIONS, HOLIDAYS). scripts/build_dashboard.py refuses to build when
+// today-or-later dates differ, and the watchdog alerts on drift. Keep each list ONE object literal on ONE line: both
+// checks read it with a regular expression.
+// TODO(2027 CALENDAR INPUT NEEDED): NSE's 2027 trading holidays are NOT here yet. When they are added to
+// scripts/market_session.py, add the same dates to NSE_HOLIDAYS below in the same commit (and to agents.html).
 const NSE_SPECIAL_SESSIONS = { "2026-11-08": [14 * 60 + 20, 15 * 60 + 30, "Muhurat trading"] };
 const NSE_HOLIDAYS = { "2026-11-10": "Diwali Balipratipada", "2026-11-24": "Guru Nanak Jayanti", "2026-12-25": "Christmas" };
 function nseMarketOpenNow() {
@@ -697,7 +705,7 @@ async function fetchLivePrices() {
 // After deploying the Cloudflare Worker (see cloudflare/worker.js), paste its
 // URL here. Leave as "" to skip and fall back to Yahoo. Example:
 //   const PRICE_PROXY_URL = "https://nse-prices.yourname.workers.dev";
-const PRICE_PROXY_URL = "";  // ← PASTE YOUR CLOUDFLARE WORKER URL HERE
+const PRICE_PROXY_URL = "";  // ← PASTE YOUR CLOUDFLARE WORKER URL HERE (and add its origin to connect-src in the Content-Security-Policy meta tag at the top)
 
 // Browser-side live price fetch. Tries, in order:
 //   1. Your Cloudflare Worker proxy (reliable — Cloudflare IPs aren't blocked)
@@ -3459,6 +3467,8 @@ function CySignalsPanel({ symbol, sig, livePrice, pricesStale }) {
 // key saved on this phone only. Built by scripts/ledger.py over there.
 function lsGet(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : v; } catch { return d; } }
 function lsSet(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} }
+// Links read from ledger files open only if they are plain web addresses (a "javascript:" link would run inside this page, where the key is saved).
+const safeUrl = u => (typeof u === "string" && /^https?:\/\//i.test(u.trim()) ? u.trim() : null);
 // ── Accounts (Nov 2026): the HUF (live, via Kite) plus family accounts built
 // from their Console tradebooks, and a combined Family view. The private repo
 // holds ledger/accounts.json (id, client ID, label) and one ledger per account;
@@ -3616,7 +3626,7 @@ function AccountNote({ ledger }) {
 const rsShort = (v, sign = false) => {
   if (typeof v !== "number") return "—";
   const a = Math.abs(v), sg = v < 0 ? "-" : sign ? "+" : "";
-  const t = a >= 1e7 ? `${(a / 1e7).toFixed(2)}Cr` : a >= 1e5 ? `${(a / 1e5).toFixed(1)}L` : a >= 1e3 ? `${(a / 1e3).toFixed(0)}k` : a.toFixed(0);
+  const t = a >= 9995000 ? `${(a / 1e7).toFixed(2)}Cr` : a >= 99500 ? `${(a / 1e5).toFixed(1)}L` : a >= 999.5 ? `${(a / 1e3).toFixed(0)}k` : a.toFixed(0);   // switch unit where the smaller one would round up to it
   return `${sg}₹${t}`;
 };
 function AccountsTable({ ledger }) {
@@ -4120,7 +4130,7 @@ function AutoPortfolio({ ledger, livePrices, scanData }) {
             sub={invested ? `${pct((value / invested - 1) * 100)} on shares still held` : null} />
           <Stat label={`Booked P&L ${fy}`} value={sgnRs(booked)} color={booked >= 0 ? T.green : T.red}
             sub={`${sales.length} sales${fyDiv ? ` + dividends ${rs(fyDiv)}` : ", after charges"}${Math.abs(bookedFifo - bookedSales) >= 1 ? ` · tax (FIFO) sales ${sgnRs(bookedFifo)}` : ""}`} />
-          <Stat label={`Dividends ${fy}`} value={rs(fyR.dividends_gross || 0)} color={T.green} sub={fyR.charges ? `charges ${rs(fyR.charges)}` : null} />
+          <Stat label={`Dividends ${fy}`} value={rs(fyR.dividends_gross || 0)} color={T.green} sub={[fyR.charges ? `charges ${rs(fyR.charges)}` : null, (() => { const bb = (ledger.dividends || []).filter(d => d && d.buyback && fyOfDate(d.ex_date) === fy).reduce((a, d) => a + (d.gross || 0), 0); return bb ? `incl. buyback ${rs(bb)}, not in booked` : null; })()].filter(Boolean).join(" · ") || null} />
           <Stat label="Win rate (exits)" value={exits.length ? `${Math.round(wins.length / exits.length * 100)}%` : "—"}
             color={exits.length && wins.length / exits.length >= 0.5 ? T.green : T.warn} sub={exits.length ? `${wins.length} of ${exits.length} exits` : "no exits yet"} />
           <Stat label="Avg hold (exits)" value={avgDays != null ? `${avgDays} days` : "—"}
@@ -4415,7 +4425,11 @@ function repricePicks(P, ledger, livePrices, asofMap, today) {
     if (liveMode && p.open && p.qty_now > 0) {
       const key = lp[p.symbol] != null ? p.symbol : `${p.symbol}-SM`;
       const px = lp[key], st = String(am[key] || "");
-      if (typeof px === "number" && px > 0 && st.slice(0, 10) === today) {
+      // a split/bonus ex-date: the ledger's share count is still the old one until the evening run, so a live
+      // price beyond the split-like band (lab/engine.js BREAK_LOW/HIGH) would book a phantom loss or gain
+      const ratio = typeof px === "number" && p.price > 0 ? px / p.price : 1;
+      const gapLike = !(ratio > 0.7 && ratio < 1.45);
+      if (typeof px === "number" && px > 0 && st.slice(0, 10) === today && !gapLike) {
         const base = typeof p.value === "number" ? p.value : p.qty_now * (p.price || 0);
         const value = p.qty_now * px;
         p.ledger_price = p.price; p.ledger_pnl = p.pnl;
@@ -4427,6 +4441,7 @@ function repricePicks(P, ledger, livePrices, asofMap, today) {
         if (!out.stamp || st > out.stamp) out.stamp = st;
       } else {
         p._noLive = true;            // keeps the ledger's price; the card says so
+        if (gapLike && typeof px === "number" && px > 0 && st.slice(0, 10) === today) p._gapLike = true;
         out.missing.push(p.symbol);
       }
     }
@@ -4461,7 +4476,7 @@ function PickCard({ p, added, acct }) {
       </div>
       <div style={{ color: T.muted, fontSize: 11, marginTop: 4, lineHeight: 1.5 }}>
         {p.start}{p.end ? ` → ${p.end}` : ""} · {p.days} day{p.days === 1 ? "" : "s"}
-        {p.open && p.qty_now ? ` · ${p.qty_now} sh @ ${rs(p.price)}${p._live ? ` live ${p._live.slice(11, 16)}` : p._noLive ? ` (ledger price${p.price_date ? ` of ${p.price_date}` : ""}, no live price)` : ""}` : ""}
+        {p.open && p.qty_now ? ` · ${p.qty_now} sh @ ${rs(p.price)}${p._live ? ` live ${p._live.slice(11, 16)}` : p._gapLike ? ` (ledger price${p.price_date ? ` of ${p.price_date}` : ""}: today's price is far from it, split or bonus? re-priced after the evening ledger run)` : p._noLive ? ` (ledger price${p.price_date ? ` of ${p.price_date}` : ""}, no live price)` : ""}` : ""}
         {s && s.list === "cycles" ? <><br />Cycles: {s.grade ? `${s.grade.toLowerCase()} pattern · ` : ""}buy month {CY_MONTHS[(s.buy_month || 1) - 1]}{s.hold_months ? `, hold ~${s.hold_months} mo` : ""}{s.entry_price ? ` · usual low ${rs(s.entry_price)}` : ""}{p.first_buy_price ? ` · your first buy ${rs(p.first_buy_price)}` : ""}{s.in_window === false ? " · bought outside the buy window" : ""}</>
          : s ? <><br />On the {LIST_NAME[s.list] || s.list} {s.seen}{s.entry_price ? ` · dashboard entry ${rs(s.entry_price)}` : ""}{p.first_buy_price ? ` · your first buy ${rs(p.first_buy_price)}` : ""}</>
            : <><br />{p.note || "added by you"}{p.first_buy_price ? ` · first buy ${rs(p.first_buy_price)}` : ""}</>}
@@ -4940,8 +4955,8 @@ function OfferTerms({ i, today, px, compact }) {
         </div>
       )}
       <div style={{ display: "flex", gap: 14, flexWrap: "wrap", paddingTop: 6, borderTop: `1px solid ${T.border}` }}>
-        {o.url && <a href={o.url} target="_blank" rel="noopener noreferrer" style={link}>Offer details ↗</a>}
-        {o.letter_of_offer && <a href={o.letter_of_offer} target="_blank" rel="noopener noreferrer" style={link}>Letter of offer (PDF) ↗</a>}
+        {safeUrl(o.url) && <a href={safeUrl(o.url)} target="_blank" rel="noopener noreferrer" style={link}>Offer details ↗</a>}
+        {safeUrl(o.letter_of_offer) && <a href={safeUrl(o.letter_of_offer)} target="_blank" rel="noopener noreferrer" style={link}>Letter of offer (PDF) ↗</a>}
         <span style={{ color: T.muted, fontSize: 10, marginLeft: "auto" }}>terms from {o.source}{o.fetched_at ? `, ${o.fetched_at.slice(0, 10)}` : ""}</span>
       </div>
     </div>
@@ -5197,20 +5212,44 @@ function TaxCard({ data, H, fy }) {
   const [open, setOpen] = useState(false);
   const fyR = (data.realized_by_fy || {})[fy] || {};
   const st = fyR.stcg || 0, lt = fyR.ltcg || 0;
-  const tax = cgTax(st, lt);
+  // Family view (review R11-1 / R12-1): tax is filed per person, so the estimate is the sum of each account's own
+  // tax (one exemption each, no set-off between people). That needs accounts[].fy_realized for this year from
+  // family_ledger.py; until every account carries it, a one-line note is shown instead of a pooled figure.
+  const isFam = !!(data.account && data.account.family);
+  const accts = isFam && Array.isArray(data.accounts) ? data.accounts.filter(a => a && a.short) : [];
+  // every listed account must be usable and its figures numbers: a partial or unreadable sum would understate the tax
+  const fam = isFam && accts.length > 0 && accts.length === data.accounts.length && accts.every(a => a.fy === fy && a.fy_realized && typeof a.fy_realized === "object" && !Array.isArray(a.fy_realized)
+    && ["stcg", "ltcg"].every(k => a.fy_realized[k] == null || (typeof a.fy_realized[k] === "number" && isFinite(a.fy_realized[k]))));
+  if (isFam && !fam) return <div style={{ color: T.muted, fontSize: 11, marginBottom: 12, lineHeight: 1.5 }}>🧾 Tax is filed per person, so there is no family tax estimate{accts.length && accts.every(a => a.fy_realized) ? ` for ${fy}` : ""}: open each account for its own.</div>;
+  const per = {};
+  accts.forEach(a => { const r = a.fy_realized; per[a.short] = { st: +r.stcg || 0, lt: +r.ltcg || 0, uSt: 0, uLt: 0 }; });
+  const sumPer = f => Object.values(per).reduce((s, p) => s + f(p), 0);
+  const tax = fam ? sumPer(p => cgTax(p.st, p.lt)) : cgTax(st, lt);
   const today = istToday();
   let uSt = 0, uLt = 0;
   const losers = [];
   H.forEach(h => {
     if (h.px == null) return;
-    let a = 0, b = 0;
+    let a = 0, b = 0; const pa = {};
     (h.lots || []).forEach(l => {
+      if (!l || typeof l !== "object") return;
       const g = (h.px - l.cost_ps) * l.qty;
+      if (!isFinite(g)) return;
       if (today > l.long_term_from) b += g; else a += g;
+      if (fam) { const k = l.acct || ((h.accounts || [])[0] || {}).acct, x = pa[k] = pa[k] || [0, 0]; x[today > l.long_term_from ? 1 : 0] += g; }
     });
+    if (fam) {   // each person's own lots: a loss in one account can't shelter another person's gain
+      Object.entries(pa).forEach(([k, x]) => {
+        const p = per[k]; if (!p) return;
+        p.uSt += Math.min(x[0], 0); p.uLt += Math.min(x[1], 0);
+        if (x[0] + x[1] < -1) losers.push({ sym: `${h.symbol} (${k})`, loss: Math.min(x[0], 0) + Math.min(x[1], 0), st: x[0] < 0 });
+      });
+      return;
+    }
     uSt += Math.min(a, 0); uLt += Math.min(b, 0);
     if (a + b < -1) losers.push({ sym: h.symbol, loss: Math.min(a, 0) + Math.min(b, 0), st: a < 0 });
   });
+  if (fam) { uSt = sumPer(p => p.uSt); uLt = sumPer(p => p.uLt); }
   losers.sort((x, y) => x.loss - y.loss);
   // lots in profit that turn long-term soon: selling first means 20% instead of 12.5%
   const soon = [];
@@ -5218,12 +5257,13 @@ function TaxCard({ data, H, fy }) {
   H.forEach(h => {
     if (h.px == null) return;
     (h.lots || []).forEach(l => {
+      if (!l || typeof l !== "object") return;
       const g = (h.px - l.cost_ps) * l.qty;
       if (l.long_term_from >= today && l.long_term_from <= in60 && g > 0) soon.push({ sym: h.symbol, on: ltFirstDay(l.long_term_from), g });
     });
   });
   soon.sort((a, b) => a.on.localeCompare(b.on));
-  const after = cgTax(st + uSt, lt + uLt);
+  const after = fam ? sumPer(p => cgTax(p.st + p.uSt, p.lt + p.uLt)) : cgTax(st + uSt, lt + uLt);
   const saving = Math.max(0, tax - after);
   const divs = (data.dividends || []).filter(d => fyOfDate(d.ex_date) === fy);
   const tds = divs.reduce((a, d) => a + (d.tds || 0), 0);
@@ -5239,19 +5279,23 @@ function TaxCard({ data, H, fy }) {
   return (
     <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 12, padding: 16, marginBottom: 12 }}>
       <div onClick={() => setOpen(v => !v)} style={{ display: "flex", justifyContent: "space-between", cursor: "pointer" }}>
-        <span style={{ color: T.muted, fontSize: 11, letterSpacing: 1 }}>🧾 TAX ESTIMATE · {fy} SO FAR</span>
+        <span style={{ color: T.muted, fontSize: 11, letterSpacing: 1 }}>🧾 TAX ESTIMATE · {fy} SO FAR{fam ? " · EACH PERSON'S OWN TAX, ADDED UP" : ""}</span>
         <span style={{ color: T.warn, fontWeight: 800, fontSize: 13 }}>{rs(tax)} {open ? "▲" : "▼"}</span>
       </div>
       {saving > 1 && (
         <div style={{ color: T.accent, fontSize: 11, marginTop: 6, lineHeight: 1.5 }}>
-          Booking your unrealised losses ({sgnRs(uSt + uLt)}) before 31 March would lower this by about {rs(saving)}.
+          Booking your unrealised losses ({sgnRs(uSt + uLt)}) before 31 March would lower this by about {rs(saving)}{fam ? " (each person's losses against that person's own gains)" : ""}.
         </div>
       )}
       {open && (
         <div style={{ marginTop: 8 }}>
+          {fam ? accts.map(a => { const p = per[a.short]; return (
+            <React.Fragment key={a.short}>{row(a.short, p.st + p.lt, cgTax(p.st, p.lt), `short-term ${sgnRs(p.st)} · long-term ${sgnRs(p.lt)} · 20% / 12.5% above this person's own ₹1.25 lakh`)}</React.Fragment>
+          ); }) : <>
           {row("Short-term gains", st, 0.20 * Math.max(st < 0 ? 0 : st, 0), "listed shares, 20%")}
           {row("Long-term gains", lt, 0.125 * Math.max(lt + Math.min(st, 0) - LTCG_EXEMPT, 0), `12.5% above ₹1.25 lakh${lt + Math.min(st, 0) > LTCG_EXEMPT ? " (exemption used up)" : ""}`)}
-          {row("Intraday", fyR.intraday || 0, null, "speculative business income — taxed at the HUF's slab rate")}
+          </>}
+          {row("Intraday", fyR.intraday || 0, null, `speculative business income — taxed at ${fam ? "each person's" : data.account && data.account.id && data.account.id !== "huf" ? `${acctShort(data.account.id)}'s` : "the HUF's"} slab rate`)}
           {row("Dividends", fyR.dividends_gross || 0, null, `taxed at the slab rate · TDS deducted ≈ ${rs(tds)} (check it against your AIS / 26AS)`)}
           {losers.length > 0 && (
             <div style={{ fontSize: 11, color: T.muted, marginTop: 8, lineHeight: 1.6 }}>
@@ -5310,7 +5354,7 @@ function LedgerPanel({ livePrices }) {
           <b style={{ color: T.text }}> nse-tracker-secrets</b> repo. To show them here, paste a <b style={{ color: T.text }}>read-only</b> GitHub key
           (fine-grained token → only that repo → Contents: Read-only). It's stored on this phone only.
         </div>
-        <input value={draft} onChange={e => setDraft(e.target.value.trim())} placeholder="github_pat_…"
+        <input value={draft} onChange={e => setDraft(e.target.value.trim())} placeholder="github_pat_…" type="password" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false}
           style={{ width: "100%", background: T.bg, border: `1px solid ${T.border}`, borderRadius: 8, padding: "10px 12px", color: T.text, fontSize: 13, marginBottom: 8 }} />
         <input value={repo} onChange={e => setRepo(e.target.value.trim())}
           style={{ width: "100%", background: T.bg, border: `1px solid ${T.border}`, borderRadius: 8, padding: "8px 12px", color: T.muted, fontSize: 12, marginBottom: 10 }} />
@@ -5333,7 +5377,7 @@ function LedgerPanel({ livePrices }) {
   const taxInv = priced.reduce((s, h) => s + h.tax_cost_total, 0);
   const fyR = (data?.realized_by_fy || {})[fy] || {};
   const today = istToday();
-  const nextLT = h => (h.lots || []).filter(l => l.long_term_from >= today).map(l => ltFirstDay(l.long_term_from)).sort()[0];
+  const nextLT = h => (h.lots || []).filter(l => l && l.long_term_from >= today).map(l => ltFirstDay(l.long_term_from)).sort()[0];
   const stale = data && data.sources?.holdings_snapshot && data.sources.holdings_snapshot < today;
   const isSession = k => { const wd = new Date(k + "T00:00:00Z").getUTCDay(); return !!NSE_SPECIAL_SESSIONS[k] || (wd !== 0 && wd !== 6 && !NSE_HOLIDAYS[k]); };
   const liveAcct = !(data && data.account && data.account.live === false);
@@ -5367,7 +5411,7 @@ function LedgerPanel({ livePrices }) {
                 <Stat label="LTCG" value={sgnRs(fyR.ltcg || 0)} color={(fyR.ltcg || 0) >= 0 ? T.green : T.red} />
                 <Stat label="Intraday" value={sgnRs(fyR.intraday || 0)} color={(fyR.intraday || 0) >= 0 ? T.green : T.red} />
                 <Stat label="Dividends" value={rs(fyR.dividends_gross || 0)} color={T.green}
-                  sub={(() => { const bb = (data.dividends || []).filter(d => d.buyback && fyOfDate(d.ex_date) === fy).reduce((a, d) => a + d.gross, 0); return bb ? `incl. buyback ${rs(bb)}` : null; })()} />
+                  sub={(() => { const bb = (data.dividends || []).filter(d => d.buyback && fyOfDate(d.ex_date) === fy).reduce((a, d) => a + (d.gross || 0), 0); return bb ? `incl. buyback ${rs(bb)}` : null; })()} />
                 <Stat label="Charges" value={rs(fyR.charges || 0)} color={T.red} />
                 <Stat label="of which STT" value={rs(fyR.stt || 0)} />
               </div>
@@ -5396,7 +5440,7 @@ function LedgerPanel({ livePrices }) {
           </div>
           <BookedCard rows={data.booked_by_fy} />
           <ReturnsCard r={data.returns} />
-          {!(data.account && data.account.family) && <TaxCard data={data} H={H} fy={fy} />}
+          <TaxCard data={data} H={H} fy={fy} />
 
           {(data.warnings || []).length > 0 && (
             <div style={{ background: T.warnDim, border: `1px solid ${T.warn}55`, borderRadius: 10, padding: 12, marginBottom: 12 }}>
@@ -5450,10 +5494,10 @@ function LedgerPanel({ livePrices }) {
                 ); })()}
                 <div style={{ color: T.muted, fontSize: 10, marginTop: 6, lineHeight: 1.5 }}>
                   {h.dividends_gross > 0 && <>After ₹{Math.round(h.dividends_gross).toLocaleString("en-IN")} dividends, break-even is {rs(h.breakeven_after_div)}. </>}
-                  {h.original_cost != null && Math.abs(h.original_cost - h.tax_cost) > Math.max(0.5, 0.003 * h.tax_cost) && <>Tax cost is lower/higher than the original price because of tax-harvest sales. </>}
+                  {h.original_cost != null && Math.abs(h.original_cost - h.tax_cost) > Math.max(0.5, 0.003 * h.tax_cost) && <>Tax cost is {h.tax_cost < h.original_cost ? "lower" : "higher"} than the original price because of tax-harvest sales. </>}
                   {h.original_cost != null && Math.abs((h.round_cost ?? h.effective_cost) - h.original_cost) > Math.max(0.5, 0.003 * h.original_cost) && <>Effective cost folds in {(h.round_cost ?? h.effective_cost) < h.original_cost ? "profits" : "losses"} from partial sales, intraday trades and charges. </>}
                   {h.earlier_loss_in_cost > 0
-                    ? <>Effective cost includes {rs(h.earlier_loss_in_cost)} lost in earlier, closed-out rounds — it's what this stock still has to make back (this round alone: {rs(h.round_cost)}). </>
+                    ? <>Effective cost includes {rs(h.earlier_loss_in_cost)} lost in earlier, closed-out rounds — it's what this stock still has to make back (this round alone: {rs(h.round_cost)} a share). </>
                     : h.rounds > 1 && h.earlier_rounds_pnl ? <>Earlier, closed-out rounds made {sgnRs(h.earlier_rounds_pnl)} — kept out of the break-even, which counts only this round. </> : null}
                   {lt && <>Next lot turns long-term on {lt}. </>}
                   Charges paid {rs(h.charges)}.
@@ -5495,7 +5539,7 @@ function LedgerPanel({ livePrices }) {
                 return (
                   <>
                     {shown.map(f => {
-                      const g = groups[f], tot = g.reduce((a, d) => a + d.gross, 0), tds = g.reduce((a, d) => a + (d.tds || 0), 0);
+                      const g = groups[f], tot = g.reduce((a, d) => a + (d.gross || 0), 0), tds = g.reduce((a, d) => a + (d.tds || 0), 0);
                       return (
                         <div key={f} style={{ marginBottom: 6 }}>
                           <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: T.muted, padding: "4px 0", borderTop: `1px solid ${T.border}` }}>

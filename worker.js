@@ -26,7 +26,27 @@
  *   &extra=1        also return series, volume (TTL_TRD_QNTY) and turnover_lacs per
  *                   bar — on by default when SM or ST is requested, since an SME
  *                   price means little without its volume.
+ *
+ * Per-day status on /backtest and /indices (16 Dec 2026). A day whose NSE file could not be
+ * read used to be counted in trading_days_failed and nothing else, so a caller could not tell
+ * which days to ask for again. The answer now also carries
+ *   days:        { "2026-12-14": "ok", "2026-12-15": "http_503", "2026-12-16": "no_file", ... }
+ *                one entry per weekday of the range. "ok" = read and merged; "no_file" = NSE has
+ *                no file for that date (holiday, or not published yet); "wrong_date" = the file
+ *                NSE sent belongs to another session; anything else (http_NNN, timeout,
+ *                fetch_error, bad_file, not_tried) is worth asking for again later.
+ *   days_failed: the dates worth asking for again.
+ *   worker_version
+ * A slow or failed read is tried again once or twice here (short pause; never after 401/403/404),
+ * within a budget of 45 reads and 55 seconds per request; days beyond the budget come back as
+ * "not_tried". The old fields are unchanged.
  */
+
+const WORKER_VERSION = "2026-12-16.1";
+const READ_TIMEOUT_MS = 15000;
+const READ_BUDGET = 45;         // Cloudflare's free plan allows 50 outgoing requests per call
+const TIME_BUDGET_MS = 55000;   // callers wait 90 s
+const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
 
 const ARCH = "https://nsearchives.nseindia.com";
 const CORS = {
@@ -58,13 +78,65 @@ async function fetchSecBhav(date) {
   } catch { return null; }
 }
 
+// Read one archive file for a date range request. Returns { text, status }: status "ok" with the text,
+// or why not. Tried again (after 0.6 s, then 1.5 s) only when the failure looks passing: a timeout, a
+// network error, HTTP 429 or 5xx, or a body that is not the expected file. Never after 404 (no file for
+// that date) or 401/403 (NSE said no: the caller may ask again later, this request does not insist).
+async function readArchive(url, looksRight, budget) {
+  let status = "not_tried";
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (budget.reads <= 0 || Date.now() > budget.deadline) return { text: null, status };
+    if (attempt) await sleep(attempt === 1 ? 600 : 1500);
+    budget.reads--;
+    try {
+      const signal = (typeof AbortSignal !== "undefined" && AbortSignal.timeout) ? AbortSignal.timeout(READ_TIMEOUT_MS) : undefined;
+      const r = await fetch(url, { headers: H, signal });
+      if (r.status === 404) return { text: null, status: "no_file" };
+      if (!r.ok) {
+        status = `http_${r.status}`;
+        if (r.status === 429 || r.status >= 500) continue;
+        return { text: null, status };
+      }
+      const t = await r.text();
+      if (t && looksRight(t)) return { text: t, status: "ok" };
+      status = "bad_file";
+    } catch (e) {
+      status = (e && (e.name === "TimeoutError" || e.name === "AbortError")) ? "timeout" : "fetch_error";
+    }
+  }
+  return { text: null, status };
+}
+
+function dayReport(days) {
+  const settled = new Set(["ok", "no_file", "wrong_date"]);
+  return {
+    worker_version: WORKER_VERSION,
+    days,
+    days_failed: Object.keys(days).filter((d) => !settled.has(days[d])).sort(),
+  };
+}
+
 const DEFAULT_SERIES = new Set(["EQ"]);
 
-function parseSecCSV(text, wanted, seriesSet, extra) {
+// DATE1 of the file ("04-Dec-2026") as YYYY-MM-DD; null if absent or in an unknown format (then not checked).
+function fileDate(lines, i) {
+  if (i < 0 || lines.length < 2) return null;
+  const v = ((lines[1].split(",")[i]) || "").trim();
+  const M = { JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6, JUL: 7, AUG: 8, SEP: 9, OCT: 10, NOV: 11, DEC: 12 };
+  let m = /^(\d{1,2})-([A-Za-z]{3})-(\d{4})$/.exec(v);
+  if (m && M[m[2].toUpperCase()]) return `${m[3]}-${String(M[m[2].toUpperCase()]).padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+  m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+  return m ? v : null;
+}
+
+function parseSecCSV(text, wanted, seriesSet, extra, expectIso) {
   const accept = seriesSet || DEFAULT_SERIES;
   const lines = text.split("\n");
   const header = lines[0].split(",").map(h => h.trim());
   const idx = (name) => header.indexOf(name);
+  // NSE can serve another session's file for a holiday or a not-yet-published day: refuse it (review R02)
+  const fd = expectIso ? fileDate(lines, idx("DATE1")) : null;
+  if (fd && fd !== expectIso) return null;
   const symI = idx("SYMBOL"), serI = idx("SERIES");
   const openI = idx("OPEN_PRICE"), highI = idx("HIGH_PRICE"), lowI = idx("LOW_PRICE");
   const closeI = idx("CLOSE_PRICE"), lastI = idx("LAST_PRICE");
@@ -326,14 +398,18 @@ export default {
 
       const dailyValues = {}; // { indexName: [{date, open, high, low, close}, ...] }
       let daysFetched = 0, daysFailed = 0;
+      const days = {}, budget = { reads: READ_BUDGET, deadline: Date.now() + TIME_BUDGET_MS };
       for (let d = 0; d <= calendarDays; d++) {
         const date = new Date(startDate.getTime() + d * 86400000);
         if (date.getDay() === 0 || date.getDay() === 6) continue;
-        const text = await fetchIndexBhav(date);
+        const dateStr = date.toISOString().slice(0, 10);
+        const got = await readArchive(`${ARCH}/content/indices/ind_close_all_${ddmmyyyy(date)}.csv`,
+                                      (t) => t.length >= 50, budget);
+        days[dateStr] = got.status;
+        const text = got.text;
         if (!text) { daysFailed++; continue; }
         daysFetched++;
         const dayData = parseIndexCSV(text, wanted);
-        const dateStr = date.toISOString().slice(0, 10);
         for (const [name, bar] of Object.entries(dayData)) {
           if (!dailyValues[name]) dailyValues[name] = [];
           dailyValues[name].push({ date: dateStr, ...bar });
@@ -343,6 +419,7 @@ export default {
         exchange: "NSE", source: "nsearchives.nseindia.com (indices bhavcopy)",
         chunk_start: startParam, chunk_end: endParam,
         trading_days_fetched: daysFetched, trading_days_failed: daysFailed,
+        ...dayReport(days),
         indices: dailyValues,
       }), { headers: { ...CORS, "Content-Type": "application/json" } });
     }
@@ -366,14 +443,18 @@ export default {
       const ser = seriesFromQuery(url), extra = extraFromQuery(url, ser);
       const ohlc = {}; // { SYMBOL: [{date, open, high, low, close}, ...] }
       let daysFetched = 0, daysFailed = 0;
+      const days = {}, budget = { reads: READ_BUDGET, deadline: Date.now() + TIME_BUDGET_MS };
       for (let d = 0; d <= calendarDays; d++) {
         const date = new Date(startDate.getTime() + d * 86400000);
         if (date.getDay() === 0 || date.getDay() === 6) continue;
-        const text = await fetchSecBhav(date);
-        if (!text) { daysFailed++; continue; }
-        daysFetched++;
-        const dayData = parseSecCSV(text, wanted, ser, extra);
         const dateStr = date.toISOString().slice(0, 10);
+        const got = await readArchive(`${ARCH}/products/content/sec_bhavdata_full_${ddmmyyyy(date)}.csv`,
+                                      (t) => t.includes("LAST_PRICE"), budget);
+        days[dateStr] = got.status;
+        const dayData = got.text ? parseSecCSV(got.text, wanted, ser, extra, dateStr) : null;
+        if (got.text && !dayData) days[dateStr] = "wrong_date";
+        if (!dayData) { daysFailed++; continue; }
+        daysFetched++;
         for (const [sym, bar] of Object.entries(dayData)) {
           if (!ohlc[sym]) ohlc[sym] = [];
           ohlc[sym].push({ date: dateStr, ...bar });
@@ -382,6 +463,7 @@ export default {
       return new Response(JSON.stringify({
         chunk_start: startParam, chunk_end: endParam,
         trading_days_fetched: daysFetched, trading_days_failed: daysFailed,
+        ...dayReport(days),
         ohlc,
       }), { headers: { ...CORS, "Content-Type": "application/json" } });
     }

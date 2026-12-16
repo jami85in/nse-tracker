@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com; manifest-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Agents · NSE Tracker</title>
 <meta name="theme-color" content="#0A0E1A" />
@@ -132,7 +133,8 @@ const PAT = lsGet("ledger_pat", "");
 const PRIV = lsGet("ledger_repo", "jami85in/nse-tracker-secrets");
 const PROJECT_URL = "https://claude.ai/project/019e24b8-6ea8-76c1-a35d-0f1aad75cc54";
 const IST = 19800000, H = 3600e3, MIN = 60e3;
-// NSE calendar: keep in step with scripts/market_session.py
+// NSE calendar: keep in step with scripts/market_session.py (the watchdog alerts when future dates differ)
+// TODO(2027 CALENDAR INPUT NEEDED): NSE's 2027 trading holidays are NOT here yet; add them with market_session.py.
 const HOLIDAYS = new Set(["2026-11-10", "2026-11-24", "2026-12-25"]);
 const SPECIAL = { "2026-11-08": [14 * 60 + 20, 15 * 60 + 30] };   // date: [open, close] minutes IST
 
