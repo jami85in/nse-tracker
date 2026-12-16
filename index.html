@@ -3,6 +3,9 @@
 <head>
 <!-- built from app.src.html by scripts/build_dashboard.py — edit that file, not this one -->
 <meta charset="UTF-8" />
+<!-- Limits where this page can send data (the ledger key is saved here): only GitHub. A new data host, e.g. a
+     PRICE_PROXY_URL worker, must be added to connect-src or the browser blocks it. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com; manifest-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>NSE Squeeze Tracker</title>
 <meta name="theme-color" content="#0A0E1A" />
@@ -15,7 +18,7 @@
 <script>
 window.onerror = function(msg, src, line, col, err) {
   var root = document.getElementById("root");
-  if (root) root.innerHTML = '<div style="background:#1a0000;color:#ff6666;padding:20px;font-family:monospace;font-size:13px;white-space:pre-wrap;min-height:100vh;">⚠️ ERROR: ' + msg + '\n\nLine: ' + line + ', Col: ' + col + (err && err.stack ? '\n\n' + err.stack : '') + '</div>';
+  if (root) { var box = document.createElement("div"); box.setAttribute("style", "background:#1a0000;color:#ff6666;padding:20px;font-family:monospace;font-size:13px;white-space:pre-wrap;min-height:100vh;"); box.textContent = '⚠️ ERROR: ' + msg + '\n\nLine: ' + line + ', Col: ' + col + (err && err.stack ? '\n\n' + err.stack : ''); root.textContent = ""; root.appendChild(box); }
 };
 </script>
 <script>
@@ -352,7 +355,7 @@ const GITHUB_USER = "jami85in";
 const GITHUB_REPO = "nse-tracker";
 const GITHUB_API = `https://api.github.com/repos/${GITHUB_USER}/${GITHUB_REPO}/contents/data`;
 const RAW_BASE = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_REPO}/main/data`;
-const BUILD_VERSION = "2026-12-16.2";
+const BUILD_VERSION = "2026-12-17.1";
 const NSE_SPECIAL_SESSIONS = { "2026-11-08": [14 * 60 + 20, 15 * 60 + 30, "Muhurat trading"] };
 const NSE_HOLIDAYS = { "2026-11-10": "Diwali Balipratipada", "2026-11-24": "Guru Nanak Jayanti", "2026-12-25": "Christmas" };
 function nseMarketOpenNow() {
@@ -2162,6 +2165,7 @@ function lsSet(k, v) {
   } catch (e) {
   }
 }
+const safeUrl = (u) => typeof u === "string" && /^https?:\/\//i.test(u.trim()) ? u.trim() : null;
 const LEDGER_PATH = "ledger/portfolio_ledger.json";
 const ledgerPathFor = (id) => id === "family" ? "ledger/family_ledger.json" : !id || id === "huf" ? LEDGER_PATH : `ledger/accounts/${id}/portfolio_ledger.json`;
 let _acct = lsGet("ledger_acct", "huf") || "huf";
@@ -2341,7 +2345,7 @@ function AccountNote({ ledger }) {
 const rsShort = (v, sign = false) => {
   if (typeof v !== "number") return "—";
   const a = Math.abs(v), sg = v < 0 ? "-" : sign ? "+" : "";
-  const t = a >= 1e7 ? `${(a / 1e7).toFixed(2)}Cr` : a >= 1e5 ? `${(a / 1e5).toFixed(1)}L` : a >= 1e3 ? `${(a / 1e3).toFixed(0)}k` : a.toFixed(0);
+  const t = a >= 9995e3 ? `${(a / 1e7).toFixed(2)}Cr` : a >= 99500 ? `${(a / 1e5).toFixed(1)}L` : a >= 999.5 ? `${(a / 1e3).toFixed(0)}k` : a.toFixed(0);
   return `${sg}₹${t}`;
 };
 function AccountsTable({ ledger }) {
@@ -2723,7 +2727,10 @@ function AutoPortfolio({ ledger, livePrices, scanData }) {
       color: booked >= 0 ? T.green : T.red,
       sub: `${sales.length} sales${fyDiv ? ` + dividends ${rs(fyDiv)}` : ", after charges"}${Math.abs(bookedFifo - bookedSales) >= 1 ? ` · tax (FIFO) sales ${sgnRs(bookedFifo)}` : ""}`
     }
-  ), /* @__PURE__ */ React.createElement(Stat, { label: `Dividends ${fy}`, value: rs(fyR.dividends_gross || 0), color: T.green, sub: fyR.charges ? `charges ${rs(fyR.charges)}` : null }), /* @__PURE__ */ React.createElement(
+  ), /* @__PURE__ */ React.createElement(Stat, { label: `Dividends ${fy}`, value: rs(fyR.dividends_gross || 0), color: T.green, sub: [fyR.charges ? `charges ${rs(fyR.charges)}` : null, (() => {
+    const bb = (ledger.dividends || []).filter((d) => d && d.buyback && fyOfDate(d.ex_date) === fy).reduce((a, d) => a + (d.gross || 0), 0);
+    return bb ? `incl. buyback ${rs(bb)}, not in booked` : null;
+  })()].filter(Boolean).join(" · ") || null }), /* @__PURE__ */ React.createElement(
     Stat,
     {
       label: "Win rate (exits)",
@@ -2913,7 +2920,9 @@ function repricePicks(P, ledger, livePrices, asofMap, today) {
     if (liveMode && p.open && p.qty_now > 0) {
       const key = lp[p.symbol] != null ? p.symbol : `${p.symbol}-SM`;
       const px = lp[key], st = String(am[key] || "");
-      if (typeof px === "number" && px > 0 && st.slice(0, 10) === today) {
+      const ratio = typeof px === "number" && p.price > 0 ? px / p.price : 1;
+      const gapLike = !(ratio > 0.7 && ratio < 1.45);
+      if (typeof px === "number" && px > 0 && st.slice(0, 10) === today && !gapLike) {
         const base = typeof p.value === "number" ? p.value : p.qty_now * (p.price || 0);
         const value = p.qty_now * px;
         p.ledger_price = p.price;
@@ -2928,6 +2937,7 @@ function repricePicks(P, ledger, livePrices, asofMap, today) {
         if (!out.stamp || st > out.stamp) out.stamp = st;
       } else {
         p._noLive = true;
+        if (gapLike && typeof px === "number" && px > 0 && st.slice(0, 10) === today) p._gapLike = true;
         out.missing.push(p.symbol);
       }
     }
@@ -2949,7 +2959,7 @@ function PickCard({ p, added, acct }) {
   const src = PICK_SRC[p.source] || PICK_SRC.signal;
   const edge = p.nifty_pnl != null ? p.pnl - p.nifty_pnl : null;
   const s = p.signal;
-  return /* @__PURE__ */ React.createElement("div", { style: { background: T.card, border: `1px solid ${T.border}`, borderLeft: `3px solid ${p.pnl >= 0 ? T.green : T.red}`, borderRadius: 10, padding: 12, marginBottom: 8 } }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 } }, /* @__PURE__ */ React.createElement("div", { style: { minWidth: 0 } }, /* @__PURE__ */ React.createElement("span", { style: { fontFamily: "monospace", fontWeight: 800, fontSize: 14, color: T.text } }, p.symbol), /* @__PURE__ */ React.createElement("span", { style: { marginLeft: 8, fontSize: 10, fontWeight: 700, color: src.color, border: `1px solid ${src.color}66`, borderRadius: 10, padding: "1px 7px", whiteSpace: "nowrap" } }, src.label, added && p.source !== "manual" ? " · ✋ added" : ""), acct && /* @__PURE__ */ React.createElement("span", { style: { marginLeft: 6, fontSize: 10, fontWeight: 700, color: T.text, border: `1px solid ${T.border}`, borderRadius: 10, padding: "1px 7px", whiteSpace: "nowrap" } }, acct)), /* @__PURE__ */ React.createElement("span", { style: { fontSize: 10, color: p.open ? T.green : T.muted, fontWeight: 700, whiteSpace: "nowrap" } }, p.open ? "● OPEN" : "CLOSED")), /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, fontSize: 11, marginTop: 4, lineHeight: 1.5 } }, p.start, p.end ? ` → ${p.end}` : "", " · ", p.days, " day", p.days === 1 ? "" : "s", p.open && p.qty_now ? ` · ${p.qty_now} sh @ ${rs(p.price)}${p._live ? ` live ${p._live.slice(11, 16)}` : p._noLive ? ` (ledger price${p.price_date ? ` of ${p.price_date}` : ""}, no live price)` : ""}` : "", s && s.list === "cycles" ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("br", null), "Cycles: ", s.grade ? `${s.grade.toLowerCase()} pattern · ` : "", "buy month ", CY_MONTHS[(s.buy_month || 1) - 1], s.hold_months ? `, hold ~${s.hold_months} mo` : "", s.entry_price ? ` · usual low ${rs(s.entry_price)}` : "", p.first_buy_price ? ` · your first buy ${rs(p.first_buy_price)}` : "", s.in_window === false ? " · bought outside the buy window" : "") : s ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("br", null), "On the ", LIST_NAME[s.list] || s.list, " ", s.seen, s.entry_price ? ` · dashboard entry ${rs(s.entry_price)}` : "", p.first_buy_price ? ` · your first buy ${rs(p.first_buy_price)}` : "") : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("br", null), p.note || "added by you", p.first_buy_price ? ` · first buy ${rs(p.first_buy_price)}` : "")), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6, marginTop: 8 } }, /* @__PURE__ */ React.createElement(Stat, { label: "Your P&L", value: `${sgnRs(p.pnl)}`, color: p.pnl >= 0 ? T.green : T.red, sub: pcTxt(p.pnl_pct) }), /* @__PURE__ */ React.createElement(Stat, { label: "Nifty, same ₹", value: p.nifty_pnl != null ? sgnRs(p.nifty_pnl) : "—", color: p.nifty_pnl == null ? T.muted : p.nifty_pnl >= 0 ? T.green : T.red, sub: pcTxt(p.nifty_pnl_pct) }), /* @__PURE__ */ React.createElement(Stat, { label: "vs Nifty", value: edge != null ? sgnRs(edge) : "—", color: edge == null ? T.muted : edge >= 0 ? T.green : T.red, sub: `on ${rs(p.capital)}` })), p.dividends > 0 && /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, fontSize: 10, marginTop: 4 } }, "Includes ", rs(p.dividends), " dividends (before TDS)."));
+  return /* @__PURE__ */ React.createElement("div", { style: { background: T.card, border: `1px solid ${T.border}`, borderLeft: `3px solid ${p.pnl >= 0 ? T.green : T.red}`, borderRadius: 10, padding: 12, marginBottom: 8 } }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 } }, /* @__PURE__ */ React.createElement("div", { style: { minWidth: 0 } }, /* @__PURE__ */ React.createElement("span", { style: { fontFamily: "monospace", fontWeight: 800, fontSize: 14, color: T.text } }, p.symbol), /* @__PURE__ */ React.createElement("span", { style: { marginLeft: 8, fontSize: 10, fontWeight: 700, color: src.color, border: `1px solid ${src.color}66`, borderRadius: 10, padding: "1px 7px", whiteSpace: "nowrap" } }, src.label, added && p.source !== "manual" ? " · ✋ added" : ""), acct && /* @__PURE__ */ React.createElement("span", { style: { marginLeft: 6, fontSize: 10, fontWeight: 700, color: T.text, border: `1px solid ${T.border}`, borderRadius: 10, padding: "1px 7px", whiteSpace: "nowrap" } }, acct)), /* @__PURE__ */ React.createElement("span", { style: { fontSize: 10, color: p.open ? T.green : T.muted, fontWeight: 700, whiteSpace: "nowrap" } }, p.open ? "● OPEN" : "CLOSED")), /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, fontSize: 11, marginTop: 4, lineHeight: 1.5 } }, p.start, p.end ? ` → ${p.end}` : "", " · ", p.days, " day", p.days === 1 ? "" : "s", p.open && p.qty_now ? ` · ${p.qty_now} sh @ ${rs(p.price)}${p._live ? ` live ${p._live.slice(11, 16)}` : p._gapLike ? ` (ledger price${p.price_date ? ` of ${p.price_date}` : ""}: today's price is far from it, split or bonus? re-priced after the evening ledger run)` : p._noLive ? ` (ledger price${p.price_date ? ` of ${p.price_date}` : ""}, no live price)` : ""}` : "", s && s.list === "cycles" ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("br", null), "Cycles: ", s.grade ? `${s.grade.toLowerCase()} pattern · ` : "", "buy month ", CY_MONTHS[(s.buy_month || 1) - 1], s.hold_months ? `, hold ~${s.hold_months} mo` : "", s.entry_price ? ` · usual low ${rs(s.entry_price)}` : "", p.first_buy_price ? ` · your first buy ${rs(p.first_buy_price)}` : "", s.in_window === false ? " · bought outside the buy window" : "") : s ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("br", null), "On the ", LIST_NAME[s.list] || s.list, " ", s.seen, s.entry_price ? ` · dashboard entry ${rs(s.entry_price)}` : "", p.first_buy_price ? ` · your first buy ${rs(p.first_buy_price)}` : "") : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("br", null), p.note || "added by you", p.first_buy_price ? ` · first buy ${rs(p.first_buy_price)}` : "")), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6, marginTop: 8 } }, /* @__PURE__ */ React.createElement(Stat, { label: "Your P&L", value: `${sgnRs(p.pnl)}`, color: p.pnl >= 0 ? T.green : T.red, sub: pcTxt(p.pnl_pct) }), /* @__PURE__ */ React.createElement(Stat, { label: "Nifty, same ₹", value: p.nifty_pnl != null ? sgnRs(p.nifty_pnl) : "—", color: p.nifty_pnl == null ? T.muted : p.nifty_pnl >= 0 ? T.green : T.red, sub: pcTxt(p.nifty_pnl_pct) }), /* @__PURE__ */ React.createElement(Stat, { label: "vs Nifty", value: edge != null ? sgnRs(edge) : "—", color: edge == null ? T.muted : edge >= 0 ? T.green : T.red, sub: `on ${rs(p.capital)}` })), p.dividends > 0 && /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, fontSize: 10, marginTop: 4 } }, "Includes ", rs(p.dividends), " dividends (before TDS)."));
 }
 function useFamilyPickLedgers(on, stamp) {
   const [st, setSt] = useState({ rows: null, err: null });
@@ -3212,7 +3222,7 @@ function OfferTerms({ i, today, px, compact }) {
     ent.length > 1 || a !== "HUF" ? `${a} entitled to` : "You're entitled to",
     bb ? e.shares != null ? `${e.shares} of ${e.held} shares · ${e.category === "small" ? "small shareholder" : "general"} ${((e.category === "small" ? o.ratio_small : o.ratio_general) || []).join(":")}` : `${e.held} held` : `${e.shares} shares · ${rs(e.cost)}`,
     T.text
-  )), bb && ent.length > 0 && o.price && px && /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, fontSize: 11, padding: "4px 0", borderTop: `1px solid ${T.border}`, lineHeight: 1.5 } }, "Tendering the entitled shares gets ≈ ", rs(ent.reduce((t, [, e]) => t + (e.shares || 0), 0) * (o.price - px)), " more than selling them at today's price. You can tender more than your entitlement; extra shares are bought only if other holders tender less."), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 14, flexWrap: "wrap", paddingTop: 6, borderTop: `1px solid ${T.border}` } }, o.url && /* @__PURE__ */ React.createElement("a", { href: o.url, target: "_blank", rel: "noopener noreferrer", style: link }, "Offer details ↗"), o.letter_of_offer && /* @__PURE__ */ React.createElement("a", { href: o.letter_of_offer, target: "_blank", rel: "noopener noreferrer", style: link }, "Letter of offer (PDF) ↗"), /* @__PURE__ */ React.createElement("span", { style: { color: T.muted, fontSize: 10, marginLeft: "auto" } }, "terms from ", o.source, o.fetched_at ? `, ${o.fetched_at.slice(0, 10)}` : "")));
+  )), bb && ent.length > 0 && o.price && px && /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, fontSize: 11, padding: "4px 0", borderTop: `1px solid ${T.border}`, lineHeight: 1.5 } }, "Tendering the entitled shares gets ≈ ", rs(ent.reduce((t, [, e]) => t + (e.shares || 0), 0) * (o.price - px)), " more than selling them at today's price. You can tender more than your entitlement; extra shares are bought only if other holders tender less."), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 14, flexWrap: "wrap", paddingTop: 6, borderTop: `1px solid ${T.border}` } }, safeUrl(o.url) && /* @__PURE__ */ React.createElement("a", { href: safeUrl(o.url), target: "_blank", rel: "noopener noreferrer", style: link }, "Offer details ↗"), safeUrl(o.letter_of_offer) && /* @__PURE__ */ React.createElement("a", { href: safeUrl(o.letter_of_offer), target: "_blank", rel: "noopener noreferrer", style: link }, "Letter of offer (PDF) ↗"), /* @__PURE__ */ React.createElement("span", { style: { color: T.muted, fontSize: 10, marginLeft: "auto" } }, "terms from ", o.source, o.fetched_at ? `, ${o.fetched_at.slice(0, 10)}` : "")));
 }
 function ActionsCard({ actions, compact, holdings }) {
   const [dismissed, setDismissed] = useState(() => {
@@ -3314,39 +3324,74 @@ function TaxCard({ data, H, fy }) {
   const [open, setOpen] = useState(false);
   const fyR = (data.realized_by_fy || {})[fy] || {};
   const st = fyR.stcg || 0, lt = fyR.ltcg || 0;
-  const tax = cgTax(st, lt);
+  const isFam = !!(data.account && data.account.family);
+  const accts = isFam && Array.isArray(data.accounts) ? data.accounts.filter((a) => a && a.short) : [];
+  const fam = isFam && accts.length > 0 && accts.length === data.accounts.length && accts.every((a) => a.fy === fy && a.fy_realized && typeof a.fy_realized === "object" && !Array.isArray(a.fy_realized) && ["stcg", "ltcg"].every((k) => a.fy_realized[k] == null || typeof a.fy_realized[k] === "number" && isFinite(a.fy_realized[k])));
+  if (isFam && !fam) return /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, fontSize: 11, marginBottom: 12, lineHeight: 1.5 } }, "🧾 Tax is filed per person, so there is no family tax estimate", accts.length && accts.every((a) => a.fy_realized) ? ` for ${fy}` : "", ": open each account for its own.");
+  const per = {};
+  accts.forEach((a) => {
+    const r = a.fy_realized;
+    per[a.short] = { st: +r.stcg || 0, lt: +r.ltcg || 0, uSt: 0, uLt: 0 };
+  });
+  const sumPer = (f) => Object.values(per).reduce((s, p) => s + f(p), 0);
+  const tax = fam ? sumPer((p) => cgTax(p.st, p.lt)) : cgTax(st, lt);
   const today = istToday();
   let uSt = 0, uLt = 0;
   const losers = [];
   H.forEach((h) => {
     if (h.px == null) return;
     let a = 0, b = 0;
+    const pa = {};
     (h.lots || []).forEach((l) => {
+      if (!l || typeof l !== "object") return;
       const g = (h.px - l.cost_ps) * l.qty;
+      if (!isFinite(g)) return;
       if (today > l.long_term_from) b += g;
       else a += g;
+      if (fam) {
+        const k = l.acct || ((h.accounts || [])[0] || {}).acct, x = pa[k] = pa[k] || [0, 0];
+        x[today > l.long_term_from ? 1 : 0] += g;
+      }
     });
+    if (fam) {
+      Object.entries(pa).forEach(([k, x]) => {
+        const p = per[k];
+        if (!p) return;
+        p.uSt += Math.min(x[0], 0);
+        p.uLt += Math.min(x[1], 0);
+        if (x[0] + x[1] < -1) losers.push({ sym: `${h.symbol} (${k})`, loss: Math.min(x[0], 0) + Math.min(x[1], 0), st: x[0] < 0 });
+      });
+      return;
+    }
     uSt += Math.min(a, 0);
     uLt += Math.min(b, 0);
     if (a + b < -1) losers.push({ sym: h.symbol, loss: Math.min(a, 0) + Math.min(b, 0), st: a < 0 });
   });
+  if (fam) {
+    uSt = sumPer((p) => p.uSt);
+    uLt = sumPer((p) => p.uLt);
+  }
   losers.sort((x, y) => x.loss - y.loss);
   const soon = [];
   const in60 = new Date(Date.now() + 60 * 864e5).toISOString().slice(0, 10);
   H.forEach((h) => {
     if (h.px == null) return;
     (h.lots || []).forEach((l) => {
+      if (!l || typeof l !== "object") return;
       const g = (h.px - l.cost_ps) * l.qty;
       if (l.long_term_from >= today && l.long_term_from <= in60 && g > 0) soon.push({ sym: h.symbol, on: ltFirstDay(l.long_term_from), g });
     });
   });
   soon.sort((a, b) => a.on.localeCompare(b.on));
-  const after = cgTax(st + uSt, lt + uLt);
+  const after = fam ? sumPer((p) => cgTax(p.st + p.uSt, p.lt + p.uLt)) : cgTax(st + uSt, lt + uLt);
   const saving = Math.max(0, tax - after);
   const divs = (data.dividends || []).filter((d) => fyOfDate(d.ex_date) === fy);
   const tds = divs.reduce((a, d) => a + (d.tds || 0), 0);
   const row = (label, v, tx, note) => /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", gap: 8, fontSize: 12, padding: "4px 0", borderTop: `1px solid ${T.border}` } }, /* @__PURE__ */ React.createElement("span", { style: { color: T.text } }, label, note && /* @__PURE__ */ React.createElement("span", { style: { color: T.muted, fontSize: 10, display: "block" } }, note)), /* @__PURE__ */ React.createElement("span", { style: { textAlign: "right", whiteSpace: "nowrap" } }, /* @__PURE__ */ React.createElement("span", { style: { color: v >= 0 ? T.text : T.red } }, sgnRs(v)), tx != null && /* @__PURE__ */ React.createElement("span", { style: { color: T.warn, display: "block", fontSize: 10 } }, "tax ≈ ", rs(tx))));
-  return /* @__PURE__ */ React.createElement("div", { style: { background: T.card, border: `1px solid ${T.border}`, borderRadius: 12, padding: 16, marginBottom: 12 } }, /* @__PURE__ */ React.createElement("div", { onClick: () => setOpen((v) => !v), style: { display: "flex", justifyContent: "space-between", cursor: "pointer" } }, /* @__PURE__ */ React.createElement("span", { style: { color: T.muted, fontSize: 11, letterSpacing: 1 } }, "🧾 TAX ESTIMATE · ", fy, " SO FAR"), /* @__PURE__ */ React.createElement("span", { style: { color: T.warn, fontWeight: 800, fontSize: 13 } }, rs(tax), " ", open ? "▲" : "▼")), saving > 1 && /* @__PURE__ */ React.createElement("div", { style: { color: T.accent, fontSize: 11, marginTop: 6, lineHeight: 1.5 } }, "Booking your unrealised losses (", sgnRs(uSt + uLt), ") before 31 March would lower this by about ", rs(saving), "."), open && /* @__PURE__ */ React.createElement("div", { style: { marginTop: 8 } }, row("Short-term gains", st, 0.2 * Math.max(st < 0 ? 0 : st, 0), "listed shares, 20%"), row("Long-term gains", lt, 0.125 * Math.max(lt + Math.min(st, 0) - LTCG_EXEMPT, 0), `12.5% above ₹1.25 lakh${lt + Math.min(st, 0) > LTCG_EXEMPT ? " (exemption used up)" : ""}`), row("Intraday", fyR.intraday || 0, null, "speculative business income — taxed at the HUF's slab rate"), row("Dividends", fyR.dividends_gross || 0, null, `taxed at the slab rate · TDS deducted ≈ ${rs(tds)} (check it against your AIS / 26AS)`), losers.length > 0 && /* @__PURE__ */ React.createElement("div", { style: { fontSize: 11, color: T.muted, marginTop: 8, lineHeight: 1.6 } }, "Unrealised losses on tax cost: ", losers.slice(0, 6).map((x) => `${x.sym} ${sgnRs(x.loss)}${x.st ? "" : " (LT)"}`).join(" · "), losers.length > 6 ? ` · +${losers.length - 6} more` : "", ". Short-term losses can absorb both short- and long-term gains; long-term losses only long-term gains."), soon.length > 0 && /* @__PURE__ */ React.createElement("div", { style: { fontSize: 11, color: T.warn, marginTop: 8, lineHeight: 1.6 } }, "Turning long-term soon (wait to sell, 12.5% instead of 20%): ", soon.slice(0, 6).map((x) => `${x.sym} from ${x.on} (gain ${sgnRs(x.g)})`).join(" · ")), /* @__PURE__ */ React.createElement("div", { style: { fontSize: 10, color: T.muted, marginTop: 8, lineHeight: 1.6 } }, "Advance tax: 45% of the year's tax by 15 Sep, 75% by 15 Dec, 100% by 15 Mar — tax on capital gains can be paid in the instalments after the gain arises. Estimate only: 4% cess and any surcharge aren't included, and losses brought forward from earlier years aren't known here. Confirm with your tax return.")));
+  return /* @__PURE__ */ React.createElement("div", { style: { background: T.card, border: `1px solid ${T.border}`, borderRadius: 12, padding: 16, marginBottom: 12 } }, /* @__PURE__ */ React.createElement("div", { onClick: () => setOpen((v) => !v), style: { display: "flex", justifyContent: "space-between", cursor: "pointer" } }, /* @__PURE__ */ React.createElement("span", { style: { color: T.muted, fontSize: 11, letterSpacing: 1 } }, "🧾 TAX ESTIMATE · ", fy, " SO FAR", fam ? " · EACH PERSON'S OWN TAX, ADDED UP" : ""), /* @__PURE__ */ React.createElement("span", { style: { color: T.warn, fontWeight: 800, fontSize: 13 } }, rs(tax), " ", open ? "▲" : "▼")), saving > 1 && /* @__PURE__ */ React.createElement("div", { style: { color: T.accent, fontSize: 11, marginTop: 6, lineHeight: 1.5 } }, "Booking your unrealised losses (", sgnRs(uSt + uLt), ") before 31 March would lower this by about ", rs(saving), fam ? " (each person's losses against that person's own gains)" : "", "."), open && /* @__PURE__ */ React.createElement("div", { style: { marginTop: 8 } }, fam ? accts.map((a) => {
+    const p = per[a.short];
+    return /* @__PURE__ */ React.createElement(React.Fragment, { key: a.short }, row(a.short, p.st + p.lt, cgTax(p.st, p.lt), `short-term ${sgnRs(p.st)} · long-term ${sgnRs(p.lt)} · 20% / 12.5% above this person's own ₹1.25 lakh`));
+  }) : /* @__PURE__ */ React.createElement(React.Fragment, null, row("Short-term gains", st, 0.2 * Math.max(st < 0 ? 0 : st, 0), "listed shares, 20%"), row("Long-term gains", lt, 0.125 * Math.max(lt + Math.min(st, 0) - LTCG_EXEMPT, 0), `12.5% above ₹1.25 lakh${lt + Math.min(st, 0) > LTCG_EXEMPT ? " (exemption used up)" : ""}`)), row("Intraday", fyR.intraday || 0, null, `speculative business income — taxed at ${fam ? "each person's" : data.account && data.account.id && data.account.id !== "huf" ? `${acctShort(data.account.id)}'s` : "the HUF's"} slab rate`), row("Dividends", fyR.dividends_gross || 0, null, `taxed at the slab rate · TDS deducted ≈ ${rs(tds)} (check it against your AIS / 26AS)`), losers.length > 0 && /* @__PURE__ */ React.createElement("div", { style: { fontSize: 11, color: T.muted, marginTop: 8, lineHeight: 1.6 } }, "Unrealised losses on tax cost: ", losers.slice(0, 6).map((x) => `${x.sym} ${sgnRs(x.loss)}${x.st ? "" : " (LT)"}`).join(" · "), losers.length > 6 ? ` · +${losers.length - 6} more` : "", ". Short-term losses can absorb both short- and long-term gains; long-term losses only long-term gains."), soon.length > 0 && /* @__PURE__ */ React.createElement("div", { style: { fontSize: 11, color: T.warn, marginTop: 8, lineHeight: 1.6 } }, "Turning long-term soon (wait to sell, 12.5% instead of 20%): ", soon.slice(0, 6).map((x) => `${x.sym} from ${x.on} (gain ${sgnRs(x.g)})`).join(" · ")), /* @__PURE__ */ React.createElement("div", { style: { fontSize: 10, color: T.muted, marginTop: 8, lineHeight: 1.6 } }, "Advance tax: 45% of the year's tax by 15 Sep, 75% by 15 Dec, 100% by 15 Mar — tax on capital gains can be paid in the instalments after the gain arises. Estimate only: 4% cess and any surcharge aren't included, and losses brought forward from earlier years aren't known here. Confirm with your tax return.")));
 }
 function LedgerPanel({ livePrices }) {
   var _a, _b, _c, _d, _e, _f;
@@ -3386,6 +3431,11 @@ function LedgerPanel({ livePrices }) {
         value: draft,
         onChange: (e) => setDraft(e.target.value.trim()),
         placeholder: "github_pat_…",
+        type: "password",
+        autoComplete: "off",
+        autoCapitalize: "off",
+        autoCorrect: "off",
+        spellCheck: false,
         style: { width: "100%", background: T.bg, border: `1px solid ${T.border}`, borderRadius: 8, padding: "10px 12px", color: T.text, fontSize: 13, marginBottom: 8 }
       }
     ), /* @__PURE__ */ React.createElement(
@@ -3423,7 +3473,7 @@ function LedgerPanel({ livePrices }) {
   const taxInv = priced.reduce((s, h) => s + h.tax_cost_total, 0);
   const fyR = ((data == null ? void 0 : data.realized_by_fy) || {})[fy] || {};
   const today = istToday();
-  const nextLT = (h) => (h.lots || []).filter((l) => l.long_term_from >= today).map((l) => ltFirstDay(l.long_term_from)).sort()[0];
+  const nextLT = (h) => (h.lots || []).filter((l) => l && l.long_term_from >= today).map((l) => ltFirstDay(l.long_term_from)).sort()[0];
   const stale = data && ((_a = data.sources) == null ? void 0 : _a.holdings_snapshot) && data.sources.holdings_snapshot < today;
   const isSession = (k) => {
     const wd = (/* @__PURE__ */ new Date(k + "T00:00:00Z")).getUTCDay();
@@ -3442,7 +3492,7 @@ function LedgerPanel({ livePrices }) {
       value: rs(fyR.dividends_gross || 0),
       color: T.green,
       sub: (() => {
-        const bb = (data.dividends || []).filter((d) => d.buyback && fyOfDate(d.ex_date) === fy).reduce((a, d) => a + d.gross, 0);
+        const bb = (data.dividends || []).filter((d) => d.buyback && fyOfDate(d.ex_date) === fy).reduce((a, d) => a + (d.gross || 0), 0);
         return bb ? `incl. buyback ${rs(bb)}` : null;
       })()
     }
@@ -3451,7 +3501,7 @@ function LedgerPanel({ livePrices }) {
     const top5 = w.slice(0, 5).reduce((a, x) => a + x.p, 0);
     const heavy = w[0].p > 25;
     return /* @__PURE__ */ React.createElement("div", { style: { marginTop: 10, paddingTop: 10, borderTop: `1px solid ${T.border}` } }, /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, fontSize: 10, letterSpacing: 0.6, marginBottom: 6 } }, "WHERE THE MONEY IS"), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", height: 10, borderRadius: 5, overflow: "hidden", background: T.surface } }, w.slice(0, 6).map((x, i) => /* @__PURE__ */ React.createElement("div", { key: x.s, title: `${x.s} ${x.p.toFixed(1)}%`, style: { width: `${x.p}%`, background: [T.accent, T.blast, T.warn, T.green, "#8B9CFF", "#C084FC"][i], opacity: 0.85 } }))), /* @__PURE__ */ React.createElement("div", { style: { color: heavy ? T.warn : T.muted, fontSize: 10, marginTop: 6, lineHeight: 1.5 } }, w.slice(0, 4).map((x) => `${x.s} ${x.p.toFixed(0)}%`).join(" · "), " · top 5 = ", top5.toFixed(0), "% of value", heavy && ` — ${w[0].s} alone is ${w[0].p.toFixed(0)}%, so one stock drives most of the result.`));
-  })()), /* @__PURE__ */ React.createElement(BookedCard, { rows: data.booked_by_fy }), /* @__PURE__ */ React.createElement(ReturnsCard, { r: data.returns }), !(data.account && data.account.family) && /* @__PURE__ */ React.createElement(TaxCard, { data, H, fy }), (data.warnings || []).length > 0 && /* @__PURE__ */ React.createElement("div", { style: { background: T.warnDim, border: `1px solid ${T.warn}55`, borderRadius: 10, padding: 12, marginBottom: 12 } }, /* @__PURE__ */ React.createElement("div", { onClick: () => setShowWarn(!showWarn), style: { color: T.warn, fontWeight: 700, fontSize: 12, cursor: "pointer" } }, "⚠ ", data.warnings.length, " item(s) to review ", showWarn ? "▲" : "▼"), showWarn && data.warnings.map((w, i) => /* @__PURE__ */ React.createElement("div", { key: i, style: { color: T.text, fontSize: 11, marginTop: 6, lineHeight: 1.5 } }, "• ", w))), H.map((h) => {
+  })()), /* @__PURE__ */ React.createElement(BookedCard, { rows: data.booked_by_fy }), /* @__PURE__ */ React.createElement(ReturnsCard, { r: data.returns }), /* @__PURE__ */ React.createElement(TaxCard, { data, H, fy }), (data.warnings || []).length > 0 && /* @__PURE__ */ React.createElement("div", { style: { background: T.warnDim, border: `1px solid ${T.warn}55`, borderRadius: 10, padding: 12, marginBottom: 12 } }, /* @__PURE__ */ React.createElement("div", { onClick: () => setShowWarn(!showWarn), style: { color: T.warn, fontWeight: 700, fontSize: 12, cursor: "pointer" } }, "⚠ ", data.warnings.length, " item(s) to review ", showWarn ? "▲" : "▼"), showWarn && data.warnings.map((w, i) => /* @__PURE__ */ React.createElement("div", { key: i, style: { color: T.text, fontSize: 11, marginTop: 6, lineHeight: 1.5 } }, "• ", w))), H.map((h) => {
     var _a2, _b2;
     const pe = pctOf(h.px, h.effective_cost), pt = pctOf(h.px, h.tax_cost), po = pctOf(h.px, h.original_cost);
     const pctTxt = (x) => x != null ? `${x >= 0 ? "+" : ""}${x.toFixed(1)}%` : null;
@@ -3460,7 +3510,7 @@ function LedgerPanel({ livePrices }) {
     return /* @__PURE__ */ React.createElement("div", { key: h.symbol, style: { background: T.card, border: `1px solid ${T.border}`, borderLeft: `3px solid ${col}`, borderRadius: 10, padding: 12, marginBottom: 8 } }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "flex-start" } }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", { style: { color: T.text, fontWeight: 800, fontSize: 15, fontFamily: "monospace" } }, h.symbol), /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, fontSize: 11 } }, h.qty, " sh · since ", h.first_buy || "—"), h.unlisted && /* @__PURE__ */ React.createElement("div", { style: { color: T.accent, fontSize: 10, fontWeight: 700 } }, "UNLISTED · from a corporate action"), h.suspended && /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement(SuspBadge, { h, livePrices })), h.unverified && /* @__PURE__ */ React.createElement("div", { style: { color: T.warn, fontSize: 10, fontWeight: 700 } }, "⚠ ", h.unverified), data.account && data.account.family && (h.accounts || []).length > 0 && /* @__PURE__ */ React.createElement("div", { style: { color: T.accent, fontSize: 10 } }, h.accounts.map((a) => `${a.acct} ${a.qty}`).join(" · ")), pe != null && pe < 0 && h.px > 0 && /* @__PURE__ */ React.createElement("div", { style: { color: T.warn, fontSize: 10 } }, "needs +", ((h.effective_cost / h.px - 1) * 100).toFixed(1), "% to break even"), !h.unlisted && /* @__PURE__ */ React.createElement(DeliveryLine, { symbol: h.symbol }), !h.unlisted && /* @__PURE__ */ React.createElement(ResearchLinks, { symbol: h.symbol })), /* @__PURE__ */ React.createElement("div", { style: { textAlign: "right" } }, /* @__PURE__ */ React.createElement("div", { style: { color: T.text, fontWeight: 700 } }, h.px != null ? rs(h.px) : "no price"), /* @__PURE__ */ React.createElement("div", { style: { color: col, fontWeight: 800, fontSize: 13 } }, pe != null ? `${pe >= 0 ? "+" : ""}${pe.toFixed(1)}%` : "—"))), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(2,1fr)", gap: 8, marginTop: 8 } }, /* @__PURE__ */ React.createElement(Stat, { label: "Original buy price", value: h.original_cost != null ? rs(h.original_cost) : "—", sub: pctTxt(po) }), /* @__PURE__ */ React.createElement(Stat, { label: "Effective cost (all-in)", value: rs(h.effective_cost), sub: pctTxt(pe) }), /* @__PURE__ */ React.createElement(Stat, { label: "Tax cost (FIFO)", value: rs(h.tax_cost), sub: pctTxt(pt) }), /* @__PURE__ */ React.createElement(Stat, { label: "Value", value: rs(h.value), sub: h.value != null ? `P&L ${sgnRs(h.value - effTot(h))}` : null })), h.bank && (() => {
       const b = liveBank(h.bank, h.px, h.qty);
       return /* @__PURE__ */ React.createElement("div", { style: { marginTop: 8, padding: "6px 8px", borderRadius: 6, background: (b.vs_bank >= 0 ? T.green : T.red) + "12", color: b.vs_bank >= 0 ? T.green : T.red, fontSize: 11, lineHeight: 1.5 } }, b.bank_gain != null ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("b", null, "A ", b.rate_pct, "% FD would have earned ", rsW(b.bank_gain)), " on the same money, counting only the days it was invested (", bankSpan(b), "). Your P&L", b.scope === "all rounds" ? " over all rounds" : b.scope === "family, all accounts" ? " across accounts" : "", ", after charges and with dividends, is ", sgnRs(bankPL(b)), ". P&L − FD interest = ", /* @__PURE__ */ React.createElement("b", null, sgnRs(Math.round(b.vs_bank)), ": ", b.vs_bank >= 0 ? "ahead of" : "behind", " the FD by ", rsW(b.vs_bank)), ".") : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("b", null, b.vs_bank >= 0 ? "Ahead of" : "Behind", " a ", b.rate_pct, "% FD by ", rsW(b.vs_bank)), ": the same money in the FD, put in and taken out on the same days (", bankSpan(b), "), would be worth ", rsW(b.bank_value), "; your shares are worth ", rsW(b.value), "."), bankRate(b) ? ` · ${bankRate(b)}` : "");
-    })(), /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, fontSize: 10, marginTop: 6, lineHeight: 1.5 } }, h.dividends_gross > 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, "After ₹", Math.round(h.dividends_gross).toLocaleString("en-IN"), " dividends, break-even is ", rs(h.breakeven_after_div), ". "), h.original_cost != null && Math.abs(h.original_cost - h.tax_cost) > Math.max(0.5, 3e-3 * h.tax_cost) && /* @__PURE__ */ React.createElement(React.Fragment, null, "Tax cost is lower/higher than the original price because of tax-harvest sales. "), h.original_cost != null && Math.abs(((_a2 = h.round_cost) != null ? _a2 : h.effective_cost) - h.original_cost) > Math.max(0.5, 3e-3 * h.original_cost) && /* @__PURE__ */ React.createElement(React.Fragment, null, "Effective cost folds in ", ((_b2 = h.round_cost) != null ? _b2 : h.effective_cost) < h.original_cost ? "profits" : "losses", " from partial sales, intraday trades and charges. "), h.earlier_loss_in_cost > 0 ? /* @__PURE__ */ React.createElement(React.Fragment, null, "Effective cost includes ", rs(h.earlier_loss_in_cost), " lost in earlier, closed-out rounds — it's what this stock still has to make back (this round alone: ", rs(h.round_cost), "). ") : h.rounds > 1 && h.earlier_rounds_pnl ? /* @__PURE__ */ React.createElement(React.Fragment, null, "Earlier, closed-out rounds made ", sgnRs(h.earlier_rounds_pnl), " — kept out of the break-even, which counts only this round. ") : null, lt && /* @__PURE__ */ React.createElement(React.Fragment, null, "Next lot turns long-term on ", lt, ". "), "Charges paid ", rs(h.charges), "."), (h.flags || []).map((f, i) => /* @__PURE__ */ React.createElement("div", { key: i, style: { color: T.warn, fontSize: 10, marginTop: 4 } }, "⚠ ", f)), (h.notes || []).map((f, i) => /* @__PURE__ */ React.createElement("div", { key: "n" + i, style: { color: T.muted, fontSize: 10, marginTop: 4 } }, "ℹ️ ", f)));
+    })(), /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, fontSize: 10, marginTop: 6, lineHeight: 1.5 } }, h.dividends_gross > 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, "After ₹", Math.round(h.dividends_gross).toLocaleString("en-IN"), " dividends, break-even is ", rs(h.breakeven_after_div), ". "), h.original_cost != null && Math.abs(h.original_cost - h.tax_cost) > Math.max(0.5, 3e-3 * h.tax_cost) && /* @__PURE__ */ React.createElement(React.Fragment, null, "Tax cost is ", h.tax_cost < h.original_cost ? "lower" : "higher", " than the original price because of tax-harvest sales. "), h.original_cost != null && Math.abs(((_a2 = h.round_cost) != null ? _a2 : h.effective_cost) - h.original_cost) > Math.max(0.5, 3e-3 * h.original_cost) && /* @__PURE__ */ React.createElement(React.Fragment, null, "Effective cost folds in ", ((_b2 = h.round_cost) != null ? _b2 : h.effective_cost) < h.original_cost ? "profits" : "losses", " from partial sales, intraday trades and charges. "), h.earlier_loss_in_cost > 0 ? /* @__PURE__ */ React.createElement(React.Fragment, null, "Effective cost includes ", rs(h.earlier_loss_in_cost), " lost in earlier, closed-out rounds — it's what this stock still has to make back (this round alone: ", rs(h.round_cost), " a share). ") : h.rounds > 1 && h.earlier_rounds_pnl ? /* @__PURE__ */ React.createElement(React.Fragment, null, "Earlier, closed-out rounds made ", sgnRs(h.earlier_rounds_pnl), " — kept out of the break-even, which counts only this round. ") : null, lt && /* @__PURE__ */ React.createElement(React.Fragment, null, "Next lot turns long-term on ", lt, ". "), "Charges paid ", rs(h.charges), "."), (h.flags || []).map((f, i) => /* @__PURE__ */ React.createElement("div", { key: i, style: { color: T.warn, fontSize: 10, marginTop: 4 } }, "⚠ ", f)), (h.notes || []).map((f, i) => /* @__PURE__ */ React.createElement("div", { key: "n" + i, style: { color: T.muted, fontSize: 10, marginTop: 4 } }, "ℹ️ ", f)));
   }), /* @__PURE__ */ React.createElement("div", { style: { background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, padding: 12, marginTop: 4, marginBottom: 8 } }, /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, fontSize: 11, letterSpacing: 1, marginBottom: 8 } }, "REALISED BY FINANCIAL YEAR"), /* @__PURE__ */ React.createElement("div", { style: { overflowX: "auto" } }, /* @__PURE__ */ React.createElement("table", { style: { width: "100%", minWidth: 420, borderCollapse: "collapse", fontSize: 11 } }, /* @__PURE__ */ React.createElement("thead", null, /* @__PURE__ */ React.createElement("tr", { style: { color: T.muted, textAlign: "right" } }, ["FY", "STCG", "LTCG", "Intraday", "Dividends", "Charges"].map((x) => /* @__PURE__ */ React.createElement("th", { key: x, style: { padding: 4, textAlign: x === "FY" ? "left" : "right", fontWeight: 600 } }, x)))), /* @__PURE__ */ React.createElement("tbody", null, Object.entries(data.realized_by_fy || {}).reverse().map(([k, v]) => /* @__PURE__ */ React.createElement("tr", { key: k, style: { borderTop: `1px solid ${T.border}` } }, /* @__PURE__ */ React.createElement("td", { style: { padding: 4, color: T.text, fontWeight: 700 } }, k), ["stcg", "ltcg", "intraday"].map((f) => /* @__PURE__ */ React.createElement("td", { key: f, style: { padding: 4, textAlign: "right", color: (v[f] || 0) >= 0 ? T.green : T.red } }, sgnRs(v[f] || 0))), /* @__PURE__ */ React.createElement("td", { style: { padding: 4, textAlign: "right", color: T.green } }, rs(v.dividends_gross || 0)), /* @__PURE__ */ React.createElement("td", { style: { padding: 4, textAlign: "right", color: T.red } }, rs(v.charges || 0))))))), /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, fontSize: 10, marginTop: 6 } }, "Capital gains use FIFO and exclude STT (not deductible). Charges are estimated from Zerodha's rate card. Not tax advice — check against Console's Tax P&L before filing.")), (data.dividends || []).length > 0 && /* @__PURE__ */ React.createElement("div", { style: { background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, padding: 12, marginBottom: 8 } }, /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, fontSize: 11, letterSpacing: 1, marginBottom: 6 } }, "DIVIDENDS (AUTO)"), (() => {
     const groups = {};
     data.dividends.forEach((d) => {
@@ -3469,7 +3519,7 @@ function LedgerPanel({ livePrices }) {
     const fys = Object.keys(groups).sort().reverse();
     const shown = showAllDiv ? fys : fys.slice(0, 2);
     return /* @__PURE__ */ React.createElement(React.Fragment, null, shown.map((f) => {
-      const g = groups[f], tot = g.reduce((a, d) => a + d.gross, 0), tds = g.reduce((a, d) => a + (d.tds || 0), 0);
+      const g = groups[f], tot = g.reduce((a, d) => a + (d.gross || 0), 0), tds = g.reduce((a, d) => a + (d.tds || 0), 0);
       return /* @__PURE__ */ React.createElement("div", { key: f, style: { marginBottom: 6 } }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", fontSize: 11, color: T.muted, padding: "4px 0", borderTop: `1px solid ${T.border}` } }, /* @__PURE__ */ React.createElement("b", null, f), /* @__PURE__ */ React.createElement("span", null, rs(tot), tds ? ` · TDS ${rs(tds)}` : "")), g.map((d, i) => /* @__PURE__ */ React.createElement("div", { key: i, style: { display: "flex", justifyContent: "space-between", gap: 8, fontSize: 11, padding: "3px 0", color: T.text } }, /* @__PURE__ */ React.createElement("span", { style: { minWidth: 0 } }, d.symbol, " · ex ", d.ex_date, " · ", d.qty, " × ₹", d.dps, d.buyback && /* @__PURE__ */ React.createElement("span", { style: { color: T.warn, display: "block", fontSize: 10 } }, "🏢 Buyback — taxed as dividend (rule for 1 Oct 2024 – 31 Mar 2026); the shares' cost ", d.capital_loss != null ? rs(d.capital_loss) + " " : "", "became a ", d.loss_term === "LT" ? "long" : "short", "-term capital loss")), /* @__PURE__ */ React.createElement("span", { style: { color: T.green, whiteSpace: "nowrap" } }, rs(d.gross), d.tds ? /* @__PURE__ */ React.createElement("span", { style: { color: T.muted } }, " (TDS ", rs(d.tds), ")") : null))));
     }), fys.length > 2 && /* @__PURE__ */ React.createElement("div", { onClick: () => setShowAllDiv((v) => !v), style: { color: T.accent, fontSize: 11, cursor: "pointer", paddingTop: 4 } }, showAllDiv ? "Show recent years only" : `Show all ${fys.length} years`), /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, fontSize: 10, marginTop: 6, lineHeight: 1.5 } }, "TDS is estimated (10% once a company's dividends to you pass ₹10,000 in a year). From 1 Apr 2026 a buyback is a sale, so it appears under sales, not here."));
   })()), (data.closed || []).length > 0 && /* @__PURE__ */ React.createElement("div", { style: { background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, padding: 12, marginBottom: 8 } }, /* @__PURE__ */ React.createElement("div", { onClick: () => setShowClosed(!showClosed), style: { color: T.muted, fontSize: 11, letterSpacing: 1, cursor: "pointer" } }, "CLOSED POSITIONS (", data.closed.length, ") ", showClosed ? "▲" : "▼"), showClosed && data.closed.map((c) => /* @__PURE__ */ React.createElement("div", { key: c.symbol, style: { display: "flex", justifyContent: "space-between", fontSize: 11, padding: "4px 0", borderTop: `1px solid ${T.border}`, marginTop: 4, color: T.text } }, /* @__PURE__ */ React.createElement("span", null, c.symbol), /* @__PURE__ */ React.createElement("span", { style: { color: c.total_pnl >= 0 ? T.green : T.red } }, sgnRs(c.total_pnl))))), /* @__PURE__ */ React.createElement(
