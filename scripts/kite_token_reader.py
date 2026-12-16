@@ -33,11 +33,11 @@ def get_kite_token(allow_overnight=False):
 
     url = f"https://api.github.com/repos/{secrets_repo}/contents/{TOKEN_FILE_PATH}"
     headers = {
-        "Authorization": f"Bearer {pat}",
         "Accept": "application/vnd.github.v3+json",
         "User-Agent": "nse-tracker-kite-reader",
     }
     req = urllib.request.Request(url, headers=headers)
+    req.add_unredirected_header("Authorization", f"Bearer {pat}")   # token never follows a redirect (review-20 R07-5)
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
             envelope = json.loads(resp.read().decode())

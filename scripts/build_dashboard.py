@@ -28,9 +28,16 @@ It also writes version.json next to the output, {"build": "<BUILD_VERSION>"}: th
 file to offer a reload when a newer build is live (a phone otherwise keeps running an old build for days).
 It is written only after index.html has been replaced, so it never names a build that isn't served.
 
+Calendar check: the app's NSE_HOLIDAYS / NSE_SPECIAL_SESSIONS are a hand copy of scripts/market_session.py. The
+build stops when their dates from today (IST) onward differ (the same comparison as watchdog.calendar_drift), so a
+holiday added on one side only can't ship. Past dates are not compared. It only warns (does not stop) when the
+calendar has no holiday at all for a year that starts within 45 days: the list for that year has to come from
+NSE's circular via scripts/market_session.py, never from this script. BUILD_TODAY=YYYY-MM-DD overrides "today" for tests.
+
 Usage: python scripts/build_dashboard.py [src] [out]   (defaults: app.src.html index.html)
 Needs node + npx (esbuild is fetched by npx, pinned below).
 """
+import datetime
 import json
 import os
 import re
@@ -47,10 +54,52 @@ def fail(msg):
     sys.exit(1)
 
 
+def calendar_check(html, src):
+    """Compare the app's calendar with scripts/market_session.py for today-or-later dates. Returns (errors, warnings)."""
+    errors, warnings = [], []
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    try:
+        import market_session as ms
+    except Exception as e:   # the check can't run: say so, don't block an unrelated dashboard fix
+        return errors, [f"calendar check skipped: scripts/market_session.py could not be loaded ({type(e).__name__})"]
+    ist = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+    today = os.environ.get("BUILD_TODAY") or datetime.datetime.now(ist).date().isoformat()
+    special = set(ms.SPECIAL_SESSIONS)
+    want = {"NSE_HOLIDAYS": {d for d in ms.HOLIDAYS if d >= today} - special,
+            "NSE_SPECIAL_SESSIONS": {d for d in special if d >= today}}
+    got_all = set()
+    for name in ("NSE_HOLIDAYS", "NSE_SPECIAL_SESSIONS"):
+        m = re.search(r"const " + name + r" = \{([^}]*)\}", html)
+        if not m:
+            errors.append(f"{name} not found in {src} (it must stay one object literal: the watchdog reads it the same way)")
+            continue
+        dates = set(re.findall(r'"(\d{4}-\d{2}-\d{2})"', m.group(1)))
+        got_all |= dates
+        got = {d for d in dates if d >= today}
+        if name == "NSE_HOLIDAYS":
+            got -= special
+        if got != want[name]:
+            only_app, only_ms = sorted(got - want[name]), sorted(want[name] - got)
+            errors.append(f"{name} in {src} differs from scripts/market_session.py for dates from {today}: "
+                          f"only in the app {only_app or 'none'}; only in market_session.py {only_ms or 'none'}")
+    soon = (datetime.date.fromisoformat(today) + datetime.timedelta(days=45)).year
+    for year in sorted({int(today[:4]), soon}):
+        if year > int(today[:4]) and not any(d.startswith(str(year)) for d in got_all | set(ms.HOLIDAYS)):
+            warnings.append(f"no NSE holidays for {year} in the app or in scripts/market_session.py yet: add NSE's {year} "
+                            f"list to market_session.py and the same dates to {src} (and agents.html) before 1 January")
+    return errors, warnings
+
+
 def main():
     src = sys.argv[1] if len(sys.argv) > 1 else "app.src.html"
     out = sys.argv[2] if len(sys.argv) > 2 else "index.html"
     html = open(src, encoding="utf-8").read()
+
+    cal_errors, cal_warnings = calendar_check(html, src)
+    for w in cal_warnings:
+        print(f"::warning::{w}")
+    if cal_errors:
+        fail("; ".join(cal_errors))
 
     scripts = list(re.finditer(r"<script([^>]*)>(.*?)</script>", html, re.S))
     babel_lib = [m for m in scripts if "Babel Standalone" in m.group(2)[:400]]

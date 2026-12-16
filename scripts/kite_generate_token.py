@@ -55,13 +55,23 @@ def github_api_request(method, url, token, body=None):
         "User-Agent": "kite-token-refresher",
     }
     data = json.dumps(body).encode() if body else None
+    # the token goes only to the URL asked for: urllib would copy an ordinary header to wherever a
+    # redirect points, any host included (review-20 R07-5)
+    auth = headers.pop("Authorization")
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    req.add_unredirected_header("Authorization", auth)
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
             return json.loads(resp.read().decode())
     except urllib.error.HTTPError as e:
-        body_text = e.read().decode()
-        return {"_error": True, "status": e.code, "body": body_text}
+        # public log: keep GitHub's one-line reason only, never the whole answer
+        try:
+            why = str(json.loads(e.read().decode(errors="replace")).get("message", ""))[:200]
+        except Exception:
+            why = ""
+        return {"_error": True, "status": e.code, "body": why}
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        return {"_error": True, "status": 0, "body": type(e).__name__}
 
 
 def commit_token_to_private_repo(token_data):
@@ -116,7 +126,13 @@ def main():
         print("=" * 70)
         print("STEP 1: Open this URL in your browser and log in to Zerodha:")
         print()
-        print(kite.login_url())
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            # KITE_API_KEY is a GitHub secret, so this log would show the link as api_key=*** and it
+            # could not be opened (review-20 R07-2).
+            print("https://kite.zerodha.com/connect/login?v=3&api_key=<your Kite API key>")
+            print("(GitHub hides the key in this log: open your bookmarked Kite login link with your key in it.)")
+        else:
+            print(kite.login_url())
         print()
         print("After logging in, you'll land on a URL like:")
         print("  https://127.0.0.1/?request_token=XXXXX&action=login&status=success")
@@ -138,7 +154,9 @@ def main():
     try:
         data = kite.generate_session(request_token, api_secret=API_SECRET)
     except Exception as e:
-        print(f"ERROR generating session: {e}")
+        # public log: Kite's own short reason only; other errors by type (their text can carry URLs)
+        why = str(e)[:200] if type(e).__module__.startswith("kiteconnect") else ""
+        print(f"ERROR generating session ({type(e).__name__}){': ' + why if why else ''}")
         print("Usually means the request_token expired or was mistyped — start over from step 1.")
         sys.exit(1)
 

@@ -122,7 +122,7 @@ def candles(kite, token, start, end):
 
 def main():
     todo = wanted()
-    print(f"kite_history: {len(todo)} holding/watch symbol(s) not in the NSE archive: {', '.join(t[0] for t in todo) or 'none'}")
+    print(f"kite_history: {len(todo)} holding/watch symbol(s) not in the NSE archive")   # public log: counts only
     if not todo:
         return 0
     api_key = os.environ.get("KITE_API_KEY", "")

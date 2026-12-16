@@ -1797,7 +1797,14 @@ def reconcile_open_positions(ledger: dict, scan_date: str) -> int:
         if e.get("last_seen") == scan_date:
             continue  # already refreshed by update_ledger this scan
         df = load_committed_ohlc(sym)
-        if df is None or len(df) < 35:
+        if df is None:
+            continue
+        # Only bars up to the scan's own session, as the scan loop does: when the scan falls back to the
+        # previous session (part of the universe already has the next day's bar) or reconstructs a past
+        # day, a later close must not be filed under scan_date (16 Dec 2026: 69 entries carried the
+        # 15 Dec close inside a 14 Dec scan).
+        df = df[df["date"] <= pd.to_datetime(scan_date)]
+        if len(df) < 35:
             continue
         di = add_indicators(df)
         if indicators_look_broken(di):

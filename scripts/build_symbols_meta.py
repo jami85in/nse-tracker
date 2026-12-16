@@ -57,7 +57,7 @@ def mark_etfs(kite, symbols):
     try:
         instruments = kite.instruments("NSE")
     except Exception as e:
-        print(f"  instruments() failed ({e}); ETF flags left to the scan heuristic.")
+        print(f"  instruments() failed ({type(e).__name__}); ETF flags left to the scan heuristic.")
         return flags
     by_sym = {i.get("tradingsymbol"): i for i in instruments}
     for s in symbols:
@@ -92,7 +92,7 @@ def fetch_today_quotes(kite, symbols):
         try:
             q = kite.quote(batch)
         except Exception as e:
-            print(f"  quote batch {i//BATCH} failed ({e}); skipping.")
+            print(f"  quote batch {i//BATCH} failed ({type(e).__name__}); skipping.")
             continue
         for key, data in q.items():
             sym = key.split(":", 1)[-1]

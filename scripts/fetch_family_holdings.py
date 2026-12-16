@@ -29,9 +29,11 @@ SUFFIX_RE = re.compile(r"-(E\d|Z|X|T|B|XT|BE|SM|ST)$")
 def _get(repo, pat, path):
     """A file from the private repo; the raw media type also serves files over 1 MB."""
     url = f"https://api.github.com/repos/{repo}/contents/{path}"
-    hdr = {"Authorization": f"Bearer {pat}", "Accept": "application/vnd.github.raw",
-           "User-Agent": "nse-tracker-family-holdings"}
-    with urllib.request.urlopen(urllib.request.Request(url, headers=hdr), timeout=60) as r:
+    hdr = {"Accept": "application/vnd.github.raw", "User-Agent": "nse-tracker-family-holdings"}
+    req = urllib.request.Request(url, headers=hdr)
+    # the token goes only to the URL asked for, never on to a redirect target (review-20 R07-5)
+    req.add_unredirected_header("Authorization", f"Bearer {pat}")
+    with urllib.request.urlopen(req, timeout=60) as r:
         return json.loads(r.read().decode())
 
 
@@ -62,7 +64,7 @@ def main():
     try:
         accts = _get(repo, pat, "ledger/accounts.json").get("accounts", [])
     except (urllib.error.URLError, json.JSONDecodeError, OSError) as e:
-        print(f"  Could not read the accounts list ({e}) — leaving the file as it is.")
+        print(f"  Could not read the accounts list ({type(e).__name__}) — leaving the file as it is.")   # public log: no error text
         return
 
     holdings, read_ok, read_fail = {}, 0, 0
@@ -89,6 +91,23 @@ def main():
     if read_fail and not read_ok:
         print("  No account could be read — leaving the file as it is.")
         return
+    prev = {}
+    try:
+        with open(OUT_PATH) as f:
+            prev = json.load(f).get("holdings") or {}
+    except (OSError, ValueError, AttributeError):
+        prev = {}
+    if not isinstance(prev, dict):
+        prev = {}
+    if read_fail:
+        # review-20 R12-11: keep the last list's symbols, so an unreadable account's stocks keep their live quotes
+        for s, v in prev.items():
+            holdings.setdefault(s, v)
+    if not holdings and len(prev) >= 3:
+        # same guard as the HUF file: an empty answer after a real list is more likely a half-built
+        # ledger than every family holding sold in one hour
+        print(f"  REFUSING to write: 0 symbols but {len(prev)} were listed before — leaving the file as it is.")
+        return
     out = {
         "updated_at": now.strftime("%Y-%m-%d %H:%M IST"),
         "source": "family accounts' Trade Ledger holdings; symbols only (accounts, quantities and prices are kept private)",
@@ -96,9 +115,11 @@ def main():
         "holdings": dict(sorted(holdings.items())),
     }
     os.makedirs("data", exist_ok=True)
-    with open(OUT_PATH, "w") as f:
+    with open(OUT_PATH + ".tmp", "w") as f:      # whole file or nothing: a killed run (timeout 120) leaves the old list
         json.dump(out, f)
-    print(f"  ✓ {len(holdings)} symbols written to {OUT_PATH} from {read_ok} account(s).")
+    os.replace(OUT_PATH + ".tmp", OUT_PATH)
+    print(f"  ✓ {len(holdings)} symbols written to {OUT_PATH} from {read_ok} account(s)"
+          + (f"; {read_fail} account(s) unreadable, their last symbols kept." if read_fail else "."))
 
 
 if __name__ == "__main__":

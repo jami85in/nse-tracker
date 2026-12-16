@@ -337,6 +337,21 @@ def archive(kite, priv, day=None):
         if prog.get("archive_from") else today
     toks, fetched_days = None, 0
     no_session = set(prog.get("no_session", []))
+    # A past day is noted as "no trading" only in a run where Kite demonstrably answers: its probe is empty
+    # AND another day's probe in the same run has candles. An empty answer for every day (a Kite blip, a lapsed
+    # historical permission) used to mark each real session of the last 30 days as closed for good (review R02).
+    kite_answers, maybe_closed = False, []
+
+    def note_closed(days):
+        for d_ in days:
+            print(f"{d_}: no trading (not in the holiday calendar) — noted, skipped from now on.")
+            no_session.add(d_.isoformat())
+        prog["no_session"] = sorted(no_session)
+        prog_now, sha_now = priv.get_json(PROGRESS, None)
+        prog_now = prog_now or {}
+        prog_now["no_session"] = prog["no_session"]
+        priv.put_json(PROGRESS, prog_now, f"minute bars: {days[-1]} had no trading", sha_now)
+
     for k in range((today - start).days + 1):
         d = start + dt.timedelta(days=k)
         ses = market_session.session(d)
@@ -352,19 +367,23 @@ def archive(kite, priv, day=None):
         toks = toks or universe(kite)
         # Probe one liquid stock first: a holiday missing from the calendar costs
         # one request, not a ~2,700-request pass repeated for 30 days.
-        probe = next((toks[s_] for s_ in ("RELIANCE", "HDFCBANK", "TCS", "INFY") if s_ in toks), None)
-        if probe is not None:
+        probes = [toks[s_] for s_ in ("RELIANCE", "HDFCBANK", "TCS", "INFY") if s_ in toks][:2]
+        if probes:
             try:
-                if not kite.historical_data(probe, dt.datetime.combine(d, dt.time(0, 0)),
-                                            dt.datetime.combine(d, dt.time(23, 59)), "minute"):
-                    print(f"{d}: no trading (not in the holiday calendar) — noted, skipped from now on.")
-                    no_session.add(d.isoformat())
-                    prog["no_session"] = sorted(no_session)
-                    prog_now, sha = priv.get_json(PROGRESS, None)
-                    prog_now = prog_now or {}
-                    prog_now["no_session"] = prog["no_session"]
-                    priv.put_json(PROGRESS, prog_now, f"minute bars: {d} had no trading", sha)
+                if not any(kite.historical_data(p_, dt.datetime.combine(d, dt.time(0, 0)),
+                                                dt.datetime.combine(d, dt.time(23, 59)), "minute") for p_ in probes):
+                    if d >= today:
+                        print(f"{d}: no candles from Kite yet — retried next run.")
+                    elif kite_answers:
+                        note_closed([d])
+                    else:
+                        maybe_closed.append(d)
+                        print(f"{d}: no candles — decided once Kite returns candles for another day.")
                     continue
+                kite_answers = True
+                if maybe_closed:
+                    note_closed(maybe_closed)
+                    maybe_closed = []
             except Exception as e:
                 if "Token" in type(e).__name__:
                     print("Kite login expired — stopping."); break
@@ -427,6 +446,9 @@ def history(kite, priv, budget_min=320):
         if got:
             rels.upload(rel, f"minute-hist-{key}.parquet", data)
             print(f"{key}: {sink.rows:,} candles, {got} stocks with data, {len(failed)} failed, {len(data)/1e6:.0f} MB")
+        elif m0 >= dt.date(2015, 4, 1):        # no stock at all has candles: permission lapse / outage (review R02)
+            print(f"{key}: no candles for any stock — not marked done (Kite historical permission?); redone next run.")
+            break
         else:
             print(f"{key}: no candles (before the data starts)")
         done.add(key)
@@ -720,6 +742,9 @@ def _daily_backfill(kite, priv, rels, rel, toks, prog, today, last, deadline, wo
             return why
         if too_many_failed(failed, chunk):
             print(f"Daily candles: {len(failed)} of {len(chunk)} stocks failed after retries — batch not saved; the next run retries.")
+            return "failed"
+        if len(chunk) >= 50 and not res:        # no stock in the batch has a candle: permission lapse, not data (R02)
+            print("Daily candles: no candles for any stock in the batch — not saved; the next run retries.")
             return "failed"
         name = f"daily-kite-part-{nxt:03d}.parquet"
         nxt += 1

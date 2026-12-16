@@ -66,6 +66,7 @@ import base64
 import io
 import json
 import os
+import re
 import sys
 import tarfile
 import urllib.error
@@ -75,6 +76,16 @@ OWNER = "jami85in"
 REPO = "nse-tracker"
 BRANCH = "main"
 API = f"https://api.github.com/repos/{OWNER}/{REPO}"
+# Never into this PUBLIC repo: Kite tokens, private-repo folders, statements, tradebooks, keys
+# (review-20 R07-7; a file once pushed stays in the public history).
+PRIVATE_RE = re.compile(r"(^|/)(kite_token\.json$|tokens/|tradebooks/|ledger/|agents/handoff/|portfolio_ledger|"
+                        r"family_ledger|accounts\.json$|\.env|TRX-|__pycache__/|\.git/|id_rsa|[^/]*tradebook[^/]*$|"
+                        r"[^/]*\.(pem|key|p12|pfx|pdf|xls|xlsx)$|[^/]*kite_token[^/]*\.json[^/]*$|[^/]*access_token[^/]*$|daily/|accounts/|"
+                        r"digest\.json$|[^/]*(secret|credential)[^/]*\.(json|txt|csv)$)", re.I)
+
+
+def looks_private(rel_path):
+    return bool(PRIVATE_RE.search(rel_path.replace(os.sep, "/").replace("\\", "/")))
 
 
 # ── download ────────────────────────────────────────────────────────────
@@ -100,7 +111,7 @@ def download(dest):
             if len(parts) > 1 and parts[1]:
                 m.name = parts[1]
                 clean.append(m)
-        tar.extractall(dest, members=clean)
+        tar.extractall(dest, members=clean, **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))
     n_files = sum(1 for _, _, files in os.walk(dest) for _ in files)
     print(f"Done. {n_files} files written to: {os.path.abspath(dest)}")
 
@@ -139,6 +150,15 @@ def upload(local_files, message, token, repo_root=None, dry_run=False):
     if missing:
         print("ERROR: these local files don't exist:")
         for f in missing:
+            print(f"  {f}")
+        sys.exit(1)
+
+    blocked = [f for f in local_files
+               if looks_private(os.path.relpath(f, repo_root) if repo_root else f) or os.path.islink(f)]
+    if blocked:
+        print("ERROR: refusing to upload these to the PUBLIC repo (private-looking names, or links to "
+              "files elsewhere). Nothing was uploaded:")
+        for f in blocked:
             print(f"  {f}")
         sys.exit(1)
 

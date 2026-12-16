@@ -47,6 +47,8 @@ IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 STATE = "notify/watchdog_state.json"
 HIST_FIRST = (2015, 2)          # first month of the 1-minute backfill
 DASH = "https://jami85in.github.io/nse-tracker/"
+INPUTS_GRACE = dt.timedelta(minutes=75)   # check 9b waits until 10:30 IST on a regular day (see there)
+ACCT_AFTER = dt.timedelta(hours=8)        # check 10 judges a close once it is this old
 
 
 def send(topic, title, body, priority=3):
@@ -207,7 +209,9 @@ def checks(now, digest, progress, scan, state, prices=None, login_ok=None, check
                     f"market/cycle_signals.json is for {cs.get('levels_for') or 'no date'} (built "
                     f"{cs.get('generated_at') or 'never'}): the level/volume WATCH alerts and the Cycles panel use an "
                     f"older build. Check the 'Cycle signals' and 'NSE Daily OHLC Refresh' workflows.", 3))
-    if sess_today and cs is not None and sess_today[0] - dt.timedelta(minutes=30) <= now <= sess_today[1] \
+    # Not before INPUTS_GRACE after the open: the index collector often lands 08:38-09:56 IST (1, 8, 10 Dec 2026) and
+    # the build then reruns by itself, so an earlier alert was about a build that was already being replaced.
+    if sess_today and cs is not None and sess_today[0] + INPUTS_GRACE <= now <= sess_today[1] \
             and cs.get("levels_for") == today.isoformat():
         gaps = [w for k, w in (("nifty_as_of_ok", "Nifty 50 bar (index collector)"),
                                ("minute_as_of_ok", "1-minute candles (minute archive; Kite keeps 60 days)"))
@@ -220,25 +224,43 @@ def checks(now, digest, progress, scan, state, prices=None, login_ok=None, check
     #     for the HUF no evening Kite holdings capture for it (review R16). Check 2 reads the digest's own time,
     #     so a rebuild whose capture failed still looked current. 8 h after the close leaves time to re-run the
     #     Trade Ledger before the login expires (~06:00); Kite has no earlier days' trades.
-    lc10 = last_close(now)
-    if lc10 and now >= lc10 + dt.timedelta(hours=8):
-        lcd = lc10.date().isoformat()
-        for aid, a in sorted((digest or {}).get("accounts", {}).items()):
-            name = a.get("short") or aid
-            try:
-                gen_ok = dt.datetime.fromisoformat(str(a.get("generated_at")).replace("Z", "+00:00")).astimezone(IST) >= lc10
-            except Exception:
-                gen_ok = False
-            if a.get("missing") or not gen_ok:
-                out.append((f"acct-stale|{aid}|{lcd}", "Account ledger not rebuilt",
-                            f"{name}: ledger not rebuilt since the {lc10:%d %b} close (failed or missing). "
-                            f"Check the Trade Ledger log in the private repo.", 4))
-            elif aid == "huf" and (not a.get("snapshot") or a["snapshot"] < lcd
-                                   or (a["snapshot"] == lcd and a.get("snapshot_intraday"))):
-                out.append((f"capture-missed|{lcd}", "Kite capture missed",
-                            f"{name}: no evening Zerodha capture for {lc10:%d %b} (latest {a.get('snapshot') or 'none'}). "
-                            f"Late trades that day are not in the ledger: re-run the Trade Ledger before ~06:00 while "
-                            f"the login is valid, or upload that day's tradebook.", 4))
+    #     Judged against the newest close that is 8 h old, at every hour, with keys that carry no date: a
+    #     condition that lasts over several closes is one alert (it used to come back after every close, about
+    #     midnight, priority 4), and it is alerted again only after it has cleared. The morning summary lists
+    #     what is still open (morning_lines).
+    for key, title, body in account_gaps(now, digest):
+        out.append((key, title, body, 4))
+    return out
+
+
+def account_gaps(now, digest):
+    """-> [(key, title, body)] per account: ledger not rebuilt since the newest close that is ACCT_AFTER old
+    ("acct-stale|<id>"), or - HUF only - no evening Kite capture for that close ("capture-missed|<id>").
+    Pure; used by check 10 and the morning summary."""
+    out = []
+    due = last_close(now - ACCT_AFTER)
+    if not due:
+        return out
+    dued = due.date().isoformat()
+    for aid, a in sorted((digest or {}).get("accounts", {}).items()):
+        if not isinstance(a, dict):
+            continue
+        name = a.get("short") or aid
+        try:
+            gen_ok = dt.datetime.fromisoformat(str(a.get("generated_at")).replace("Z", "+00:00")).astimezone(IST) >= due
+        except Exception:
+            gen_ok = False
+        snap = str(a.get("snapshot") or "")
+        if a.get("missing") or not gen_ok:
+            out.append((f"acct-stale|{aid}", "Account ledger not rebuilt",
+                        f"{name}: ledger not rebuilt since the {due:%d %b} close (failed or missing). "
+                        f"Check the Trade Ledger log in the private repo."))
+        elif aid == "huf" and (not snap or snap < dued or (snap == dued and a.get("snapshot_intraday"))):
+            # dated: each missed evening is its own loss (Kite keeps no earlier days' trades), as live (review-40 L07)
+            out.append((f"capture-missed|{aid}|{dued}", "Kite capture missed",
+                        f"{name}: no evening Zerodha capture for {due:%d %b} (latest {snap or 'none'}). "
+                        f"Late trades that day are not in the ledger: re-run the Trade Ledger before ~06:00 while "
+                        f"the login is valid, or upload that day's tradebook."))
     return out
 
 
@@ -301,6 +323,14 @@ def morning_lines(now, digest, progress, scan, state, login_ok):
         todo.append("Ledger not rebuilt since the last close - check the Trade Ledger workflow.")
     else:
         fine.append("ledger current")
+    # per-account gaps that are still open (check 10 alerts each once, when it starts)
+    gaps = account_gaps(now, digest)
+    behind = [b.split(":")[0] for k, _, b in gaps if k.startswith("acct-stale")]
+    if behind and not (gen_at is None or (lc and gen_at < lc)):      # else the line above already says it
+        todo.append(f"Account ledger not rebuilt: {', '.join(behind)} - check the Trade Ledger log.")
+    for k, _, b in gaps:
+        if k.startswith("capture-missed"):
+            todo.append("Kite capture missed: " + b.split(". ")[0] + ".")
     acts = [f"{a.get('short') or aid} {i.get('symbol')}" for aid, a in sorted((digest or {}).get("accounts", {}).items())
             for i in a.get("issues", []) if i.get("level") == "act"]
     known = (f"Known ledger items: {', '.join(acts[:4])}" + (f" and {len(acts) - 4} more" if len(acts) > 4 else "")
@@ -426,6 +456,12 @@ def main():
     state = state or {}
     found = checks(now, digest, progress, scan, state, prices, login_ok, checkin_day, cal_drift, login_at, cs)
     sent = state.setdefault("sent", {})
+    for k in list(sent):   # keys from before 17 Dec 2026 carried the close's date: an open one stays alerted
+        p = k.split("|")
+        if p[0] == "acct-stale" and len(p) == 3:
+            sent.setdefault(f"acct-stale|{p[1]}", sent.pop(k))
+        elif p[0] == "capture-missed" and len(p) == 2 and p[1][:2] == "20":
+            sent.setdefault(f"capture-missed|huf|{p[1]}", sent.pop(k))
     keys = {k for k, *_ in found}
     new = [f for f in found if f[0] not in sent]
     # an issue that went away and comes back is alerted again - but an input that couldn't be read

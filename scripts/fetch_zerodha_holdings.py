@@ -153,11 +153,14 @@ def main():
         "updated_at": now_ist.strftime("%Y-%m-%d %H:%M IST"),
         "source": "Kite Connect (licensed) — kite.holdings(); symbols only (quantities and prices are kept private)",
         "count": len(holdings),
-        "holdings": holdings,
+        # sorted: a delivery buy from positions() was always appended LAST, so the public file's order
+        # alone marked "bought in the last day" - the flag removed in review-20 R09 (review-40 L03)
+        "holdings": dict(sorted(holdings.items())),
     }
     os.makedirs("data", exist_ok=True)
-    with open(OUT_PATH, "w") as f:
+    with open(OUT_PATH + ".tmp", "w") as f:      # whole file or nothing: a killed run (timeout 120) leaves the old list
         json.dump(output, f)
+    os.replace(OUT_PATH + ".tmp", OUT_PATH)
     print(f"  ✓ Written {len(holdings)} holdings to {OUT_PATH}")
 
 

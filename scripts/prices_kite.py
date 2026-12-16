@@ -123,7 +123,7 @@ def fetch_family_prices(kite, family, have):
                 if p and p > 0:
                     got[key] = round(float(p), 2)
         except Exception as e:
-            print(f"  Family batch fetch error: {e}")
+            print(f"  Family batch fetch error ({type(e).__name__})")   # the message can carry the quote URL with symbols
     out = {}
     for s, c in need.items():
         for inst in c:
@@ -131,7 +131,7 @@ def fetch_family_prices(kite, family, have):
                 out[s] = got[inst]
                 break
     missing = sorted(set(need) - set(out))
-    print(f"  Family holdings: {len(out)}/{len(need)} priced" + (f"; no quote for {missing}" if missing else ""))
+    print(f"  Family holdings: {len(out)}/{len(need)} priced" + (f"; {len(missing)} without a quote" if missing else ""))
     return out
 
 
@@ -207,6 +207,45 @@ def fetch_prices_kite(kite, symbols):
     return prices
 
 
+CARRY_MINUTES = 15
+
+
+def carry_forward(prices, want, now_ist, path="data/prices_live.json"):
+    """A quote batch that failed twice must not drop ~400 symbols priced minutes ago: the dashboard would
+    show them at the previous close under the Live badge (review-20 R02-5). Symbols in `want` that got no
+    quote this round keep the price, previous close, circuit band and traded-today flag from today's file,
+    for at most CARRY_MINUTES after the round that really quoted them (the time is kept per symbol, so a
+    batch that keeps failing can't hold a price all day). Fills `prices` and returns {symbol: "HH:MM"}."""
+    carried = {}
+    try:
+        with open(path) as f:
+            old = json.load(f)
+        if not isinstance(old, dict) or old.get("data_date") != now_ist.strftime("%Y-%m-%d") \
+                or "kite" not in str(old.get("source", "")).lower():
+            return carried
+        day, file_hm = old["data_date"], str(old.get("updated_at", ""))[11:16]
+        was = old.get("carried") if isinstance(old.get("carried"), dict) else {}
+        old_traded = set(old.get("traded_today") or [])
+        for s, p in (old.get("prices") or {}).items():
+            if s not in want or s in prices or not isinstance(p, (int, float)) or p <= 0:
+                continue
+            hm = str(was.get(s) or file_hm)
+            at = datetime.datetime.strptime(f"{day} {hm}", "%Y-%m-%d %H:%M").replace(tzinfo=IST)
+            if not datetime.timedelta(0) <= now_ist - at <= datetime.timedelta(minutes=CARRY_MINUTES):
+                continue
+            prices[s] = p
+            carried[s] = hm
+            if s in (old.get("prev_close") or {}):
+                PREV_CLOSE.setdefault(s, old["prev_close"][s])
+            if s in (old.get("circuits") or {}):
+                CIRCUITS.setdefault(s, old["circuits"][s])
+            if s in old_traded:
+                TRADED_TODAY.add(s)
+    except Exception as e:
+        print(f"  Nothing carried from the last round ({type(e).__name__})")
+    return carried
+
+
 def main():
     now_ist = datetime.datetime.now(IST)
     print(f"=== Kite Live Price Update: {now_ist.strftime('%Y-%m-%d %H:%M IST')} ===")
@@ -242,7 +281,7 @@ def main():
     try:
         prices = fetch_prices_kite(kite, symbols)
     except Exception as e:
-        print(f"  ERROR fetching quotes: {e}. Preserving existing file.")
+        print(f"  ERROR fetching quotes ({type(e).__name__}). Preserving existing file.")
         return
 
     prices.update(fetch_family_prices(kite, family, prices))
@@ -259,6 +298,10 @@ def main():
         print(f"::warning::Only {len(TRADED_TODAY)} of {len(prices)} quotes traded today - an exchange holiday missing "
               "from scripts/market_session.py? Preserving existing file.")
         return
+
+    carried = carry_forward(prices, set(symbols) | set(family), now_ist)
+    if carried:
+        print(f"::warning::{len(carried)} prices carried from an earlier round (their quote batch failed)")
 
     output = {
         "updated_at": now_ist.strftime("%Y-%m-%d %H:%M IST"),
@@ -282,6 +325,8 @@ def main():
         # today's circuit band, so order links never carry a limit Kite would reject
         "circuits": {k: v for k, v in CIRCUITS.items() if k in prices},
     }
+    if carried:   # symbol -> "HH:MM" of the round that really quoted it (notify.py runs no dip rule on these)
+        output["carried"] = carried
     os.makedirs("data", exist_ok=True)
     # write then rename: a run stopped mid-write (the loop's time limit) can't leave a cut-off file
     # for the loop to commit (review 27 Nov 2026)

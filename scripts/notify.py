@@ -133,9 +133,53 @@ def in_season(s, month):
     return 1 <= since <= (s.get("hold") or 0) - 1      # up-leg months, excluding the month it usually ends
 
 
-def swing_alerts(priv, prices, plans=({}, {}), prev=None, plan_account="huf"):
+def _ca_evidence(sym, pc, day, closes=None):
+    """Has Kite's previous close `pc` been re-based for a bonus/split with today as the ex-date?
+    True / False / None (can't tell). On an ex-date the exchange feed's previous close is already
+    the adjusted one (TECHM 30 Nov 2026: 907.0 against 1,813.9 in the nightly history; KAPSTON 10 Dec:
+    138.4 against 691.9), while on a real fall it equals the history's last close (APLAPOLLO 25 Nov,
+    SGMART 25-26 Nov: ratio 1.0000). So today's price / pc says nothing about a bonus, and a genuine
+    7-11% or 15-18% fall is no longer taken for one (review-40 L01). None when the history (NSE
+    daily bars, SME file as a fallback) doesn't end at the previous regular session."""
+    try:
+        want = _prev_session(day)
+        if not pc or want is None or _weekend_special_since(want, day):
+            return None
+        cl = (closes or _raw_closes)(sym, day.isoformat())
+        if not cl or cl[-1][0] != want.isoformat() or not cl[-1][1] or cl[-1][1] <= 0:
+            return None
+        r = pc / cl[-1][1]
+    except Exception:
+        return None
+    if abs(r - 1) <= PREV_CLOSE_TOL:
+        return False
+    return True if not 0.95 <= r <= 1.05 else None
+
+
+def _raw_closes(sym, today):
+    """(date, close) of the last few daily bars before `today`, unadjusted: the nightly NSE history,
+    else the public SME bhavcopy file. [] when there is neither."""
+    for folder in ("data/backtest/raw_ohlc", "data/sme/raw_ohlc"):
+        for name in (sym, sym[:-3] if sym.endswith("-SM") else None):
+            if not name:
+                continue
+            try:
+                with open(os.path.join(folder, f"{name}.json")) as f:
+                    raw = json.load(f)
+            except (OSError, ValueError):
+                continue
+            out = sorted((str(b["date"])[:10], float(b["close"])) for b in (raw or [])[-90:]
+                         if isinstance(b, dict) and b.get("date") and b.get("close") and str(b["date"])[:10] < today)
+            if out:
+                return out[-5:]
+    return []
+
+
+def swing_alerts(priv, prices, plans=({}, {}), prev=None, plan_account="huf", day=None, closes=None):
     """plans = open_plans(): a cycle-dip buy in the buy account follows its own plan, not the ledger's
-    automatic +-1.5% swing levels. prev = Kite's previous closes (bonus/split ex-date guard)."""
+    automatic +-1.5% swing levels. prev = Kite's previous closes (bonus/split ex-date guard).
+    day / closes: today's IST date and a (sym, today) -> [(date, close)] reader, for tests."""
+    day = day or dt.datetime.now(IST).date()
     o1, o3 = plans
     out = []
     accts, _ = priv.get_json("ledger/accounts.json", {"accounts": []})
@@ -161,13 +205,24 @@ def swing_alerts(priv, prices, plans=({}, {}), prev=None, plan_account="huf"):
             if aid == plan_account and pday and str(since) >= str(pday):
                 continue
             pc = (prev or {}).get(sym) or (prev or {}).get(h.get("zerodha_symbol") or "") or (prev or {}).get(f"{sym}-SM")
-            # a 1:10 / 1:5 / 1:4 bonus ex-date falls 9.1% / 16.7% / 20%, inside the 0.8 guard below (review R15)
-            # ... and a split the ledger hasn't applied yet leaves the price far under the old levels on later days
-            ca_like = ((bool(pc) and any(abs(p / pc / f - 1) <= 0.02 for f in (10 / 11, 5 / 6, 4 / 5)))
-                       or bool(sw.get("stop") and p < 0.8 * sw["stop"]))
-            if pc and p < 0.8 * pc:
+            # Bonus/split guard for the exit alert (worked out only when the price is at the exit level):
+            #  - Kite's previous close no longer equals last night's close: an ex-date today (_ca_evidence);
+            #  - it does equal it: a real fall, so the sell button stays (until 16 Dec 2026 any fall of
+            #    7.3-10.9% or 15-18.3%, a 10% lower circuit included, lost it as "bonus-like");
+            #  - no history to compare with: only a fall within 0.25% of a 1:10 / 1:5 / 1:4 bonus ratio;
+            #  - and a split the ledger hasn't applied yet leaves the price far under the old levels on later days.
+            ca_like = False
+            if sw.get("stop") and p <= sw["stop"]:
+                ev_ = _ca_evidence(sym, pc, day, closes) if pc else None
+                ca_like = (ev_ is True
+                           or (p < 0.8 * sw["stop"] and not (ev_ is False and pc >= 0.8 * sw["stop"]))   # not today's own crash
+                           or (ev_ is None and bool(pc)
+                               and any(abs(p / pc / f - 1) <= 0.0025 for f in (10 / 11, 5 / 6, 4 / 5))))
+            if pc and p < 0.8 * pc and _ca_evidence(sym, pc, day, closes) is not False:
                 # down >20% on yesterday (beyond any circuit band): a bonus/split ex-date the ledger
-                # hasn't applied yet - no sell button for the whole pre-bonus quantity (review E6)
+                # hasn't applied yet - no sell button for the whole pre-bonus quantity (review E6).
+                # Not when Kite's previous close equals last night's close: that is a real crash
+                # (a stock without a price band), and its exit alert must go out.
                 out.append((f"swing-ca:{aid}:{sym}:{since}", f"ℹ️ {sym} far below yesterday's close ({label})",
                             "Likely a bonus or split ex-date: swing levels resume once the ledger has it. No order button.",
                             3, "information_source"))
@@ -191,8 +246,9 @@ def swing_alerts(priv, prices, plans=({}, {}), prev=None, plan_account="huf"):
                 # exit: a limit 0.5% under the price so the order fills while the price is falling
                 out.append((f"swing-s:{aid}:{sym}:{sw['stop']}:{since}", f"🛑 {sym} at swing exit level ({label})",
                             f"Now {rupees(p)}. Target and exit are on the dashboard's Swing levels."
-                            + (" The price matches a bonus ratio or sits far under the levels: check for a bonus/split"
-                               " ex-date the ledger hasn't applied before selling. No order button." if ca_like else ""), 5, "warning",
+                            + (" Kite's previous close or the price points to a bonus/split (or it sits far under the"
+                               " levels): check for an ex-date the ledger hasn't applied before selling. No order button."
+                               if ca_like else ""), 5, "warning",
                             None if ca_like else spec(p * 0.995)))
     return out
 
@@ -873,8 +929,21 @@ def private_repo_reachable(priv, topic, now):
     else can work: say so once a day by ntfy (which needs no GitHub) and stop."""
     import urllib.error, urllib.request
     try:
-        urllib.request.urlopen(urllib.request.Request(f"https://api.github.com/repos/{priv.repo}", headers=priv.hdr),
-                               timeout=30).close()
+        with urllib.request.urlopen(urllib.request.Request(f"https://api.github.com/repos/{priv.repo}", headers=priv.hdr),
+                                    timeout=30) as r_:
+            exp_ = str(r_.headers.get("GitHub-Authentication-Token-Expiration") or "")[:10]
+        try:   # a fine-grained PAT carries its expiry date: warn from 14 days ahead, once a morning (review R20-2)
+            left_ = (dt.date.fromisoformat(exp_) - now.date()).days if exp_ else None
+            key_ = f"pat-expiring:{exp_}"
+            if (topic and left_ is not None and left_ <= 14 and dt.time(9, 20) <= now.time() < dt.time(9, 40)
+                    and key_ not in _local_sent(now.date().isoformat())):
+                send(topic, "🔑 GitHub token expires soon",
+                     f"SECRETS_REPO_PAT (the public repo's key to the private repo) expires on {exp_}, in {max(left_, 0)} "
+                     f"day(s). Renew it and re-save the secret in the nse-tracker repo settings; once it lapses there are "
+                     f"no prices, trade sync or alerts.", 4, "key", click="https://github.com/settings/personal-access-tokens")
+                _local_sent(now.date().isoformat(), [key_])
+        except Exception as e_:
+            print(f"::warning::token expiry check skipped ({type(e_).__name__})")
         return True
     except urllib.error.HTTPError as e:
         if e.code == 403 and (e.headers.get("X-RateLimit-Remaining") == "0" or e.headers.get("Retry-After")):
@@ -965,6 +1034,9 @@ def main():
     if fresh and isinstance(live.get("traded_today"), list):   # no trade yet today: no %-change (dip rules) on it
         tt_ = set(live["traded_today"])
         prev = {k: v for k, v in prev.items() if k in tt_}
+    prev_ca = dict(prev)   # the bonus/split guard keeps Kite's previous close for carried prices (review-40 L07)
+    if fresh and isinstance(live.get("carried"), dict):   # prices kept from an earlier round (their quote batch failed):
+        prev = {k: v for k, v in prev.items() if k not in live["carried"]}   # up to 15 min old, so no %-change rule on them
     links_on, buy_cfg = _links_config(priv)
 
     # GTT and order checks also refresh the private gtt/orders files the dashboard
@@ -979,7 +1051,7 @@ def main():
                 plans_ = ({}, {})
                 print(f"::warning::open plans not read for swing alerts ({type(e).__name__})")
             acct_ = (buy_cfg or {}).get("account") or "huf"
-            checks.insert(0, ("swing", lambda: swing_alerts(priv, prices, plans_, prev, acct_)))
+            checks.insert(0, ("swing", lambda: swing_alerts(priv, prices, plans_, prev_ca, acct_, now.date())))
     alerts, papers, papers3 = [], [], []
     for name, fn in checks:
         try:

@@ -15,20 +15,35 @@ class PrivateRepo:
         self.hdr = {"Authorization": f"Bearer {pat}", "Accept": "application/vnd.github+json",
                     "User-Agent": "nse-tracker"}
 
+    @staticmethod
+    def _req(url, headers, **kw):
+        """A request whose token is sent only to the URL asked for: urllib copies ordinary headers
+        to wherever a redirect points, any host included (review-20 R07-5)."""
+        h = dict(headers)
+        auth = h.pop("Authorization", None)
+        req = urllib.request.Request(url, headers=h, **kw)
+        if auth:
+            req.add_unredirected_header("Authorization", auth)
+        return req
+
     def get_bytes(self, path):
         """(bytes, sha) or (None, None) if missing. Files over 1 MB come back
         without content from this endpoint, so fetch those raw."""
+        req = self._req(self.base + path, self.hdr)
         try:
-            with urllib.request.urlopen(urllib.request.Request(self.base + path, headers=self.hdr), timeout=60) as r:
+            with urllib.request.urlopen(req, timeout=60) as r:
                 env = json.load(r)
         except urllib.error.HTTPError as e:
-            if e.code == 404:
+            # "missing" only when GitHub answered for the URL asked for. After a redirect the token is
+            # not sent, so a private file answers 404 there: that must raise, not read as "no file yet"
+            # (a caller would start from empty and could overwrite the real file) - review-40 L03.
+            if e.code == 404 and (e.geturl() or req.full_url) == req.full_url:
                 return None, None
             raise
         if env.get("content"):
             return base64.b64decode(env["content"]), env.get("sha")
         raw = dict(self.hdr, Accept="application/vnd.github.raw")
-        with urllib.request.urlopen(urllib.request.Request(self.base + path, headers=raw), timeout=120) as r:
+        with urllib.request.urlopen(self._req(self.base + path, raw), timeout=120) as r:
             return r.read(), env.get("sha")
 
     def get_json(self, path, default=None):
@@ -44,7 +59,7 @@ class PrivateRepo:
             body = {"message": message, "content": base64.b64encode(data).decode()}
             if sha:
                 body["sha"] = sha
-            req = urllib.request.Request(self.base + path, data=json.dumps(body).encode(), headers=self.hdr, method="PUT")
+            req = self._req(self.base + path, self.hdr, data=json.dumps(body).encode(), method="PUT")
             try:
                 with urllib.request.urlopen(req, timeout=120) as r:
                     return r.status
