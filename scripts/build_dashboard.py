@@ -35,23 +35,71 @@ calendar has no holiday at all for a year that starts within 45 days: the list f
 NSE's circular via scripts/market_session.py, never from this script. BUILD_TODAY=YYYY-MM-DD overrides "today" for tests.
 
 Usage: python scripts/build_dashboard.py [src] [out]   (defaults: app.src.html index.html)
-Needs node + npx (esbuild is fetched by npx, pinned below).
+Needs no node or npm. esbuild is ONE pinned file: the npm package of its Linux x64 program, downloaded from the
+npm registry and checked against the sha512 below BEFORE it is unpacked or run. A file that does not match stops the
+build (exit 1) with index.html untouched. Nothing else is fetched. To build offline, set ESBUILD_TARBALL to a local copy
+of the same .tgz (it gets the same check). To change the esbuild version, change ESBUILD_VERSION and ESBUILD_SHA512
+together (the value is `npm view @esbuild/linux-x64@<version> dist.integrity`) and confirm index.html comes out right.
 """
+import base64
 import datetime
+import hashlib
+import io
 import json
 import os
 import re
 import subprocess
 import sys
+import tarfile
 import tempfile
+import urllib.request
 
-ESBUILD = os.environ.get("ESBUILD", "esbuild@0.24.0")
+# ---- PINNED BUILD TOOL: the only thing this build downloads. Change the three values together. ----
+ESBUILD_VERSION = "0.24.0"
+ESBUILD_URL = f"https://registry.npmjs.org/@esbuild/linux-x64/-/linux-x64-{ESBUILD_VERSION}.tgz"
+ESBUILD_SHA512 = "sha512-vbutsFqQ+foy3wSSbmjBXXIJ6PL3scghJoM8zCL142cGaZKAdCZHyf+Bpu/MmX9zT9Q0zFBVKb36Ma5Fzfa8xA=="
+# ---------------------------------------------------------------------------------------------------
+ESBUILD_MAX_TGZ = 30_000_000
 MAX_BYTES = 1_500_000
 
 
 def fail(msg):
     print(f"::error::{msg}")
     sys.exit(1)
+
+
+def verified_esbuild(tmp):
+    """Fetch the pinned esbuild package, check its sha512, and only then unpack the one program file. Returns its path."""
+    if sys.platform != "linux" or os.uname().machine not in ("x86_64", "amd64"):
+        fail(f"the pinned esbuild is the Linux x64 program; this machine is {sys.platform} {os.uname().machine}")
+    local = os.environ.get("ESBUILD_TARBALL")
+    try:
+        if local:
+            with open(local, "rb") as f:
+                blob = f.read(ESBUILD_MAX_TGZ + 1)
+        else:
+            with urllib.request.urlopen(ESBUILD_URL, timeout=60) as resp:
+                blob = resp.read(ESBUILD_MAX_TGZ + 1)
+    except Exception as e:
+        fail(f"could not get the pinned esbuild package ({type(e).__name__})")
+    if len(blob) > ESBUILD_MAX_TGZ:
+        fail("the esbuild package is larger than expected: not used")
+    got = "sha512-" + base64.b64encode(hashlib.sha512(blob).digest()).decode()
+    if got != ESBUILD_SHA512:
+        fail(f"esbuild package failed its integrity check: expected {ESBUILD_SHA512}, got {got}. Nothing was run; index.html is unchanged.")
+    try:
+        with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as tar:
+            member = tar.getmember("package/bin/esbuild")
+            if not member.isfile():
+                raise ValueError("not a regular file")
+            data = tar.extractfile(member).read()
+    except Exception as e:
+        fail(f"the esbuild package could not be unpacked ({type(e).__name__})")
+    path = os.path.join(tmp, "esbuild")
+    with open(path, "wb") as f:
+        f.write(data)
+    os.chmod(path, 0o700)
+    return path
 
 
 def calendar_check(html, src):
@@ -113,7 +161,7 @@ def main():
         src_js = os.path.join(tmp, "app.jsx")
         out_js = os.path.join(tmp, "app.js")
         open(src_js, "w", encoding="utf-8").write(jsx[0].group(2))
-        cmd = ["npx", "--yes", ESBUILD, src_js, "--loader:.jsx=jsx", "--jsx=transform",
+        cmd = [verified_esbuild(tmp), src_js, "--loader:.jsx=jsx", "--jsx=transform",
                "--target=es2018", "--charset=utf8", f"--outfile={out_js}", "--log-level=warning"]
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0:
