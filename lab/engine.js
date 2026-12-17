@@ -353,8 +353,8 @@
     }
     const mc = ctx.mc;
     if (!mc || mc.error) add("CAUTION", "odds", "Time Machine not run for this plan");
-    else if (mc.meanNet <= -0.0025) add("BLOCK", "odds", `Time Machine average is ${(mc.meanNet * 100).toFixed(2)}% a trade after costs: leans against you`);
-    else if (mc.meanNet < 0) add("CAUTION", "odds", `Time Machine average is ${(mc.meanNet * 100).toFixed(2)}% a trade after costs: about a coin flip`);
+    else if (mc.meanNet <= -0.0025) add("BLOCK", "odds", `Time Machine average is ${(mc.meanNet * 100).toFixed(2)}% a trade after costs`);
+    else if (mc.meanNet < 0) add("CAUTION", "odds", `Time Machine average is ${(mc.meanNet * 100).toFixed(2)}% a trade after costs`);
     else add("PASS", "odds", `Time Machine average ${(mc.meanNet * 100).toFixed(2)}% a trade after costs; target first ${(mc.pTarget * 100).toFixed(0)}%, stop first ${(mc.pStop * 100).toFixed(0)}%`);
     const h = ctx.hist;
     if (h && !h.error) {
