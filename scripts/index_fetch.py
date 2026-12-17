@@ -63,9 +63,69 @@ def fetch_chunk(start_str, end_str):
     indices_param = ",".join(TRACKED_INDICES)
     url = (f"{WORKER_URL}/indices?start={start_str}&end={end_str}"
            f"&indices={urllib.parse.quote(indices_param)}")
+    also = [k for k in sorted(_special_sessions()) if start_str <= k <= end_str
+            and datetime.date.fromisoformat(k).weekday() >= 5]
+    if also:                              # weekend special sessions are read only when named (L13)
+        url += f"&also={','.join(also)}"
     req = urllib.request.Request(url, headers={"User-Agent": "nse-tracker-backtest/1.0"})
     with urllib.request.urlopen(req, timeout=90) as resp:
         return json.loads(resp.read().decode())
+
+
+def _special_sessions():
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from market_session import SPECIAL_SESSIONS
+        return SPECIAL_SESSIONS
+    except Exception:
+        return {}
+
+
+HEAL_SYMBOLS = ("RELIANCE", "HDFCBANK", "TCS", "INFY")
+HEAL_PER_RUN = int(os.environ.get("INDEX_HEAL_PER_RUN", "0"))   # 0 = off until the owner approves adding old index sessions (Cycles inputs); set 6 to heal
+HEAL_MAX_TRIES = 4
+
+
+def index_holes():
+    """Sessions the stock archive has (a bar in at least 3 of the 4 reference large caps) but Nifty 50 has not.
+    The daily refresh merges whatever comes back and starts a week before the newest bar, so a day NSE
+    failed to serve inside a chunk was never asked for again: 12 weekday sessions since 2020 (L13)."""
+    seen = {}
+    for s_ in HEAL_SYMBOLS:
+        for pt in load_json(os.path.join(DATA_DIR, "raw_ohlc", f"{s_}.json"), []):
+            if isinstance(pt, dict) and pt.get("date"):
+                seen[pt["date"]] = seen.get(pt["date"], 0) + 1
+    have = {pt.get("date") for pt in load_json(os.path.join(INDEX_DIR, "Nifty_50.json"), []) if isinstance(pt, dict)}
+    if not have:
+        return []
+    return sorted(d for d, n in seen.items() if n >= 3 and d not in have and min(have) < d < max(have))
+
+
+def heal_holes(progress, budget_end):
+    """Ask for a few of those days, one day per request, newest first; each at most HEAL_MAX_TRIES runs."""
+    tries = progress.get("heal_tries") if isinstance(progress.get("heal_tries"), dict) else {}
+    holes = index_holes()
+    todo = [d for d in reversed(holes) if int(tries.get(d, 0)) < HEAL_MAX_TRIES][:HEAL_PER_RUN]
+    got = 0
+    for d in todo:
+        if time.time() > budget_end:
+            break
+        tries[d] = int(tries.get(d, 0)) + 1
+        try:
+            result = fetch_chunk(d, d)
+        except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, ValueError):
+            continue
+        day = {n: [pt for pt in (v or []) if isinstance(pt, dict) and pt.get("date") == d]
+               for n, v in (result.get("indices") or {}).items()} if isinstance(result, dict) else {}
+        day = {n: v for n, v in day.items() if v}
+        if day:
+            merge_indices(day)
+            got += 1
+        time.sleep(2)
+    left = set(index_holes())
+    progress["heal_tries"] = {d: n for d, n in tries.items() if d in left}
+    if holes:
+        print(f"Index holes (sessions in the stock files, not in Nifty 50): {len(holes)}; asked for {len(todo)}, filled {got}.")
 
 
 def merge_indices(chunk_indices):
@@ -179,6 +239,11 @@ def daily_refresh(progress):
         progress["daily_frontier"] = _newest_nifty() or frontier
         s = e + datetime.timedelta(days=1)
         time.sleep(2)
+    if not failed:
+        try:
+            heal_holes(progress, budget_end)
+        except Exception as ex:           # healing old days must never fail the daily run
+            print(f"Index hole check skipped ({type(ex).__name__}).")
     progress["last_daily_refresh"] = datetime.datetime.now().isoformat()
     progress["last_daily_range"] = f"{start}..{today}"
     print(f"Daily index refresh merged {len(merged)} indices.")

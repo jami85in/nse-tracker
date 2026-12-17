@@ -23,6 +23,10 @@ try:
     from market_session import HOLIDAYS  # noqa: E402
 except Exception:                        # the fetch must keep working if the calendar module moves
     HOLIDAYS = {}
+try:
+    from market_session import SPECIAL_SESSIONS  # noqa: E402
+except Exception:
+    SPECIAL_SESSIONS = {}
 
 WORKER_URL = os.environ.get("BACKTEST_WORKER_URL", "").rstrip("/")
 CHUNK_DAYS = int(os.environ.get("BACKTEST_CHUNK_DAYS", "28"))
@@ -89,7 +93,7 @@ URL_BATCH = 1500
 # pass starts. The chosen names are kept in the progress file so later runs of the pass use the same list.
 ONLY_SHORT_BARS = int(os.environ.get("BACKTEST_ONLY_SHORT_BARS", "0") or 0)
 # A day is settled (not asked for again) when its status is one of these.
-SETTLED = ("ok", "no_file", "wrong_date", "copy")
+SETTLED = ("ok", "no_file", "wrong_date", "copy", "not_served")
 NET_ERRORS = (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError, ValueError)
 INDEX_CALENDAR = os.path.join(DATA_DIR, "raw_indices", "Nifty_50.json")
 # Optional one-off: fetch exactly these past dates (comma separated) and add them where a stock has no bar
@@ -97,6 +101,30 @@ INDEX_CALENDAR = os.path.join(DATA_DIR, "raw_indices", "Nifty_50.json")
 ONLY_DATES = [x.strip() for x in os.environ.get("BACKTEST_DATES", "").split(",") if x.strip()]
 MISSING_KEEP_DAYS = 60        # a past day still missing is asked for again on later runs for this long...
 MISSING_MAX_TRIES = 5         # ...on at most this many different dates
+# Renamed stocks: {"OLD": {"to": "NEW", ...}} (scripts/stitch_renames.py joins the price files). A row
+# that still comes under an old symbol is saved in the new symbol's file, and old symbols are never
+# tracked. No file, or an empty or unreadable one: no mapping, exactly as before.
+RENAMES_PATH = os.environ.get("BACKTEST_RENAMES_PATH", "data/symbol_renames.json")
+
+
+def load_renames(path=None):
+    try:
+        with open(path or RENAMES_PATH) as f:
+            raw = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    out = {o: r["to"] for o, r in raw.items()
+           if isinstance(o, str) and isinstance(r, dict) and isinstance(r.get("to"), str) and r["to"] and r["to"] != o}
+    return {o: t for o, t in out.items() if t not in out}      # a chain (A->B, B->C) is not followed
+
+
+RENAMES = load_renames()
+
+
+def without_renamed(syms):
+    return [s for s in syms if s not in RENAMES] if RENAMES else syms
 
 
 def load_json(path, default):
@@ -124,7 +152,7 @@ def get_symbol_universe():
                                          headers={"User-Agent": "nse-tracker-backtest/1.0"})
             with urllib.request.urlopen(req, timeout=60) as resp:
                 live = json.loads(resp.read().decode()).get("symbols") or []
-            new = sorted(set(live) - set(syms))
+            new = sorted(set(live) - set(syms) - set(RENAMES))
             if new and len(live) > len(syms) // 2:
                 syms = sorted(set(syms) | set(new))
                 save_json(SYMBOLS_PATH, syms)
@@ -132,7 +160,7 @@ def get_symbol_universe():
         except Exception as e:
             print(f"Universe refresh skipped ({type(e).__name__}); using the saved list.")
     if syms:
-        return syms
+        return without_renamed(syms)
     try:
         universe_param = "?universe=all&debug=1" if UNIVERSE == "all" else ""
         url = f"{WORKER_URL}/symbols{universe_param}"
@@ -145,7 +173,7 @@ def get_symbol_universe():
                 print(f"Worker debug log: {data['debug']}")
             return []
         if data.get("symbols"):
-            universe = sorted(data["symbols"])
+            universe = without_renamed(sorted(data["symbols"]))
             save_json(SYMBOLS_PATH, universe)
             print(f"Seeded {len(universe)} symbols ({UNIVERSE} universe) via Worker, as_of={data.get('as_of')}")
             return universe
@@ -166,7 +194,7 @@ def get_symbol_universe():
             with urllib.request.urlopen(req, timeout=60) as resp:
                 data = json.loads(resp.read().decode())
             if data.get("symbols"):
-                universe = sorted(data["symbols"])
+                universe = without_renamed(sorted(data["symbols"]))
                 save_json(SYMBOLS_PATH, universe)
                 print(f"Fallback: seeded {len(universe)} Nifty 500 symbols.")
                 return universe
@@ -182,9 +210,29 @@ def fetch_chunk(start_str, end_str, symbols):
         url += f"&symbols={urllib.parse.quote(','.join(symbols))}"
     if SERIES:
         url += f"&series={urllib.parse.quote(SERIES)}"
+    also = weekend_sessions(start_str, end_str)
+    if also:                              # the worker reads Saturday / Sunday files only when they are named (L13)
+        url += f"&also={','.join(also)}"
     req = urllib.request.Request(url, headers={"User-Agent": "nse-tracker-backtest/1.0"})
     with urllib.request.urlopen(req, timeout=90) as resp:
         return json.loads(resp.read().decode())
+
+
+def is_session_day(d):
+    """A weekday, or a Saturday / Sunday that market_session lists as a special session (Muhurat, budget day)."""
+    return d.weekday() < 5 or d.isoformat() in SPECIAL_SESSIONS
+
+
+def weekend_sessions(start_str, end_str):
+    """Listed special sessions on a Saturday or Sunday from start to end, as ISO dates."""
+    out = []
+    for k in sorted(SPECIAL_SESSIONS):
+        try:
+            if start_str <= k <= end_str and datetime.date.fromisoformat(k).weekday() >= 5:
+                out.append(k)
+        except ValueError:
+            pass
+    return out
 
 
 _calendar = None
@@ -304,8 +352,9 @@ def process_one_chunk(symbols, progress):
 
 
 def expected_days(first, last, today, use_calendar=False):
-    """Weekdays from first to last that should have a bar. The worker never reads a Saturday or
-    Sunday file, so those are left out. Known holidays are left out; with use_calendar, so is an
+    """Days from first to last that should have a bar: weekdays, plus a Saturday or Sunday that
+    market_session lists as a special session (L13: none of those was ever asked for, so 8 Nov 2026
+    is in no file). Known holidays are left out; with use_calendar, so is an
     older day on which neither the Nifty 50 file nor the reference stocks have a bar (a holiday
     this year's list does not hold), so a real holiday is not chased as a missing day."""
     cal = session_calendar() if use_calendar else None
@@ -314,8 +363,8 @@ def expected_days(first, last, today, use_calendar=False):
     d = first
     while d <= last:
         k = d.isoformat()
-        if d.weekday() < 5 and k not in HOLIDAYS:
-            if not (cal and lo <= k <= hi and k not in cal and d < today - datetime.timedelta(days=7)):
+        if is_session_day(d) and k not in HOLIDAYS:
+            if k in SPECIAL_SESSIONS or not (cal and lo <= k <= hi and k not in cal and d < today - datetime.timedelta(days=7)):
                 out.append(d)
         d += datetime.timedelta(days=1)
     return out
@@ -370,7 +419,9 @@ def request_days(start_str, end_str, symbols):
     global _client_filter, _worker_reports_days
     wanted = set(symbols)
     client = _use_client_filter(symbols)
-    batches = [None] if client else [symbols[i:i + URL_BATCH] for i in range(0, len(symbols), URL_BATCH)]
+    # names sent in the address: the old name of a wanted renamed stock is asked for too
+    ask = list(symbols) + sorted(o for o, t in RENAMES.items() if t in wanted and o not in wanted)
+    batches = [None] if client else [ask[i:i + URL_BATCH] for i in range(0, len(ask), URL_BATCH)]
     bars, ok, status = {}, None, {}
     for bi, batch in enumerate(batches):
         if bi:
@@ -397,14 +448,15 @@ def request_days(start_str, end_str, symbols):
             return {}, set(), {}, "bad_answer"
         seen = set()
         for sym, series in ohlc.items():
-            keep = sym in wanted
+            to = RENAMES.get(sym, sym)        # a row under an old symbol belongs to the new symbol's file
+            keep = to in wanted
             for pt in series or []:
                 d = pt.get("date") if isinstance(pt, dict) else None
                 if not d:
                     continue
                 seen.add(d)
-                if keep:
-                    bars.setdefault(d, {})[sym] = pt
+                if keep and (to == sym or to not in bars.get(d, {})):   # the new symbol's own row wins
+                    bars.setdefault(d, {})[to] = pt
         days = r.get("days")
         if isinstance(days, dict):            # new worker: a status for every weekday it tried
             _worker_reports_days = True
@@ -462,7 +514,8 @@ def fetch_days(expected, symbols, newest_first=False):
                     by_date[k] = bars.get(k, {})
                     status[k] = "ok"
                 else:
-                    status[k] = err or st.get(k) or "no_data"
+                    # an older worker skips every Saturday and Sunday and says nothing about them: asking again cannot help
+                    status[k] = err or st.get(k) or ("not_served" if d.weekday() >= 5 and _worker_reports_days else "no_data")
         pending = [d for d in pending if status[d.isoformat()] not in SETTLED]
         if not pending:
             break
@@ -511,8 +564,9 @@ def by_symbol(by_date):
 
 def log_days(status, today_iso=""):
     missing = [k for k in sorted(status) if status[k] not in SETTLED]
-    closed = [k for k in sorted(status) if status[k] in ("no_file", "wrong_date", "copy")]
-    words = {"no_file": "no file at NSE", "wrong_date": "another day's file", "copy": "copy of the previous session"}
+    closed = [k for k in sorted(status) if status[k] in ("no_file", "wrong_date", "copy", "not_served")]
+    words = {"no_file": "no file at NSE", "wrong_date": "another day's file", "copy": "copy of the previous session",
+             "not_served": "weekend session the worker did not read: update the worker, then fetch it as a named date"}
     if closed:
         print("  no session data (holiday, or not published yet): "
               + ", ".join(f"{k} ({words[status[k]]})" for k in closed))
@@ -555,7 +609,7 @@ def run_daily_refresh(symbols):
             day = datetime.date.fromisoformat(k)
         except ValueError:
             owed.pop(k); continue
-        if k < start and day.weekday() < 5 and int(owed[k].get("tries", 0)) < MISSING_MAX_TRIES:
+        if k < start and is_session_day(day) and int(owed[k].get("tries", 0)) < MISSING_MAX_TRIES:
             extra.append(day)
     print(f"Daily OHLC refresh: {start} -> {end} for {len(symbols)} symbols "
           f"({len(expected)} weekdays{f', plus {len(extra)} earlier day(s) still owed' if extra else ''})...")
@@ -610,8 +664,8 @@ def run_dates(symbols):
             d = datetime.date.fromisoformat(x)
         except ValueError:
             print(f"  {x[:12]!r}: not a date (YYYY-MM-DD) — ignored"); continue
-        if d >= today or d.weekday() >= 5 or x in HOLIDAYS:
-            print(f"  {x}: today/future, a weekend or a listed holiday — ignored"); continue
+        if d >= today or not is_session_day(d) or x in HOLIDAYS:
+            print(f"  {x}: today/future, a weekend that is not a listed special session, or a listed holiday — ignored"); continue
         days.append(d)
     if not days:
         print("No usable date."); return 1

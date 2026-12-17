@@ -96,6 +96,15 @@ def fetch_sme_symbols():
 def fetch_chunk(start, end):
     url = (f"{WORKER}/backtest?start={start.isoformat()}&end={end.isoformat()}"
            f"&series={SERIES}")
+    try:                                  # weekend special sessions are read only when named (L13)
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from market_session import SPECIAL_SESSIONS
+        also = [k for k in sorted(SPECIAL_SESSIONS) if start.isoformat() <= k <= end.isoformat()
+                and datetime.date.fromisoformat(k).weekday() >= 5]
+    except Exception:
+        also = []
+    if also:
+        url += f"&also={','.join(also)}"
     return http_get_json(url)
 
 
