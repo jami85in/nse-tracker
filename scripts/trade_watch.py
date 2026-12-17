@@ -131,6 +131,7 @@ def main():
     if not (repo and pat):
         return 0
     gh = GitHub(repo, pat)
+    failed = 0
     for name, token_path, key_env, daily_dir in ACCOUNTS:
         api_key = os.environ.get(key_env, "")
         if not api_key:
@@ -139,6 +140,13 @@ def main():
             watch(name, token_path, api_key, daily_dir, gh)
         except Exception as e:                # one account failing mustn't stop the others
             print(f"::warning::trade sync skipped one account this round ({type(e).__name__})")
+            # A login Kite refuses has its own phone alert (notify.py). Anything else (private repo not
+            # readable or writable, Kite down) must reach the loop's 3-rounds-in-a-row notice: with exit 0
+            # the day's trade sync could fail every round unseen (review-40 L17).
+            if type(e).__name__ != "TokenException":
+                failed += 1
+    if failed:
+        return 3
     return 0
 
 

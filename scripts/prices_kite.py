@@ -12,12 +12,13 @@ haven't done today's Kite login on the kite-login page yet — this exits cleanl
 touching prices_live.json, preserving whatever was there before.
 
 Runs every 2 minutes (INTERVAL_SECONDS) inside the price loop of
-.github/workflows/prices_kite.yml (Kite Connect allows ~3 requests/second;
-the quote endpoint takes up to 500 instruments per call). An exchange
+.github/workflows/prices_kite.yml (Kite Connect allows 1 quote request a second,
+so the calls of one round are spaced by _paced_quote; the quote endpoint takes up
+to 500 instruments per call). An exchange
 holiday missing from scripts/market_session.py is caught from 09:17 by the
 traded-today check, which keeps the old prices file.
 """
-import json, os, sys, datetime
+import json, os, sys, datetime, time
 from kiteconnect import KiteConnect
 from kite_token_reader import get_kite_token
 import market_session
@@ -93,6 +94,22 @@ def get_symbols():
     return sorted(symbols)
 
 
+QUOTE_GAP = 1.1      # seconds between quote calls: Kite's quote limit is 1 request a second per API key
+_last_quote = [0.0]
+
+
+def _paced_quote(kite, instruments):
+    """kite.quote(), never sooner than QUOTE_GAP after the previous call of this run. The round's 2-4 calls
+    (two batches, the -BE/-BZ retry, the family names) used to go out back to back (review-40 L17)."""
+    wait = QUOTE_GAP - (time.monotonic() - _last_quote[0])
+    if wait > 0:
+        time.sleep(wait)
+    try:
+        return kite.quote(instruments)
+    finally:
+        _last_quote[0] = time.monotonic()
+
+
 def get_family():
     """Holdings of the family accounts other than the HUF, written by
     fetch_family_holdings.py: symbol -> Kite instruments to try, best first
@@ -118,7 +135,7 @@ def fetch_family_prices(kite, family, have):
     got = {}
     for i in range(0, len(wanted), 400):
         try:
-            for key, q in kite.quote(wanted[i:i + 400]).items():
+            for key, q in _paced_quote(kite, wanted[i:i + 400]).items():
                 p = q.get("last_price")
                 if p and p > 0:
                     got[key] = round(float(p), 2)
@@ -182,12 +199,11 @@ def fetch_prices_kite(kite, symbols):
         batch = instruments[i:i + BATCH]
         try:
             try:
-                quotes = kite.quote(batch)
+                quotes = _paced_quote(kite, batch)
             except Exception as e1:              # one retry, so a hiccup doesn't drop ~400 symbols
                 print(f"  Batch fetch error ({type(e1).__name__}) - retrying once")
-                import time
                 time.sleep(2)
-                quotes = kite.quote(batch)
+                quotes = _paced_quote(kite, batch)
             _take(quotes, prices)
         except Exception as e:
             print(f"::warning::Quote batch of {len(batch)} symbols failed twice ({type(e).__name__}) - those prices are missing this round")
@@ -198,7 +214,7 @@ def fetch_prices_kite(kite, symbols):
         alt = {f"{s}-{x}": s for s in missing for x in ("BE", "BZ")}
         ALIAS.update(alt)
         try:
-            _take(kite.quote([f"NSE:{k}" for k in alt]), prices)
+            _take(_paced_quote(kite, [f"NSE:{k}" for k in alt]), prices)
         except Exception as e:
             print(f"  -BE/-BZ retry failed ({type(e).__name__})")
         moved = {v for v in alt.values() if v in prices}

@@ -122,7 +122,19 @@ def main():
         # nothing printed here: even a count says "bought something today" in a public log (review R09)
     except Exception as e:
         print(f"  WARNING: kite.positions() fetch failed ({type(e).__name__}) — continuing with "
-              f"holdings()-only data, not fatal.")
+              f"holdings() and the symbols of today's earlier sync, not fatal.")
+        # Without positions() a stock bought today is missing, and the dashboard reads "absent" as "sold"
+        # and drops it until the next hourly sync. Keep the symbols this file already listed TODAY
+        # (never an older day's: those could be stocks sold since) - review-40 L17.
+        try:
+            with open(OUT_PATH) as f:
+                old = json.load(f)
+            if str(old.get("updated_at", ""))[:10] == now_ist.strftime("%Y-%m-%d"):
+                for s_, v_ in (old.get("holdings") or {}).items():
+                    if isinstance(v_, dict):
+                        holdings.setdefault(s_, {"exchange": v_.get("exchange")})
+        except (OSError, ValueError, AttributeError):
+            pass
 
     # Sanity guard: the frontend now treats "symbol absent from this file"
     # as "you sold it" and REMOVES it from Long-Term Holdings. That makes

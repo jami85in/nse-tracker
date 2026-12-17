@@ -1223,6 +1223,8 @@ def main():
         # A GitHub error/timeout here used to lose the whole round. Send anyway (the runner's own
         # record still stops repeats) and save nothing, so the month's file is never overwritten.
         print(f"::warning::alert state not readable this round ({type(e).__name__}) - sending, saving nothing")
+        SKIPPED.append("state")   # exit 3: a record that stays unreadable holds back every swing/GTT/order alert of
+        # a fresh runner, and until now only this log line said so (review-40 L16)
         state_ok, state, sha, levels, lsha = False, {}, None, {}, None
         sent_today, sticky = set(_local_sent(today)), set()
     # One buy alert per stock per day across both dip rules: a stock already alerted by one
@@ -1271,7 +1273,10 @@ def main():
             syms = []
             for a in group:                     # titles read "<icon> SYMBOL ..."
                 s_ = ((a[1].split(" ")[1] if " " in a[1] else "?") + ("*" if kind == "dip3-close" and "buy month" in a[1] else "")
-                      + (" (repeat)" if "Repeat:" in a[2] else ""))
+                      + (" (repeat)" if "Repeat:" in a[2] else "")
+                      # swing / GTT / order alerts end "(HUF)", "(Wife)", "(Mother)": the summary keeps it (review-40 L16)
+                      + (" (" + a[1].rsplit(" (", 1)[1] if kind.startswith(("swing-", "gtt-", "ord-")) and " (" in a[1]
+                         and a[1].endswith(")") else ""))
                 if s_ not in syms:
                     syms.append(s_)
             specs = [a[5] for a in group if len(a) > 5 and a[5]]
@@ -1345,6 +1350,9 @@ def main():
     if delivered:
         state[today] = sorted({k_ for k_ in sent_today if not k_.startswith("_")} | {d for d in delivered if not d.startswith("swing-")})
     new_levels = {d for d in delivered if d.startswith("swing-")}
+    if state_ok:   # plus level alerts this runner sent in a round that couldn't read or save the record: without
+        # this they stayed on the runner only and repeated after the 14:40 handover and the next morning (review-40 L16)
+        new_levels |= {k_ for k_ in sent_today if k_.startswith("swing-")} - sticky
     if new_levels and state_ok:
         try:
             priv.put_json("notify/levels.json", {"sent": sorted(sticky | new_levels)}, f"notify levels {today}", lsha)
