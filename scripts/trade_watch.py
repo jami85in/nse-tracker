@@ -10,7 +10,8 @@ account's daily file there (ledger/daily/<today>.json for the HUF,
 ledger/accounts/<name>/daily/<today>.json for the others): the same file, format and merge-by-trade-id
 that the evening kite_capture.py uses, so the two never conflict. That commit
 starts the private Trade Ledger workflow, and the dashboard shows the trade
-about 10-15 minutes after it executes, not the next evening.
+about 10-15 minutes after it executes (up to about 40 when another trade was
+written in the last 25 minutes - see HOLD_MIN), not the next evening.
 
 Only trades are written. The holdings snapshot stays with the evening capture:
 during the day Kite still lists today's buys under positions, not holdings.
@@ -73,15 +74,35 @@ class GitHub:
             return r.status
 
 
+# Each write here starts the private Trade Ledger rebuild (about 6 minutes of the private repo's
+# Actions minutes). Write at most once per HOLD_MIN: a newer trade waits for a later round. Nothing
+# is lost - every round asks Kite again and compares with the private file - and the after-close
+# capture rebuilds everything anyway. The day's first trade goes out at once (owner, 18 Dec 2026).
+HOLD_MIN = 25
+
+
+def _held(cur, now_str):
+    """True when the private daily file was written less than HOLD_MIN minutes ago. Any time it
+    cannot read (another format, a clock change) means "not held": write as before."""
+    try:
+        last = dt.datetime.strptime(str((cur or {}).get("captured_at") or "")[:16], "%Y-%m-%d %H:%M")
+        now = dt.datetime.strptime(str(now_str)[:16], "%Y-%m-%d %H:%M")
+    except ValueError:
+        return False
+    return dt.timedelta(0) <= now - last < dt.timedelta(minutes=HOLD_MIN)
+
+
 def sync(trades, gh, today, now_str, daily_dir="ledger/daily"):
     """Merge `trades` into <daily_dir>/<today>.json in the private repo.
-    Returns True if the file was written, False if it already had them all."""
+    Returns True if the file was written, False if it already had them all or the write is held (HOLD_MIN)."""
     path = f"{daily_dir}/{today}.json"
     for attempt in range(3):
         cur, sha = gh.get(path)
         have = {_key(t): t for t in ((cur or {}).get("trades") or [])}
         new = [t for t in trades if _key(t) not in have]
         if not new:
+            return False
+        if _held(cur, now_str):
             return False
         for t in trades:                     # refresh rows Kite re-sends, add the new ones
             have[_key(t)] = t
