@@ -41,9 +41,15 @@
  * A slow or failed read is tried again once or twice here (short pause; never after 401/403/404),
  * within a budget of 45 reads and 55 seconds per request; days beyond the budget come back as
  * "not_tried". The old fields are unchanged.
+ *
+ * Shared key (17 Dec 2026). When the secret PROXY_KEY is set on this worker, every request except the
+ * CORS preflight (OPTIONS, which carries no data) must send it in the X-Proxy-Key header; anything else
+ * gets an empty 401, including the help text at the root and unknown paths. The key is never read from
+ * the address, never logged and never sent back or on to NSE. With no PROXY_KEY secret (or an empty
+ * one) the worker answers exactly as before.
  */
 
-const WORKER_VERSION = "2026-12-17.1";
+const WORKER_VERSION = "2026-12-17.2";
 const READ_TIMEOUT_MS = 15000;
 const READ_BUDGET = 45;         // Cloudflare's free plan allows 50 outgoing requests per call
 const TIME_BUDGET_MS = 55000;   // callers wait 90 s
@@ -238,9 +244,35 @@ async function fetchLatestBhav(fetchFn) {
   return null;
 }
 
+// The secret this worker expects, or null when none is set (then nothing is asked of the caller).
+function expectedKey(env) {
+  const k = env && typeof env.PROXY_KEY === "string" ? env.PROXY_KEY.trim() : "";
+  return k ? k : null;
+}
+
+// Compare without leaking where two values differ or how long they are: both are hashed (SHA-256)
+// and the two 32-byte results are compared in full, with no early exit.
+async function sameKey(given, expected) {
+  const enc = new TextEncoder();
+  const [a, b] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(typeof given === "string" ? given : "")),
+    crypto.subtle.digest("SHA-256", enc.encode(expected)),
+  ]);
+  const x = new Uint8Array(a), y = new Uint8Array(b);
+  let diff = (typeof given === "string" && given.length) ? 0 : 1;
+  for (let i = 0; i < x.length; i++) diff |= x[i] ^ y[i];
+  return diff === 0;
+}
+
 export default {
-  async fetch(request) {
+  async fetch(request, env) {
     if (request.method === "OPTIONS") return new Response(null, { headers: CORS });
+    const expected = expectedKey(env);
+    if (expected !== null) {
+      let ok = false;
+      try { ok = await sameKey(request.headers.get("X-Proxy-Key"), expected); } catch { ok = false; }
+      if (!ok) return new Response(null, { status: 401, headers: { "Cache-Control": "no-store" } });
+    }
     const url = new URL(request.url);
 
     // ── /symbols — Nifty 500 list, or full EQ universe with ?universe=all ──
