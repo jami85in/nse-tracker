@@ -1,9 +1,11 @@
 {
-  "generated": "2026-12-17 17:40 IST",
+  "generated": "2026-12-17 20:39 IST",
   "repaired_count": 0,
-  "flagged_count": 7,
+  "flagged_count": 9,
   "repaired": [],
   "flagged": [
+    "CYBERTECH [BLAST]: removed, bars missing 2026-01-22 to 2026-11-19 (only 20 bars after it)",
+    "MBLINFRA [BLAST]: removed, bars missing 2026-01-22 to 2026-11-19 (only 20 bars after it)",
     "GTPL [SQUEEZE]: entry_price is not the 2026-12-10 close (differs +1.4%)",
     "PARKHOTELS [SQUEEZE]: entry_price is not the 2026-12-15 close (differs +0.8%)",
     "RADICO [SQUEEZE]: entry_price is not the 2026-12-11 close (differs +0.6%)",
