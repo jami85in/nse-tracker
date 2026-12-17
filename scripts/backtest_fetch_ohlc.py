@@ -16,7 +16,7 @@ Same resumable, multi-chunk-per-run design as before. Existing close-only
 raw_closes/*.json files are left in place (harmless, superseded going
 forward) — new data lands in raw_ohlc/*.json.
 """
-import json, os, sys, time, datetime, http.client, urllib.request, urllib.error, urllib.parse
+import re, json, os, sys, time, datetime, http.client, urllib.request, urllib.error, urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
@@ -29,6 +29,38 @@ except Exception:
     SPECIAL_SESSIONS = {}
 
 WORKER_URL = os.environ.get("BACKTEST_WORKER_URL", "").rstrip("/")
+
+# Shared key of the price proxy (17 Dec 2026). When the BACKTEST_PROXY_KEY secret is set it goes out as the
+# X-Proxy-Key header: only to the worker address, only over https, never on to a redirect target (urllib does
+# not copy an "unredirected" header), never in the address and never printed. Not set = not sent, as before.
+_PROXY_KEY = os.environ.get("BACKTEST_PROXY_KEY", "").strip()
+if _PROXY_KEY and not re.fullmatch(r"[!-~]+", _PROXY_KEY):
+    print("::warning::BACKTEST_PROXY_KEY holds a space or a character that cannot go in a header: key not sent.")
+    _PROXY_KEY = ""
+
+
+def _keyed(req):
+    u = req.full_url
+    if (_PROXY_KEY and WORKER_URL and u.startswith(WORKER_URL + "/")
+            and u.startswith(("https://", "http://127.0.0.1:", "http://localhost:"))):
+        req.add_unredirected_header("X-Proxy-Key", _PROXY_KEY)
+    return req
+
+
+class _KeyRefused(urllib.request.BaseHandler):
+    """A 401 from the worker means the shared key is missing or wrong. Asking again cannot help, and the
+    callers would count it as days without data, so the run stops at once: exit 78, nothing marked."""
+    def http_error_401(self, req, fp, code, msg, hdrs):
+        if WORKER_URL and req.full_url.startswith(WORKER_URL + "/"):
+            print("::error::The price proxy refused this run (HTTP 401, "
+                  + ("a key was sent" if _PROXY_KEY else "no key was sent")
+                  + "): the GitHub secret BACKTEST_PROXY_KEY is missing or differs from the PROXY_KEY secret "
+                  "of the Cloudflare worker. Stopped; no day was marked as failed. Enter the same value in "
+                  "both, or delete PROXY_KEY on the worker to reopen it.", flush=True)
+            raise SystemExit(78)
+
+
+urllib.request.install_opener(urllib.request.build_opener(_KeyRefused()))
 CHUNK_DAYS = int(os.environ.get("BACKTEST_CHUNK_DAYS", "28"))
 START_DATE = os.environ.get("BACKTEST_START_DATE", "2020-09-01")
 UNIVERSE = os.environ.get("BACKTEST_UNIVERSE", "nifty500")  # "nifty500" or "all"
@@ -150,7 +182,7 @@ def get_symbol_universe():
         try:
             req = urllib.request.Request(f"{WORKER_URL}/symbols?universe=all",
                                          headers={"User-Agent": "nse-tracker-backtest/1.0"})
-            with urllib.request.urlopen(req, timeout=60) as resp:
+            with urllib.request.urlopen(_keyed(req), timeout=60) as resp:
                 live = json.loads(resp.read().decode()).get("symbols") or []
             new = sorted(set(live) - set(syms) - set(RENAMES))
             if new and len(live) > len(syms) // 2:
@@ -165,7 +197,7 @@ def get_symbol_universe():
         universe_param = "?universe=all&debug=1" if UNIVERSE == "all" else ""
         url = f"{WORKER_URL}/symbols{universe_param}"
         req = urllib.request.Request(url, headers={"User-Agent": "nse-tracker-backtest/1.0"})
-        with urllib.request.urlopen(req, timeout=60) as resp:
+        with urllib.request.urlopen(_keyed(req), timeout=60) as resp:
             data = json.loads(resp.read().decode())
         if data.get("error"):
             print(f"Worker returned an error fetching symbols: {data['error']}")
@@ -191,7 +223,7 @@ def get_symbol_universe():
         try:
             url = f"{WORKER_URL}/symbols"
             req = urllib.request.Request(url, headers={"User-Agent": "nse-tracker-backtest/1.0"})
-            with urllib.request.urlopen(req, timeout=60) as resp:
+            with urllib.request.urlopen(_keyed(req), timeout=60) as resp:
                 data = json.loads(resp.read().decode())
             if data.get("symbols"):
                 universe = without_renamed(sorted(data["symbols"]))
@@ -214,7 +246,7 @@ def fetch_chunk(start_str, end_str, symbols):
     if also:                              # the worker reads Saturday / Sunday files only when they are named (L13)
         url += f"&also={','.join(also)}"
     req = urllib.request.Request(url, headers={"User-Agent": "nse-tracker-backtest/1.0"})
-    with urllib.request.urlopen(req, timeout=90) as resp:
+    with urllib.request.urlopen(_keyed(req), timeout=90) as resp:
         return json.loads(resp.read().decode())
 
 

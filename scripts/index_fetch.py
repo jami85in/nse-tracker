@@ -15,9 +15,41 @@ newest stored day through today and merges. (Until 12 Nov 2026 a finished
 backfill simply stopped — the index files froze at 7 Jul 2026 and the
 dashboard's "vs Nifty (20d)" figures were four months old.)
 """
-import json, os, sys, time, datetime, urllib.request, urllib.error, urllib.parse
+import re, json, os, sys, time, datetime, urllib.request, urllib.error, urllib.parse
 
 WORKER_URL = os.environ.get("BACKTEST_WORKER_URL", "").rstrip("/")
+
+# Shared key of the price proxy (17 Dec 2026). When the BACKTEST_PROXY_KEY secret is set it goes out as the
+# X-Proxy-Key header: only to the worker address, only over https, never on to a redirect target (urllib does
+# not copy an "unredirected" header), never in the address and never printed. Not set = not sent, as before.
+_PROXY_KEY = os.environ.get("BACKTEST_PROXY_KEY", "").strip()
+if _PROXY_KEY and not re.fullmatch(r"[!-~]+", _PROXY_KEY):
+    print("::warning::BACKTEST_PROXY_KEY holds a space or a character that cannot go in a header: key not sent.")
+    _PROXY_KEY = ""
+
+
+def _keyed(req):
+    u = req.full_url
+    if (_PROXY_KEY and WORKER_URL and u.startswith(WORKER_URL + "/")
+            and u.startswith(("https://", "http://127.0.0.1:", "http://localhost:"))):
+        req.add_unredirected_header("X-Proxy-Key", _PROXY_KEY)
+    return req
+
+
+class _KeyRefused(urllib.request.BaseHandler):
+    """A 401 from the worker means the shared key is missing or wrong. Asking again cannot help, and the
+    callers would count it as days without data, so the run stops at once: exit 78, nothing marked."""
+    def http_error_401(self, req, fp, code, msg, hdrs):
+        if WORKER_URL and req.full_url.startswith(WORKER_URL + "/"):
+            print("::error::The price proxy refused this run (HTTP 401, "
+                  + ("a key was sent" if _PROXY_KEY else "no key was sent")
+                  + "): the GitHub secret BACKTEST_PROXY_KEY is missing or differs from the PROXY_KEY secret "
+                  "of the Cloudflare worker. Stopped; no day was marked as failed. Enter the same value in "
+                  "both, or delete PROXY_KEY on the worker to reopen it.", flush=True)
+            raise SystemExit(78)
+
+
+urllib.request.install_opener(urllib.request.build_opener(_KeyRefused()))
 CHUNK_DAYS = int(os.environ.get("INDEX_CHUNK_DAYS", "28"))
 START_DATE = os.environ.get("INDEX_START_DATE", "2020-09-01")
 
@@ -68,7 +100,7 @@ def fetch_chunk(start_str, end_str):
     if also:                              # weekend special sessions are read only when named (L13)
         url += f"&also={','.join(also)}"
     req = urllib.request.Request(url, headers={"User-Agent": "nse-tracker-backtest/1.0"})
-    with urllib.request.urlopen(req, timeout=90) as resp:
+    with urllib.request.urlopen(_keyed(req), timeout=90) as resp:
         return json.loads(resp.read().decode())
 
 
