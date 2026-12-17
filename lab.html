@@ -136,7 +136,6 @@ summary{cursor:pointer;color:var(--accent);font-size:14px;padding:6px 0}
     <p class="note" id="odds-plan"></p>
     <div class="chips" id="f-src" role="group" aria-label="Which stocks"></div>
     <div class="chips" id="f-cap" role="group" aria-label="Market cap"></div>
-    <div class="chips" id="f-ver" role="group" aria-label="Verdict"></div>
     <div class="list" id="odds-list"></div>
     <button class="btn more" id="odds-more" hidden>Show more</button>
     <p class="note">Bar: <span class="pos">■</span> target first · <span style="color:var(--flat)">■</span> neither by the last session · <span class="neg">■</span> stop first, from 10,000 replays. The number is the average result a trade after Zerodha charges. Tap a stock to open it in the Time Machine.</p>
@@ -218,7 +217,6 @@ const spct = (x, d = 2) => x == null || !isFinite(x) ? "–" : (x > 0 ? "+" : ""
 const rs = (x) => x == null || !isFinite(x) ? "–" : (x < 0 ? "−" : "") + "₹" + Math.abs(Math.round(x)).toLocaleString("en-IN");
 const px = (x) => x == null || !isFinite(x) ? "–" : "₹" + (+x).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const cls = (x) => x > 0 ? "pos" : x < 0 ? "neg" : "";
-const VWORD = { EDGE: "Leans your way", COIN_FLIP: "Coin flip", AGAINST: "Leans against you", MIXED: "Mixed", NONE: "No verdict" };
 function lsGet(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }
 function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } }
 
@@ -326,7 +324,6 @@ function renderOdds() {
   $("odds-plan").textContent = `Rule: +${P.targetPct}% before −${P.stopPct}% within ${P.sessions} sessions, entry at the last close (${o.data_date}). Charges ${pct(P.cost_fraction, 2)} on a ₹1 lakh round trip. Scan ${o.scan_time || "–"}; Cycles ${o.cycles_as_of || "–"}.`;
   chips($("f-src"), [["all", "All"], ["scan", "Scan"], ["cycles", "Strong Cycles"], ["held", "Held"]], OF, "src", () => { oddsShown = 40; saveOF(); listOdds(); });
   chips($("f-cap"), [["0", "Any size"], ["3000", "≥ ₹3,000 cr"], ["5000", "≥ ₹5,000 cr"], ["10000", "≥ ₹10,000 cr"]], OF, "cap", () => { oddsShown = 40; saveOF(); listOdds(); });
-  chips($("f-ver"), [["all", "All verdicts"], ["ok", "Edge or coin flip"], ["EDGE", "Leans your way"]], OF, "ver", () => { oddsShown = 40; saveOF(); listOdds(); });
   listOdds();
 }
 function saveOF() { lsSet("lab_odds_filters", OF); }
@@ -337,8 +334,6 @@ function oddsFiltered() {
     if (OF.src === "cycles" && !s.tags.includes("cycles:strong")) return false;
     if (OF.src === "held" && !s.tags.some((t) => t.startsWith("held:"))) return false;
     if (cap && OF.src !== "held" && !(s.mcap_cr >= cap)) return false;   // your own holdings always show
-    if (OF.ver === "ok" && !["EDGE", "COIN_FLIP"].includes(s.verdict)) return false;
-    if (OF.ver === "EDGE" && s.verdict !== "EDGE") return false;
     return true;
   });
 }
@@ -346,9 +341,8 @@ const TAGW = { "scan:squeeze": "squeeze", "scan:countertrend": "countertrend", "
 const PHASEW = { BUY_WINDOW: "buy window", BUY_SOON: "buy soon", IN_SEASON: "in season", SELL_WINDOW: "sell window", OFF_SEASON: "off season" };
 function listOdds() {
   const all = D.odds.stocks, rows = oddsFiltered();
-  const cnt = (v) => rows.filter((s) => s.verdict === v).length;
   $("odds-finding").innerHTML = rows.length
-    ? `Of <b>${rows.length}</b> stock${rows.length > 1 ? "s" : ""}, <b class="pos">${cnt("EDGE")}</b> lean${cnt("EDGE") === 1 ? "s" : ""} your way, <b>${cnt("COIN_FLIP")}</b> are coin flips and <b class="neg">${cnt("AGAINST")}</b> lean against you${cnt("MIXED") ? `; <b>${cnt("MIXED")}</b> mixed` : ""}.`
+    ? `<b>${rows.length}</b> stock${rows.length > 1 ? "s" : ""}. This shows what happened in similar past cases and in the replays. It does not predict the next trade.`
     : `None of the ${all.length} stocks match these filters.`;
   const shown = rows.slice(0, oddsShown);
   $("odds-list").innerHTML = shown.length ? shown.map((s) => {
@@ -357,9 +351,9 @@ function listOdds() {
     if (s.cycle && PHASEW[s.cycle.phase]) tags.push(`${s.cycle.grade.toLowerCase()} cycle, ${PHASEW[s.cycle.phase]}${s.cycle.wf_worked === false ? ", failed latest test" : ""}`);
     if (s.mcap_cr) tags.push(`₹${Math.round(s.mcap_cr).toLocaleString("en-IN")} cr`);
     const h = s.verdict_rule !== "any" && s.rules[s.verdict_rule] ? s.rules[s.verdict_rule] : s.any;
-    return `<button class="row" data-sym="${esc(s.symbol)}" aria-label="${esc(s.symbol)}: ${esc(VWORD[s.verdict])}, target first ${t}%, stop first ${st}%, average ${spct(m.meanNet)} a trade">
-      <div><span class="sym">${esc(s.symbol)}</span><span class="badge v-${esc(s.verdict)}">${esc(VWORD[s.verdict] || s.verdict)}</span><div class="tags">${esc(tags.join(" · "))}</div></div>
-      <div class="num ${cls(m.meanNet)}">${spct(m.meanNet)}<small>${h.trades} past trade${h.trades === 1 ? "" : "s"}: ${spct(h.avgNet)}</small></div>
+    return `<button class="row" data-sym="${esc(s.symbol)}" aria-label="${esc(s.symbol)}: target first ${t}%, stop first ${st}%, average ${spct(m.meanNet)} a trade">
+      <div><span class="sym">${esc(s.symbol)}</span><div class="tags">${esc(tags.join(" · "))}</div></div>
+      <div class="num ${cls(m.meanNet)}">${spct(m.meanNet)}<small>${esc(h.trades)} past trade${h.trades === 1 ? "" : "s"}: ${spct(h.avgNet)}</small></div>
       <div class="bar" aria-hidden="true"><i class="t" style="width:${t}%"></i><i class="n" style="width:${n}%"></i><i class="s" style="width:${st}%"></i></div>
     </button>`;
   }).join("") : `<div class="empty">Nothing to show.</div>`;
@@ -427,7 +421,6 @@ async function runTM() {
 }
 function renderTM() {
   const { sym, plan, mc, hist, prep } = LAST;
-  const v = E.verdict(mc, hist);
   const tP = mc.pTarget * 100, nP = mc.pNeither * 100, sP = mc.pStop * 100;
   const seg = (w, c, label) => w >= 0.5 ? `<div style="width:${w}%;background:${c}" title="${label}">${w >= 9 ? w.toFixed(0) + "%" : ""}</div>` : "";
   const held = heldText(sym), cyc = D.cycles && D.cycles.get(sym);
@@ -439,8 +432,9 @@ function renderTM() {
   const yrs = H ? Object.entries(H.years) : [];
   $("tm-out").innerHTML = `
   <div class="panel">
-    <div class="verdict"><div><div class="word"><span class="badge v-${v.code}" style="font-size:15px;margin:0">${esc(VWORD[v.code])}</span></div>
-      <p class="finding" style="margin:8px 0 0">${esc(sym)} from ${px(plan.entry)}: +${plan.targetPct}% (${px(mc.target)}) before −${plan.stopPct}% (${px(mc.stop)}) within ${plan.horizon} session${plan.horizon > 1 ? "s" : ""}. ${esc(v.text)}</p>
+    <div class="verdict"><div>
+      <p class="finding" style="margin:0">${esc(sym)} from ${px(plan.entry)}: +${plan.targetPct}% (${px(mc.target)}) before −${plan.stopPct}% (${px(mc.stop)}) within ${plan.horizon} session${plan.horizon > 1 ? "s" : ""}.</p>
+      <p class="note">This shows what happened in similar past cases and in the replays. It does not predict the next trade.</p>
       ${ctx.length ? `<p class="note">${esc(ctx.join(" · "))}</p>` : ""}</div></div>
     <div class="outcome" role="img" aria-label="Target first ${tP.toFixed(1)}%, neither ${nP.toFixed(1)}%, stop first ${sP.toFixed(1)}%">
       ${seg(tP, "var(--up)", "target first")}${seg(nP, "var(--flat)", "neither")}${seg(sP, "var(--down)", "stop first")}</div>
@@ -701,7 +695,7 @@ async function renderDeals() {
   const st = d.status || {};
   const bad = Object.entries(st).filter(([, v]) => !v.ok);
   $("deals-status").innerHTML = bad.length
-    ? `<div class="status bad">NSE ${bad.map(([k, v]) => `${k} deals: ${esc(v.error)}`).join("; ")} (checked ${esc(bad[0][1].checked_at)}). Last good file: ${esc(bad[0][1].last_ok_date || "none yet")}. The list below may be out of date.</div>`
+    ? `<div class="status bad">NSE ${bad.map(([k, v]) => `${esc(k)} deals: ${esc(v.error)}`).join("; ")} (checked ${esc(bad[0][1].checked_at)}). Last good file: ${esc(bad[0][1].last_ok_date || "none yet")}. The list below may be out of date.</div>`
     : `<div class="status ok">Source working · last checked ${esc((st.bulk || {}).checked_at || d.generated_at)} · collected since ${esc(d.first_collected)}</div>`;
   chips($("d-win"), [["7", "7 days"], ["30", "30 days"], ["90", "90 days"], ["180", "180 days"]], DF, "win", saveDF);
   chips($("d-who"), [["mine", "Strong Cycles + held"], ["cycles", "Any Cycles stock"], ["all", "All stocks"]], DF, "who", saveDF);

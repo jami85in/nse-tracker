@@ -112,7 +112,7 @@ textarea{width:100%;min-height:76px;background:var(--bg);color:var(--ink);border
     <p class="sub">Your question goes with the current status of every agent (no amounts, no keys).</p>
     <textarea id="q-all" placeholder="e.g. Why is the ledger late? What runs tonight?"></textarea>
     <div class="acts">
-      <button class="btn primary" type="button" data-ask="copy" data-q="q-all">Copy &amp; open my Stock market chat</button>
+      <button class="btn primary" type="button" data-ask="copy" data-q="q-all">Copy &amp; open Claude</button>
       <button class="btn" type="button" data-ask="new" data-q="q-all">Ask in a new Claude chat</button>
     </div>
     <p class="note" id="copied-all" aria-live="polite"></p>
@@ -131,7 +131,7 @@ const PUB = "jami85in/nse-tracker";
 const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : v; } catch (e) { return d; } };
 const PAT = lsGet("ledger_pat", "");
 const PRIV = lsGet("ledger_repo", "jami85in/nse-tracker-secrets");
-const PROJECT_URL = "https://claude.ai/project/019e24b8-6ea8-76c1-a35d-0f1aad75cc54";
+const CLAUDE_URL = "https://claude.ai/projects";   // the project list: no project address is published on this page
 const IST = 19800000, H = 3600e3, MIN = 60e3;
 // NSE calendar: keep in step with scripts/market_session.py (the watchdog alerts when future dates differ)
 // TODO(2027 CALENDAR INPUT NEEDED): NSE's 2027 trading holidays are NOT here yet; add them with market_session.py.
@@ -570,9 +570,9 @@ function askHandler(kind0, qid, id, noteEl) {
     if (kind !== "copy" && url.length > 7000) kind = "copy";   // very long links get cut off: copy instead
     if (kind === "copy") {
       const pending = copyText(text);            // starts the copy inside the tap, before the new tab takes focus
-      window.open(PROJECT_URL, "_blank", "noopener");
+      window.open(CLAUDE_URL, "_blank", "noopener");
       const ok = await pending;
-      noteEl.textContent = ok ? "Copied. Your Stock market chat is opening — paste it there (Claude there can also check and fix things)." : "Couldn't copy on this device. Use “Ask in a new Claude chat” instead.";
+      noteEl.textContent = ok ? "Copied. Claude is opening on your projects — open Stock market and paste it there (Claude there can also check and fix things)." : "Couldn't copy on this device. Use “Ask in a new Claude chat” instead.";
     } else {
       window.open(url, "_blank", "noopener");
       noteEl.textContent = "Opened a new Claude chat with your question and the status.";
@@ -608,7 +608,7 @@ function openSheet(id, keep) {
   if (a.file) { const p = el("p"); const ln = el("a", null, "Open this job on GitHub"); ln.href = `https://github.com/${a.repo === "priv" ? PRIV : PUB}/actions/workflows/${a.file}`; ln.target = "_blank"; ln.rel = "noopener"; p.append(ln); body.append(p); }
   body.append(el("h4", null, "Ask Claude about this agent"));
   const ta = el("textarea"); ta.id = "q-one"; ta.placeholder = "e.g. Why did this fail? What should I do?";
-  const acts = el("div", "acts"), b1 = el("button", "btn primary", "Copy & open my Stock market chat"), b2 = el("button", "btn", "Ask in a new Claude chat");
+  const acts = el("div", "acts"), b1 = el("button", "btn primary", "Copy & open Claude"), b2 = el("button", "btn", "Ask in a new Claude chat");
   b1.type = b2.type = "button"; const note = el("p", "note"); note.setAttribute("aria-live", "polite");
   b1.addEventListener("click", askHandler("copy", "q-one", id, note)); b2.addEventListener("click", askHandler("new", "q-one", id, note));
   acts.append(b1, b2); body.append(ta, acts, note);
