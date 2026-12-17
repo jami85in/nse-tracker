@@ -552,6 +552,88 @@ def fetch_history_yfinance(symbol: str, days: int = 90):
         return None
 
 
+# ── Data continuity (review L31-G, 17 Dec 2026) ────────────────────────────
+# A half-finished history backfill leaves files with bars for 2020-22, a hole of years, then the last few weeks.
+# Indicators computed across such a hole are fiction (17 Dec 2026: CYBERTECH and MBLINFRA published as blast exits
+# "entered" in Dec 2022). Rule: a gap of more than HOLE_MAX_GAP_DAYS calendar days between consecutive bars is a
+# hole when HOLE_WINDOW_BARS or fewer bars follow it (252 bars = the 52-week high, the longest lookback of any
+# figure the scan publishes). The stock is then read as if listed on the first bar after the hole: scanned on
+# those clean bars alone, or not scanned at all while fewer than MIN_SCAN_BARS of them exist. On 17 Dec 2026 the
+# longest gap in the last 260 bars of any complete file was 16 days; every hole was longer than 120.
+HOLE_MAX_GAP_DAYS = int(os.environ.get("SCAN_HOLE_MAX_GAP_DAYS", "30"))
+HOLE_WINDOW_BARS = 260
+MIN_SCAN_BARS = 35            # classify() needs 35 bars
+_DATA_HOLES = {}              # symbol -> None, or {"before", "after", "clean": [dates after the hole]}
+_HOLE_SKIPPED = set()         # not scanned: fewer than MIN_SCAN_BARS bars after the hole
+_HOLE_TRUNCATED = set()       # scanned on the bars after the hole only
+_HOLE_REMOVED = []            # ledger entries removed this run (reported in ledger_audit.json)
+
+
+def _note_data_hole(symbol: str, dates):
+    # dates: a pandas Series of bar dates, oldest first, index 0..n-1. Records and returns the stock's hole or None.
+    hole = None
+    try:
+        tail = dates.iloc[-(HOLE_WINDOW_BARS + 1):]
+        gaps = tail.diff().dt.days
+        big = gaps[gaps > HOLE_MAX_GAP_DAYS]
+        if len(big):
+            i = int(big.index[-1])                     # first bar after the LAST hole
+            hole = {"before": dates.iloc[i - 1].strftime("%Y-%m-%d"), "after": dates.iloc[i].strftime("%Y-%m-%d"),
+                    "first_clean": i, "clean": [d.strftime("%Y-%m-%d") for d in dates.iloc[i:]]}
+    except Exception:
+        hole = None
+    _DATA_HOLES[symbol] = hole
+    return hole
+
+
+def data_hole(symbol: str):
+    # The hole in a stock's committed bars (see above), None when its recent history is continuous.
+    if symbol not in _DATA_HOLES:
+        try:
+            with open(os.path.join("data", "backtest", "raw_ohlc", f"{symbol}.json")) as f:
+                ds = sorted({str(b.get("date"))[:10] for b in json.load(f) if b.get("close") is not None})
+            _note_data_hole(symbol, pd.Series(pd.to_datetime(ds)))
+        except Exception:
+            _DATA_HOLES[symbol] = None
+    return _DATA_HOLES[symbol]
+
+
+def drop_hole_entries(ledger: dict) -> list:
+    # Remove ledger entries that only exist because indicators were computed across a hole: the stock is not
+    # scanned (too few bars after the hole), a date of the entry lies before the hole, or the signal was made with
+    # fewer than MIN_SCAN_BARS clean bars behind it. Held stocks are not exempt: bad data is bad data. A removed
+    # entry cannot return from the same data, because the scan no longer reads across the hole. Idempotent.
+    import bisect
+    gone = []
+    for sym in list(ledger.keys()):
+        e = ledger[sym]
+        if not isinstance(e, dict) or e.get("status") not in ("SQUEEZE", "BLAST", "WATCHLIST"):
+            continue
+        h = data_hole(sym)
+        if not h:
+            continue
+        clean, why = h["clean"], None
+        made = [e.get(k) for k in ("first_seen", "watchlist_first_seen", "blast_triggered_date")]
+        if e.get("status") != "BLAST":
+            made.append(e.get("entry_date"))
+        made = [str(d)[:10] for d in made if d]
+        every = made + [str(e.get(k))[:10] for k in ("entry_date", "blast_entry_date", "original_squeeze_entry_date")
+                        if e.get(k)]
+        if len(clean) < MIN_SCAN_BARS:
+            why = f"only {len(clean)} bars after it"
+        elif every and min(every) < h["after"]:
+            why = f"the entry is dated {min(every)}, before it"
+        elif made and bisect.bisect_right(clean, min(made)) < MIN_SCAN_BARS:
+            why = f"the signal of {min(made)} had under {MIN_SCAN_BARS} clean bars behind it"
+        if why:
+            gone.append(f"{sym} [{e.get('status')}]: removed, bars missing {h['before']} to {h['after']} ({why})")
+            del ledger[sym]
+    if gone:
+        _HOLE_REMOVED.extend(gone)
+        print(f"Removed {len(gone)} ledger entry(ies) built across a hole in the bars (see data/ledger_audit.json).")
+    return gone
+
+
 def load_committed_ohlc(symbol: str):
     """Load the repo's committed daily OHLC for a symbol from
     data/backtest/raw_ohlc/{symbol}.json. This data is reliable and kept
@@ -578,6 +660,13 @@ def load_committed_ohlc(symbol: str):
             df["volume"] = 0
         cols = [c for c in ["date", "open", "high", "low", "close", "volume"] if c in df]
         df = df[cols].dropna(subset=["close"]).sort_values("date").reset_index(drop=True)
+        _hole = _note_data_hole(symbol, df["date"])
+        if _hole:                                   # read the stock as listed on the first bar after the hole
+            df = df.iloc[_hole["first_clean"]:].reset_index(drop=True)
+            if len(df) < MIN_SCAN_BARS:
+                _HOLE_SKIPPED.add(symbol)
+                return None
+            _HOLE_TRUNCATED.add(symbol)
         return _ca_adjust(symbol, df)
     except Exception:
         return None
@@ -1759,6 +1848,8 @@ def audit_and_backfill_ledger(ledger: dict) -> dict:
          available.
     Writes data/ledger_audit.json and returns a summary dict."""
     repaired, flagged = [], []
+    drop_hole_entries(ledger)          # entries built across a hole in the bars: flagged and removed (review L31-G)
+    flagged.extend(_HOLE_REMOVED)
     for sym, e in ledger.items():
         status = e.get("status")
         ep, ed = e.get("entry_price"), e.get("entry_date")
@@ -2354,6 +2445,10 @@ def scan_all_symbols(session: requests.Session, universe: list, as_of_date: str 
     # attach to a module-level holder read by run(). Simplest: return via
     # a function attribute.
     scan_all_symbols.last_short_candidates = short_candidates
+    _hs, _ht = len(_HOLE_SKIPPED & set(universe)), len(_HOLE_TRUNCATED & set(universe))
+    if _hs or _ht:
+        print(f"Data holes: {_hs} symbol(s) not scanned (a gap of over {HOLE_MAX_GAP_DAYS} days in the bars and "
+              f"under {MIN_SCAN_BARS} bars since); {_ht} scanned on the bars after their hole only.")
     scan_all_symbols.last_indicators = scan_indicators
     scan_all_symbols.last_exit_watch = exit_watch
     n_candidates_with_weekly = len(weekly_alignment)
@@ -2495,6 +2590,14 @@ def run(backfill_days: int = 0, allow_weekend: bool = False):
         print(f"  Warning: couldn't extend universe with Zerodha holdings: {e}")
 
     ledger = load_ledger()
+    del _HOLE_REMOVED[:]
+    drop_hole_entries(ledger)      # before the scan, so a clean re-detection can start today (review L31-G)
+    try:    # held stocks are not exempt from the guard; the log says how many it leaves out
+        _hh = [h for h in (locals().get("held") or ()) if data_hole(h) and len(data_hole(h)["clean"]) < MIN_SCAN_BARS]
+        if _hh:
+            print(f"::warning::{len(_hh)} held symbol(s) not scanned: a hole in their daily bars")
+    except Exception:
+        pass
 
     # Purge ETFs / micro-caps that entered the ledger before the universe
     # filters existed — the filter blocks new signals but doesn't retroactively

@@ -15,7 +15,7 @@ Requires: data/backtest/raw_ohlc/*.json (stock prices),
           data/backtest/raw_indices/*.json (index prices),
           data/backtest/sector_membership.json (symbol -> sector mapping)
 """
-import json, os, glob, statistics, sys
+import bisect, json, os, glob, statistics, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cycles import clean_bars, adjust_corporate_actions, day_gap  # noqa: E402  (same split/bonus fix as Cycles and Ranges)
@@ -26,6 +26,7 @@ SECTOR_MAP_PATH = "data/backtest/sector_membership.json"
 OUT_PATH = "data/backtest/relative_strength.json"
 
 LOOKBACK_DAYS = 20  # trading days used for both the return comparison and correlation
+MAX_MISSING = 2     # sessions the stock may lack in (or after) the window before the figure is withheld
 
 
 def load_json(path, default=None):
@@ -75,6 +76,12 @@ def aligned_stats(stock_by_date, index_by_date, n=LOOKBACK_DAYS):
     shifted them: HDFCBANK vs Nifty came out 0.06 instead of 0.86 (review 28 Nov 2026)."""
     common = sorted(set(stock_by_date) & set(index_by_date))[-(n + 1):]
     if len(common) < n + 1:
+        return None, None, None
+    # The window must be the index's own last n sessions (give or take MAX_MISSING). A stock with a hole in
+    # its bars otherwise reaches back for its 21st bar: 173 stocks had a "20d" figure measured from Dec 2022
+    # (INDOTECH "vs Nifty (20d) +1008.83%") and ICICILIFE's ran over 38 sessions (L24, 17 Dec 2026).
+    sessions = sorted(index_by_date)
+    if len(sessions) - 1 - bisect.bisect_left(sessions, common[0]) > n + MAX_MISSING:
         return None, None, None
     s = [stock_by_date[d] for d in common]
     m = [index_by_date[d] for d in common]

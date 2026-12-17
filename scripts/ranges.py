@@ -112,6 +112,33 @@ def pct_block(values):
     return {f"p{p}": r4(pct(values, p)) for p in PCTS} if values else None
 
 
+try:
+    import market_session as _MS                 # NSE holidays: is anything left of this week?
+except Exception:                                # noqa: BLE001 - no calendar: Friday rule only
+    _MS = None
+
+
+def week_over(day_iso):
+    """True when no NSE session is left in that Monday-Friday week after `day_iso`: it is a Friday
+    (or later), or every weekday after it is an exchange holiday (Thu 24 Dec 2026: Friday is
+    Christmas). Before L24 only "Friday or later" counted, so after such a week the weekend's
+    weekly levels were still set from the close of the Friday BEFORE and labelled "this week"."""
+    d = dt.date.fromisoformat(day_iso)
+    if d.weekday() >= 4:
+        return True
+    if _MS is None:
+        return False
+    nxt = d + dt.timedelta(days=1)
+    while nxt.weekday() < 5:
+        try:
+            if _MS.session(nxt) is not None:
+                return False
+        except Exception:                        # noqa: BLE001 - calendar unusable: the old rule
+            return False
+        nxt += dt.timedelta(days=1)
+    return True
+
+
 def build_weeks(bars):
     """[{start, ref (the previous week's last close), days}] per ISO week."""
     groups = []
@@ -128,7 +155,7 @@ def build_weeks(bars):
         out.append({"start": days_b[0]["date"], "ref": days_a[-1]["c"], "days": days_b})
     # the latest week is still running unless it has reached Friday — leave it
     # out so a half week isn't scored as if Friday's close had come
-    if out and dt.date.fromisoformat(out[-1]["days"][-1]["date"]).weekday() < 4:
+    if out and not week_over(out[-1]["days"][-1]["date"]):
         out.pop()
     return out
 
@@ -241,6 +268,7 @@ SHORT_MIN_SESSIONS, SHORT_RECENT_YOUNG = 250, 125
 WEEK_MIN_YOUNG, WEEK_RECENT_YOUNG = 52, 26
 
 
+STALE_DAYS = 7                  # a stock whose last bar is this many days behind the newest is flagged
 MAX_SESSION_GAP = 5             # calendar days; a longer gap is a data hole (suspension,
                                 # trade-to-trade weeks), never a tradable overnight move
 
@@ -374,7 +402,7 @@ def analyse(sym, raw):
     # the levels are for next week; Monday-Thursday it's last Friday's close and
     # the levels are for the week already under way.
     c = last["c"]
-    if dt.date.fromisoformat(last["date"]).weekday() >= 4:
+    if week_over(last["date"]):
         wref = {"close": round(c, 2), "date": last["date"], "for": "next week"}
     else:
         this_wk = dt.date.fromisoformat(last["date"]).isocalendar()[:2]
@@ -502,6 +530,12 @@ def main():
         else:
             missing.append(s)               # fewer than 60 sessions of history
     as_of = max((v["as_of"] for v in stocks.values()), default=None)
+    for v in stocks.values():                   # bars stopped (suspended, renamed, feed hole): the levels are old
+        if as_of and (dt.date.fromisoformat(as_of) - dt.date.fromisoformat(v["as_of"])).days > STALE_DAYS:
+            v["stale"] = True
+            v["warnings"] = ([f"The last price here is from {v['as_of']}; the newest prices are from {as_of}. "
+                              "The order levels below are out of date: do not place them."]
+                             + (v.get("warnings") or []))[:3]
     mine = {s: v for s, v in stocks.items() if {"holding", "watch"} & set(v["why"])}
     more = {s: v for s, v in stocks.items() if s not in mine}
     out = {
