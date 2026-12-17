@@ -1,0 +1,65 @@
+name: NSE Re-date special sessions (one-off)
+
+# One-off repair: four special NSE sessions (Muhurat 14 Nov 2020 and 4 Nov 2021, Saturday sessions
+# 20 Jan 2024 and 18 May 2024) were saved under the following holiday's date (2020-11-16, 2021-11-05,
+# 2024-01-22, 2024-05-20). scripts/redate_special_sessions.py moves each bar to its true date.
+# Run by hand: first with dry_run = true (counts only), then with dry_run = false.
+# Safe to run again: a second run changes nothing and commits nothing.
+# Start it only when no OHLC refresh is running or queued (weekend, or a weekday about 11:00-14:00 IST): GitHub keeps
+# one waiting run per concurrency group, so this run and a waiting refresh would cancel one another.
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Count only, change nothing"
+        required: false
+        default: "true"
+        type: choice                      # fixed list: no free text in the shell
+        options: ["true", "false"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nse-ohlc-daily        # writes the same raw_ohlc files as the daily refresh: never both at once
+  cancel-in-progress: false
+
+jobs:
+  redate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main     # a run queued behind a refresh must start from that run's commit
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Count (dry run)
+        run: python scripts/redate_special_sessions.py --dry-run
+
+      - name: Move the bars and commit
+        if: ${{ github.event.inputs.dry_run == 'false' }}
+        run: |
+          git config user.name "nse-tracker-bot"
+          git config user.email "actions@github.com"
+          # Same push loop as ohlc_daily_refresh.yml, with one difference. The bar files are one line each, so
+          # a commit from another run always clashes; there the newer bars win. Here neither side may win (the
+          # other run's new bars and this run's moved bars are both wanted), so on a clash this run starts
+          # again from the saved files and repeats the move, which is safe because the script is idempotent.
+          for try in 1 2 3; do
+            python scripts/redate_special_sessions.py
+            git add data/backtest/raw_ohlc/
+            if [ -d data/backtest/raw_ohlc_hist ]; then git add data/backtest/raw_ohlc_hist/; fi
+            if git diff --staged --quiet; then
+              echo "::notice::Nothing to move: the bars are already on their true dates"; exit 0
+            fi
+            git commit -q -m "ohlc: move special-session bars to their true dates $(date -u +'%Y-%m-%d %H:%M UTC')"
+            git pull -q --rebase --autostash origin main && git push -q && exit 0
+            git rebase --abort 2>/dev/null || true
+            git fetch -q origin main && git reset -q --hard origin/main
+            sleep 15
+          done
+          echo "::error::Could not push the re-dated bars after 3 attempts"; exit 1
