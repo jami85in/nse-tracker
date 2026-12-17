@@ -163,6 +163,20 @@ def main():
         fetched += 1
 
     keep = sorted(k for k in by_day if k in {x.isoformat() for x in days})[-KEEP:]
+    # A renamed stock (data/symbol_renames.json, as the price files): its sessions under the old symbol go under
+    # the new one, so the 20-day average does not start again on the rename day (review L19).
+    try:
+        renames = json.load(open(os.path.join(os.path.dirname(DEST), "..", "symbol_renames.json")))
+    except Exception:                    # noqa: BLE001 - no file: nothing to join
+        renames = {}
+    for o_, r_ in (renames.items() if isinstance(renames, dict) else []):
+        n_ = str((r_ or {}).get("to") or "").upper() if isinstance(r_, dict) else ""
+        if not n_ or n_ == o_:
+            continue
+        for k in keep:
+            if o_ in by_day[k]:
+                v_ = by_day[k].pop(o_)
+                by_day[k].setdefault(n_, v_)
     syms = sorted({s for k in keep for s in by_day[k]})
     out = {
         "generated_at": now.strftime("%Y-%m-%d %H:%M IST"),

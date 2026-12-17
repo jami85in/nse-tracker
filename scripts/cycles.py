@@ -48,6 +48,11 @@ CAVEATS (also surfaced in the UI)
   below require both consistency AND edge AND a down leg, but treat the
   output as a shortlist to research, not a signal to trade blindly.
 
+OUT-OF-SAMPLE CHECK (display only, never changes a grade, window or level)
+  "hit" and "median" are measured on the same seasons the window was chosen from, so they
+  flatter it. out_of_sample() redoes the choice on prices up to one and two years back, then
+  reads off the next season of the window chosen then (see OOS_YEARS_BACK).
+
 MARKET CAP
   Read from data/market_caps.json (fetch_market_caps.py), then
   data/symbols_meta.json market_cap_cr, then data/market_cap_cr.csv.
@@ -113,8 +118,10 @@ KNOWN_CA = {
     "KANSAINER": (("2023-07-04", 2 / 3),),    # 1:2 bonus
     "KARURVYSYA": (("2025-08-26", 5 / 6),),   # 1:5 bonus
     "MANINFRA": (("2021-11-17", 2 / 3),),     # 1:2 bonus
+    "MHRIL": (("2021-09-08", 2 / 3),),        # 1:2 bonus (opened 0.709 x the prior close)
     "MSUMI": (("2022-11-16", 5 / 7),),        # 2:5 bonus
     "PILANIINVS": (("2020-12-31", 5 / 7),),   # 2:5 bonus
+    "PRECWIRE": (("2022-12-22", 2 / 3),),     # 1:2 bonus (record date = ex-date; opened 0.722)
     "SAKSOFT": (("2024-09-19", 4 / 5),),      # 1:4 bonus
     "SBC": (("2024-01-19", 2 / 3),),          # 1:2 bonus
     "SBCL": (("2022-10-12", 2 / 3),),         # 1:2 bonus
@@ -991,6 +998,78 @@ def analyse_symbol(sym, prep, bench):
     return summary, detail
 
 
+# ── out-of-sample check ─────────────────────────────────────────────────────
+# Walk-forward, anchored to the latest month: for k in OOS_YEARS_BACK the window is chosen again
+# with the same code (analyse_windows, chart timing, select_best) on months that ended at least
+# 12*k months ago, and the first season of THAT window starting after those months is the test.
+# The cut-offs are 12 months apart, so the tests are different seasons. The history starts
+# Sep 2020 and a fit needs 250*MIN_YEARS bars, so two cut-offs are all it can support; a fixed
+# split would leave the same one or two seasons and go stale. Below OOS_MIN_SEASONS finished
+# test seasons the dashboard says "not enough history" instead of a rate.
+OOS_YEARS_BACK = (2, 1)
+OOS_MIN_SEASONS = 2
+
+
+def bars_before(bars, cut):
+    return sum(1 for b in bars if b["date"] < cut)
+
+
+def bench_asof(prepared, cut, cache):
+    """The equal-weight market built only from stocks that had enough history before month `cut`
+    and only from months before it (market caps of that date are not known: today's universe)."""
+    if cut not in cache:
+        cache[cut] = build_benchmark({s: {"months": {ym: v for ym, v in p["months"].items() if ym < cut}}
+                                      for s, p in prepared.items()
+                                      if bars_before(p["bars"], cut) >= 250 * MIN_YEARS})
+    return cache[cut]
+
+
+def out_of_sample(prep, bench, prepared, cache, shown):
+    """Tests of the method on seasons it had not seen. `shown` is the window on the card."""
+    bars, months = prep["bars"], prep["months"]
+    cur = month_key(bars[-1]["date"])
+    complete = {ym for ym in months if ym < cur}
+    tests = []
+    for k in OOS_YEARS_BACK:
+        cut = next_month(cur, -12 * k)                    # the fit sees months before `cut` only
+        if bars_before(bars, cut) < 250 * MIN_YEARS:
+            continue
+        mk = {ym: v for ym, v in months.items() if ym < cut}
+        _, table = analyse_windows(mk, set(mk), bench_asof(prepared, cut, cache))
+        if not table:
+            continue
+        w, _ = select_best(table, peak_trough_timing(mk, set(mk))[1])
+        last_fit = next_month(cut, -1)
+        entry = next(ym for ym in (next_month(last_fit, j) for j in range(12)) if int(ym[5:7]) == w["entry"])
+        exit_ym = next_month(entry, w["hold"])
+        r = window_return(months, entry, w["hold"]) if exit_ym in complete else None
+        m = bench_window(bench, entry, w["hold"]) if r is not None else None
+        tests.append({"fit_to": last_fit, "entry": w["entry"], "exit": w["exit"], "hold": w["hold"],
+                      "grade_then": grade(w), "season": season_label(entry, exit_ym),
+                      "same_window": (w["entry"], w["hold"]) == (shown["entry"], shown["hold"]),
+                      "pending": exit_ym not in complete, "ret": pct(r), "market": pct(m)})
+    done = [t for t in tests if t["ret"] is not None]
+    mk_done = [t for t in done if t["market"] is not None]
+    return {"tests": tests, "n": len(done), "up": sum(t["ret"] > 0 for t in done),
+            "beat": sum(t["ret"] > t["market"] for t in mk_done), "beat_of": len(mk_done),
+            "median": round(st.median(t["ret"] for t in done), 1) if done else None,
+            "enough": len(done) >= OOS_MIN_SEASONS}
+
+
+def oos_by_grade(tests):
+    """Every finished test pooled by the grade the stock had WHEN the window was chosen (pooling
+    by today's grade would count the test seasons that earned that grade)."""
+    out = {}
+    for g in ("STRONG", "MODERATE", "WEAK", "NONE"):
+        done = [t for t in tests if t["grade_then"] == g and t["ret"] is not None]
+        mk = [t for t in done if t["market"] is not None]
+        out[g] = {"n": len(done), "up": sum(t["ret"] > 0 for t in done),
+                  "beat": sum(t["ret"] > t["market"] for t in mk), "beat_of": len(mk),
+                  "median": round(st.median(t["ret"] for t in done), 1) if done else None,
+                  "market_median": round(st.median(t["market"] for t in mk), 1) if mk else None}
+    return out
+
+
 def main():
     meta = load_json("data/symbols_meta.json", {}) or {}
     caps, cap_source = load_market_caps(meta)
@@ -1053,6 +1132,7 @@ def main():
     bench = build_benchmark(prepared)
     print(f"  {len(prepared)} stocks with >= {MIN_YEARS}y history; benchmark months: {len(bench)}")
     rows, written = [], set()
+    oos_cache, oos_tests = {}, {}
     for s, prep in prepared.items():
         try:
             res = analyse_symbol(s, prep, bench)
@@ -1064,6 +1144,16 @@ def main():
         summary, detail = res
         summary["mcap_cr"] = round(mcap_used[s]) if s in mcap_used else None
         detail["mcap_cr"] = summary["mcap_cr"]
+        try:                                  # display only: a failure here must not cost the card
+            oos = out_of_sample(prep, bench, prepared, oos_cache, detail["best"])
+        except Exception as e:
+            print(f"  {s}: out-of-sample check skipped ({e})")
+            oos = None
+        detail["out_of_sample"] = oos
+        oos_tests[s] = oos["tests"] if oos else []
+        summary.update({"oos_n": oos["n"] if oos else None, "oos_up": oos["up"] if oos else None,
+                        "oos_beat": oos["beat"] if oos else None, "oos_beat_of": oos["beat_of"] if oos else None,
+                        "oos_median": oos["median"] if oos else None})
         with open(os.path.join(OUT_DIR, f"{s}.json"), "w") as f:
             json.dump(detail, f, separators=(",", ":"))
         written.add(f"{s}.json")
@@ -1074,6 +1164,20 @@ def main():
         b = os.path.basename(p)
         if b != "summary.json" and b not in written:
             os.remove(p)
+
+    # A stock whose bars stopped (renamed / suspended / delisted: HEG, JBCHEPHARM) must
+    # not keep a grade, phase and buy level on the tab or feed Ranges (review-20 R03-5;
+    # 16 Dec 2026: HEG still STRONG on bars that end 21 Sep).
+    newest = max((r["as_of"] for r in rows), default=None)
+    stale = sorted(r["symbol"] for r in rows if newest and day_gap(r["as_of"], newest) > 7)
+    if stale:
+        print(f"::warning::{len(stale)} stock(s) with no bars for over 7 days left out: {', '.join(stale)}")
+        rows = [r for r in rows if r["symbol"] not in stale]
+        for s in stale:
+            try:
+                os.remove(os.path.join(OUT_DIR, f"{s}.json"))
+            except OSError:
+                pass
 
     order = {"STRONG": 0, "MODERATE": 1, "WEAK": 2, "NONE": 3}
     rows.sort(key=lambda r: (order[r["grade"]], -r["score"]))
@@ -1089,6 +1193,11 @@ def main():
         "validation": {g: {"held": sum(1 for r in rows if r["grade"] == g and r["wf_worked"] is True),
                            "tested": sum(1 for r in rows if r["grade"] == g and r["wf_worked"] is not None)}
                        for g in order},
+        # Display only (no grade uses it): the window chosen again on prices up to 1 and 2 years
+        # back, scored on its next season. Rows: oos_n finished test seasons, oos_up rose,
+        # oos_beat of oos_beat_of beat the market, oos_median their median %.
+        "out_of_sample": {"min_seasons": OOS_MIN_SEASONS, "years_back": list(OOS_YEARS_BACK),
+                          "by_grade_then": oos_by_grade([t for r in rows for t in oos_tests.get(r["symbol"], [])])},
         "stocks": rows,
     }
     with open(os.path.join(OUT_DIR, "summary.json"), "w") as f:

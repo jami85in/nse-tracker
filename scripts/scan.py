@@ -2301,6 +2301,8 @@ def scan_all_symbols(session: requests.Session, universe: list, as_of_date: str 
                     "stoch_d": round(float(last["stoch_d"]), 1) if not pd.isna(last.get("stoch_d")) else None,
                     "stoch_k_chart": round(float(last["stoch_k_chart"]), 1) if not pd.isna(last.get("stoch_k_chart")) else None,
                     "stoch_d_chart": round(float(last["stoch_d_chart"]), 1) if not pd.isna(last.get("stoch_d_chart")) else None,
+                    # the session this close belongs to: the scan loop accepts a last bar up to 10 days old (review L19)
+                    "bar_date": str(pd.to_datetime(last["date"]).date()),
                 }
         except Exception:
             pass
@@ -2805,7 +2807,15 @@ def run(backfill_days: int = 0, allow_weekend: bool = False):
         output.get("blast_stocks", []) +
         output.get("watchlist_stocks", [])
     )
-    baseline_prices = {s["symbol"]: s["price"] for s in all_stocks if s.get("price")}
+    # Only closes of the scan's own session go into this file: the dashboard reads every price in it as the
+    # close of data_date. 16 Dec 2026: ORCHASP carried its 11 Dec price (1.98, real close 1.88) because its entry
+    # was not refreshed, and 4 stocks without a 16 Dec bar carried closes of 10-14 Dec (review L19). A stock left
+    # out keeps its Kite price on the dashboard, or shows none.
+    _bar_day = {sym: ind.get("bar_date") for sym, ind in getattr(scan_all_symbols, "last_indicators", {}).items()}
+    baseline_prices = {s["symbol"]: s["price"] for s in all_stocks
+                       if s.get("price") and not s.get("stale_since")
+                       and (_bar_day.get(s["symbol"]) == scan_date
+                            or (s["symbol"] not in _bar_day and s.get("last_seen") == scan_date))}
     # Extend to EVERY scanned symbol, not just current squeeze/blast/watchlist
     # candidates. scan_indicators already captures price for the full
     # universe regardless of candidacy (see the comment where it's built:
@@ -2818,7 +2828,7 @@ def run(backfill_days: int = 0, allow_weekend: bool = False):
     # so this is just filling gaps, not overriding anything).
     all_indicators = getattr(scan_all_symbols, "last_indicators", {})
     for sym, ind in all_indicators.items():
-        if sym not in baseline_prices and ind.get("price"):
+        if sym not in baseline_prices and ind.get("price") and ind.get("bar_date") == scan_date:
             baseline_prices[sym] = ind["price"]
 
     # data_date = the trading date these prices actually represent, which is
@@ -2843,7 +2853,8 @@ def run(backfill_days: int = 0, allow_weekend: bool = False):
             "updated_at": now_ist_str(),
             # never later than the session this scan used: a part-refreshed night (15 Dec 2026) left progress_ohlc
             # on the new day while the scan fell back to the previous session's bars (review G1-A)
-            "data_date": (min(str(ohlc_data_date), scan_date) if ohlc_data_date else ohlc_data_date),
+            # progress file unreadable: the scan's own session, never null (the dashboard then compares write times)
+            "data_date": (min(str(ohlc_data_date), scan_date) if ohlc_data_date else scan_date),
             "in_market_hours": False,
             "market_open": False,
             "source": "scan baseline (EOD closes) — fallback only",
