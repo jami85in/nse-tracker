@@ -44,6 +44,11 @@ jobs:
       # fetch their daily history, lot size and volume from Kite. Needs that
       # day's Kite login; without it this step changes nothing and the ranges
       # are built from what's already saved.
+      # its own step: an installer (a package's setup code) must not run with the Kite key and the private-repo key in its environment (review-40 L18)
+      - name: Install kiteconnect
+        continue-on-error: true
+        run: pip install -q kiteconnect
+
       - name: Price history from Kite for SME holdings
         continue-on-error: true
         env:
@@ -52,9 +57,7 @@ jobs:
           SECRETS_REPO: ${{ secrets.SECRETS_REPO }}
           RANGES_EXTRA_DIR: ${{ runner.temp }}/extra_ohlc        # Kite bars never reach the public repo (R02)
           RANGES_EXTRA_META: ${{ runner.temp }}/extra_meta.json
-        run: |
-          pip install -q kiteconnect
-          python scripts/kite_history.py
+        run: python scripts/kite_history.py
 
       - name: Compute ranges
         env:
