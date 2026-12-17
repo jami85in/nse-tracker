@@ -227,9 +227,27 @@ jobs:
                   git rebase --abort 2>/dev/null || true   # a clash left the rebase open: tries 2-3 could not run, files held conflict marks
                   sleep 10
                 done
-                fetched=$((fetched+1))
-                echo "[$(ist)] prices committed (#$fetched)"
+                # Say "committed" only when the push really landed: after 3 failed tries the commit stays on the
+                # runner, the dashboard keeps older prices and nothing said so (notify.py reads the runner's own
+                # fresh file, so its stale-price notice can't see it) - review-40 L17.
+                if [ "$(git rev-list --count origin/main..HEAD 2>/dev/null || echo 1)" = "0" ]; then
+                  fetched=$((fetched+1)); PUSH_FAILS=0
+                  echo "[$(ist)] prices committed (#$fetched)"
+                else
+                  PUSH_FAILS=$(( ${PUSH_FAILS:-0} + 1 ))
+                  echo "::warning::prices not pushed at $(ist) ($PUSH_FAILS round(s) in a row) - the dashboard shows older prices"
+                  if [ "$PUSH_FAILS" = "3" ] && [ -n "$NTFY_TOPIC" ]; then   # once per streak
+                    curl -s -m 20 -H "Title: Live prices not reaching the dashboard" -H "Priority: 4" \
+                      -d "The price loop could not push to GitHub for 3 rounds in a row (now $(ist)). The dashboard shows older prices; phone alerts still use fresh ones. Check the 'NSE Live Price Update (Kite Connect)' run log." \
+                      "https://ntfy.sh/$NTFY_TOPIC" > /dev/null || true
+                  fi
+                fi
               else
+                # a commit left unpushed by an earlier round (the day's last prices, when nothing changes after
+                # the close) is pushed now instead of being dropped with the runner - review-40 L17
+                if [ "$(git rev-list --count origin/main..HEAD 2>/dev/null || echo 0)" != "0" ]; then
+                  if git push -q 2>/dev/null; then PUSH_FAILS=0; echo "[$(ist)] pushed the prices an earlier round could not"; fi
+                fi
                 echo "[$(ist)] no price change (market closed or unchanged)"
               fi
             else
