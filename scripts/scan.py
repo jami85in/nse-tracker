@@ -846,7 +846,7 @@ class Candidate:
     stoch_d_chart: float = None
 
 
-def compute_market_regime() -> dict:
+def compute_market_regime(as_of: str = None) -> dict:
     """Is the broad market itself in an uptrend? Backtested: skipping new
     entries while the Nifty sits BELOW its own EMA50 lifted median CAGR
     from 14.36% to 15.21%, and shifted the whole distribution up (10th
@@ -874,6 +874,8 @@ def compute_market_regime() -> dict:
         mdf = pd.DataFrame(raw)
         mdf["close"] = pd.to_numeric(mdf["close"], errors="coerce")
         mdf = mdf.dropna(subset=["close"]).reset_index(drop=True)
+        if as_of:   # the scan's own session: on a fall-back night NIFTYBEES may already carry the next day's bar
+            mdf = mdf[mdf["date"].astype(str).str[:10] <= str(as_of)[:10]].reset_index(drop=True)
         if len(mdf) < 60:
             return None
         ema50 = mdf["close"].ewm(span=50, adjust=False).mean()
@@ -1586,7 +1588,7 @@ Return ONLY this JSON, no markdown:
 def _fallback_commentary(c: Candidate) -> dict:
     if c.setup == "SQUEEZE":
         conf = "HIGH" if c.bb_width < 1.8 and c.predicted_return >= 6 else "MEDIUM"
-        reason = f"BB width {c.bb_width}%, Stoch K/D turning up at {c.stoch_k:.0f}, target R1 {c.pivot_r1:.1f}"
+        reason = f"BB width {c.bb_width:.2f}%, Stoch K/D turning up at {c.stoch_k:.0f}, target R1 {c.pivot_r1:.1f}"
     else:
         conf = "HIGH" if c.stoch_k > 85 else "MEDIUM"
         ret = c.return_since_entry if c.return_since_entry is not None else c.predicted_return
@@ -1671,6 +1673,68 @@ def _indicators_as_of(symbol: str, date_str: str):
     return di.iloc[-1]
 
 
+def _closes_on(symbol: str, date_str: str, cache: dict):
+    """(adjusted close, raw close) of a symbol on exactly date_str; (None, None) when it has no bar that day."""
+    if symbol not in cache:
+        adj, raw = {}, {}
+        df = load_committed_ohlc(symbol)
+        if df is not None:
+            adj = dict(zip(df["date"].dt.strftime("%Y-%m-%d"), df["close"]))
+        try:
+            with open(os.path.join("data", "backtest", "raw_ohlc", f"{symbol}.json")) as f:
+                raw = {str(b.get("date"))[:10]: b.get("close") for b in json.load(f)}
+        except Exception:
+            pass
+        cache[symbol] = (adj, raw)
+    adj, raw = cache[symbol]
+    return adj.get(str(date_str)[:10]), raw.get(str(date_str)[:10])
+
+
+def _audit_frozen_scale(sym: str, e: dict, cache: dict, repaired: list, flagged: list) -> None:
+    """A frozen price is the close of its own date. The bars are back-adjusted for splits and bonuses (_ca_adjust)
+    but a frozen price was not, so after a split the card compared a pre-split entry with post-split prices
+    (JSWDULUX 1:10 on 22 Oct 2026: entry 3174.50 against a price of 258, "-92%"). Rescale ONLY when the stored price
+    equals that date's raw close and the adjusted close differs (a certain corporate action); anything else that
+    disagrees with its date's close is flagged, never guessed. Idempotent."""
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
+    status = e.get("status")
+    groups = []
+    if status == "SQUEEZE":
+        groups.append(("entry_price", "entry_date",
+                       ("target_price", "pivot_r1", "pivot_r2", "pivot_s1", "gtt_target", "gtt_stop")))
+        groups.append(("watchlist_first_price", "watchlist_first_seen", ()))
+    elif status == "BLAST":
+        same = e.get("entry_price") == e.get("blast_entry_price")
+        groups.append(("blast_entry_price", "blast_entry_date", ("entry_price",) if same else ()))
+        groups.append(("original_squeeze_entry_price", "original_squeeze_entry_date", ()))
+    for pf, df_, deps in groups:
+        p, d = e.get(pf), e.get(df_)
+        if not num(p) or not d:
+            continue
+        adj, raw = _closes_on(sym, d, cache)
+        if not num(adj) or not num(raw) or abs(p / adj - 1) <= 0.005:
+            continue                                   # no bar that day, or already on the adjusted scale
+        k = adj / raw
+        if abs(k - 1) > 0.005 and abs(p / raw - 1) <= 0.005:
+            for f in (pf,) + tuple(deps):
+                if num(e.get(f)):
+                    e[f] = round(e[f] * k, 2)
+            repaired.append(f"{sym} [{status}]: {pf} rescaled x{k:.4f} for a split/bonus after {d}")
+        elif pf == "entry_price":
+            flagged.append(f"{sym} [SQUEEZE]: entry_price is not the {d} close (differs {((p / adj) - 1) * 100:+.1f}%)")
+    if status == "SQUEEZE" and num(e.get("entry_price")) and num(e.get("gtt_target_pct")):
+        entry, pct = float(e["entry_price"]), float(e["gtt_target_pct"])
+        stop, tgt = round(entry * (1 - GTT_STOP_PCT), 2), round(entry * (1 + pct / 100), 2)
+        off = lambda v, w: (not num(v)) or abs(v / w - 1) > 0.001
+        if off(e.get("gtt_stop"), stop) or off(e.get("gtt_target"), tgt):
+            e["gtt_stop"], e["gtt_target"] = stop, tgt
+            e["gtt_trail_note"] = (f"If it reaches ₹{tgt} (+{pct:.0f}%, sized to this stock's own volatility) and "
+                                   f"still looks strong, consider replacing the target with a "
+                                   f"{GTT_TRAIL_GAP_PCT*100:.0f}% trailing stop below the running high instead of "
+                                   f"selling — backtested as roughly CAGR-neutral but captures big winners.")
+            repaired.append(f"{sym} [SQUEEZE]: GTT stop/target re-based on the frozen entry")
+
+
 def audit_and_backfill_ledger(ledger: dict) -> dict:
     """Repair FROZEN recommendation fields (entry_price, entry_date,
     target_price, stop) that were captured missing or wrong at entry.
@@ -1743,6 +1807,15 @@ def audit_and_backfill_ledger(ledger: dict) -> dict:
                     except Exception:
                         flagged.append(f"{sym} [SQUEEZE]: target/stop recompute failed")
 
+    # 4) Frozen prices must be on the same (split/bonus-adjusted) scale as the bars, and the GTT plan must be
+    #    the plan of the frozen entry (review L14).
+    _cache = {}
+    for sym, e in ledger.items():
+        try:
+            _audit_frozen_scale(sym, e, _cache, repaired, flagged)
+        except Exception:
+            flagged.append(f"{sym}: frozen-price check failed")
+
     summary = {
         "generated": now_ist_str(),
         "repaired_count": len(repaired),
@@ -1806,6 +1879,13 @@ def reconcile_open_positions(ledger: dict, scan_date: str) -> int:
         df = df[df["date"] <= pd.to_datetime(scan_date)]
         if len(df) < 35:
             continue
+        # Same rule as the scan loop: no bar for 10+ days (suspended / renamed / delisted) is not a current price.
+        # Keep the last real close and its date instead of re-stamping it with tonight's date for up to 4 years.
+        _lastbar = df["date"].iloc[-1]
+        if (pd.to_datetime(scan_date) - _lastbar).days > 10:
+            e["stale_since"] = _lastbar.strftime("%Y-%m-%d")
+            continue
+        e.pop("stale_since", None)
         di = add_indicators(df)
         if indicators_look_broken(di):
             continue
@@ -1836,10 +1916,34 @@ def reconcile_open_positions(ledger: dict, scan_date: str) -> int:
         e["conviction_note"] = note
         e["last_seen"] = scan_date
         fixed += 1
+    for e in ledger.values():
+        if e.get("status") == "BLAST":
+            _blast_derive(e)
     if fixed:
         print(f"Reconciled {fixed} open SQUEEZE position(s) from committed OHLC "
               f"(scan loop had left them frozen).")
     return fixed
+
+
+def _blast_derive(e: dict) -> None:
+    """Keep a BLAST entry's derived figures in step with the fields they come from (review L14). The return
+    follows the KEPT blast entry price and the entry's current price (16 Dec 2026: 97 of 238 blast entries showed
+    a return that no longer matched their own price, and the list is ordered by it); the holding period is
+    blast_entry_date -> exit_date (75 of 238 did not match their own two dates); entry_price / entry_date default
+    to the blast entry at once, which the nightly audit otherwise "repaired" again every night (132 a night)."""
+    try:
+        bep, price = e.get("blast_entry_price"), e.get("price")
+        if isinstance(bep, (int, float)) and bep > 0 and isinstance(price, (int, float)):
+            e["return_since_entry"] = round((price - bep) / bep * 100, 2)
+            e["predicted_return"] = e["return_since_entry"]
+        if e.get("blast_entry_date") and e.get("exit_date"):
+            e["holding_period_days"] = int((pd.to_datetime(e["exit_date"]) - pd.to_datetime(e["blast_entry_date"])).days)
+        if e.get("entry_price") in (None, 0) and e.get("blast_entry_price") not in (None, 0):
+            e["entry_price"] = e["blast_entry_price"]
+            if not e.get("entry_date") and e.get("blast_entry_date"):
+                e["entry_date"] = e["blast_entry_date"]
+    except Exception:
+        pass
 
 
 def update_ledger(ledger: dict, all_candidates: list, scan_date: str, scan_indicators: dict = None) -> dict:
@@ -1867,6 +1971,16 @@ def update_ledger(ledger: dict, all_candidates: list, scan_date: str, scan_indic
     # 1. Update/insert from this scan's fresh results
     for symbol, cand in fresh_by_symbol.items():
         existing = ledger.get(symbol)
+        if (existing and existing.get("status") == "BLAST" and cand.setup != "BLAST"
+                and existing.get("blast_triggered_date")):
+            # An exit signal past its retention that is no longer firing must go, as the rule above says. It used
+            # to stay for as long as the stock kept reading WATCHLIST/SQUEEZE (PIDILITIND: "blast exit" for 21
+            # days) and blocked a new entry signal on that stock (review L14).
+            try:
+                if (today - pd.to_datetime(existing["blast_triggered_date"])).days >= BLAST_RETENTION_DAYS:
+                    existing = None
+            except Exception:
+                pass
         cand_dict = asdict(cand)
         cand_dict["last_seen"] = scan_date
 
@@ -1909,6 +2023,11 @@ def update_ledger(ledger: dict, all_candidates: list, scan_date: str, scan_indic
                 cand_dict["pivot_r2"]         = existing.get("pivot_r2", cand_dict.get("pivot_r2"))
                 cand_dict["pivot_s1"]         = existing["pivot_s1"]
                 cand_dict["predicted_return"] = existing.get("predicted_return", cand_dict.get("predicted_return"))
+                # The GTT plan belongs to the entry day as well (16 Dec 2026: 30 of 54 open squeezes carried a
+                # stop / target / target % recomputed from a later day's price and ATR - review L14).
+                if existing.get("gtt_target_pct") is not None:
+                    for _k in ("gtt_target", "gtt_stop", "gtt_target_pct", "gtt_trail_note"):
+                        cand_dict[_k] = existing.get(_k)
             if was_watchlist:
                 cand_dict["watchlist_first_seen"] = existing.get("watchlist_first_seen", existing.get("first_seen"))
                 cand_dict["watchlist_first_price"] = existing.get("watchlist_first_price", existing.get("price"))
@@ -1941,9 +2060,20 @@ def update_ledger(ledger: dict, all_candidates: list, scan_date: str, scan_indic
                 # split already used for the SQUEEZE and BLAST refresh
                 # branches above.
                 refreshed = dict(existing)
-                for live_field in ("price", "bb_width", "stoch_k", "stoch_d"):
-                    if live_field in cand_dict:
+                for live_field in ("price", "bb_width", "stoch_k", "stoch_d", "ema10", "ema30",
+                                   "stoch_k_chart", "stoch_d_chart"):
+                    if cand_dict.get(live_field) is not None:
                         refreshed[live_field] = cand_dict[live_field]
+                if existing.get("status") == "SQUEEZE":
+                    # re-score against today's EMAs, as every other refresh path does: the flag decides whether
+                    # the stock sits under In Play or Countertrend (16 Dec 2026: BAJAJHFL filed as countertrend
+                    # on a stale flag - review L14)
+                    _sc, _tc, _wc, _note = score_conviction(cand.price, cand.ema10, cand.ema30,
+                                                            cand.stoch_k, cand.stoch_d, direction="long")
+                    refreshed["trend_conflict"] = _tc
+                    refreshed["weak_crossover"] = _wc
+                    refreshed["conviction_score"] = _sc
+                    refreshed["conviction_note"] = _note
                 refreshed["last_seen"] = scan_date
                 ledger[symbol] = refreshed
                 continue
@@ -1995,6 +2125,7 @@ def update_ledger(ledger: dict, all_candidates: list, scan_date: str, scan_indic
                     # first flagged it).
                     cand_dict["original_squeeze_entry_price"] = existing.get("entry_price")
                     cand_dict["original_squeeze_entry_date"] = existing.get("entry_date")
+            _blast_derive(cand_dict)
             ledger[symbol] = cand_dict
 
     # 2. Anything in the ledger NOT in today's fresh results: leave SQUEEZE
@@ -2644,7 +2775,7 @@ def run(backfill_days: int = 0, allow_weekend: bool = False):
         "exit_watch": getattr(scan_all_symbols, "last_exit_watch", {}),
         "weekly_alignment": getattr(scan_all_symbols, "last_weekly_alignment", {}),
         "trend_quality": getattr(scan_all_symbols, "last_trend_quality", {}),
-        "market_regime": compute_market_regime(),
+        "market_regime": compute_market_regime(scan_date),
     }
 
     os.makedirs("data", exist_ok=True)

@@ -59,6 +59,46 @@ def send(topic, title, body, priority=3):
         return r.status
 
 
+def _read(priv, path):
+    """(dict or None, sha, bad) for a private JSON file. bad: the file is there but is not a JSON object (cut
+    short, emptied, hand-edited) - one such file used to stop every check, every hour, without a word
+    (review-40 L12). Network / GitHub errors still raise."""
+    b, sha = priv.get_bytes(path)
+    if b is None:
+        return None, None, False
+    try:
+        doc = json.loads(b.decode("utf-8", "replace") or "null")
+    except ValueError:
+        doc = None
+    if not isinstance(doc, dict):
+        print(f"::warning::watchdog: {path} is not a JSON object - treated as unread")
+        return None, sha, True
+    return doc, sha, False
+
+
+def save_state(priv, state, sha, message, redo):
+    """Save the state file. The hourly run and the price loop's morning summary both write it: when GitHub
+    refuses the save (the other one saved in between), read it again, put this run's marks on the fresh copy
+    (redo) and save once more - else what was just sent is sent again by the next run (review-40 L12)."""
+    try:
+        priv.put_json(STATE, state, message, sha=sha, retries=1)
+        return True
+    except Exception as e:
+        print(f"::warning::watchdog state save refused ({type(e).__name__}) - reading it again")
+    try:
+        fresh, sha2, _ = _read(priv, STATE)
+        fresh = fresh or {}
+        redo(fresh)
+        priv.put_json(STATE, fresh, message, sha=sha2, retries=1)
+        return True
+    except Exception as e:
+        print(f"::warning::watchdog state not saved ({type(e).__name__})")
+        return False
+
+
+MORNING_DONE = os.path.join(os.environ.get("RUNNER_TEMP") or "/tmp", "watchdog-morning.txt")
+
+
 def months_total(archive_from):
     """Months the backfill must cover: Feb 2015 up to the month before the daily archive starts."""
     try:
@@ -362,22 +402,33 @@ def morning_lines(now, digest, progress, scan, state, login_ok):
 
 def morning(priv, topic, now):
     """Once per trading day, at the start of the price loop: one summary before the open."""
-    if not session(now.date()):
+    s_ = session(now.date())
+    if not s_:
         print("watchdog: no session today - no morning summary")
         return 0
-    # from 08:45 (after the 06:40 scan and the early logins) until the close; called every round
-    if not dt.time(8, 45) <= now.time() <= dt.time(15, 30):
+    # from 30 minutes before the open (08:45 on a regular day, after the 06:40 scan and the early logins)
+    # until the close; called every round. Session times, not 08:45-15:30: an evening special session
+    # (Muhurat) got no summary (review-40 L12)
+    if not s_[0] - dt.timedelta(minutes=30) <= now <= s_[1]:
         return 0
+    key = f"morning|{now.date()}"
+    try:   # sent by this run already: no private-repo reads every round, and a state save that keeps
+        #     failing can't repeat the summary every round (review-40 L12; notify.py keeps the same kind of note)
+        if open(MORNING_DONE).read().strip() == key:
+            return 0
+    except OSError:
+        pass
     try:   # a GitHub API blip just skips this round (called every round; a failure here would count
         #     against the price loop's alert-script failure notice - review 27 Nov 2026)
-        state, sha = priv.get_json(STATE, None)
+        state, sha, _ = _read(priv, STATE)
         state = state or {}
-        key = f"morning|{now.date()}"
-        if key in state.get("morning_sent", []):
+        if not isinstance(state.get("morning_sent"), list):
+            state["morning_sent"] = []
+        if key in state["morning_sent"]:
             print("watchdog: morning summary already sent today")
             return 0
-        digest, _ = priv.get_json("ledger/digest.json", None)
-        progress, _ = priv.get_json("market/minute_progress.json", None)
+        digest, _, _ = _read(priv, "ledger/digest.json")
+        progress, _, _ = _read(priv, "market/minute_progress.json")
     except Exception as e:
         print(f"::warning::watchdog: private files unreadable this round ({type(e).__name__})")
         return 0
@@ -388,8 +439,8 @@ def morning(priv, topic, now):
         login_ok = bool(tok) and not stale
     except Exception:
         login_ok = None
-    if login_ok is False and now.time() < dt.time(9, 5):
-        return 0                    # give the usual morning login until 09:05, so the summary can say it's done
+    if login_ok is False and now < s_[0] - dt.timedelta(minutes=10):
+        return 0                    # give the usual morning login until 09:05 (10 minutes before the open), so the summary can say it's done
     title, lines = morning_lines(now, digest, progress, scan, state, login_ok)
     if topic:
         try:
@@ -397,11 +448,17 @@ def morning(priv, topic, now):
         except Exception as e:
             print(f"::warning::ntfy send failed ({type(e).__name__})")
             return 0
-    state["morning_sent"] = (state.get("morning_sent") or [])[-6:] + [key]
     try:
-        priv.put_json(STATE, state, "watchdog: morning", sha=sha, retries=1)
-    except Exception as e:
-        print(f"::warning::watchdog state not saved ({type(e).__name__})")
+        with open(MORNING_DONE, "w") as f:
+            f.write(key)
+    except OSError:
+        pass
+    state["morning_sent"] = (state.get("morning_sent") or [])[-6:] + [key]
+
+    def redo(fresh):
+        got = fresh.get("morning_sent") if isinstance(fresh.get("morning_sent"), list) else []
+        fresh["morning_sent"] = [k for k in got if k != key][-6:] + [key]
+    save_state(priv, state, sha, "watchdog: morning", redo)
     print(f"watchdog: morning summary sent ({len(lines)} line(s))")
     return 0
 
@@ -415,8 +472,8 @@ def main():
     now = dt.datetime.now(IST)
     if "--morning" in sys.argv:
         return morning(priv, topic, now)
-    digest, _ = priv.get_json("ledger/digest.json", None)
-    progress, _ = priv.get_json("market/minute_progress.json", None)
+    digest, _, digest_bad = _read(priv, "ledger/digest.json")
+    progress, _, _ = _read(priv, "market/minute_progress.json")
     scan = load_scan()
     try:
         prices = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "prices_live.json")))
@@ -426,9 +483,12 @@ def main():
     try:   # only whether / when today's login was saved - the token itself is not used here
         from kite_token_reader import token_is_stale
         tok_file, _ = priv.get_json("kite_token.json", None)
-        if tok_file:
+        if isinstance(tok_file, dict) and tok_file:
             login_ok = not token_is_stale(tok_file)
             login_at = _ist_at(tok_file.get("generated_at"))
+        elif tok_file is None:
+            login_ok = False       # no token file at all (GitHub answered "not there"): nobody has logged in,
+                                   # the same "Kite login missing" as an expired one (review-40 L12 item 5)
         del tok_file
     except Exception:
         login_ok = login_at = None
@@ -451,9 +511,13 @@ def main():
             del doc
         except Exception:
             cs = None
-    state, sha = priv.get_json(STATE, None)
-    first = state is None
+    state, sha, state_bad = _read(priv, STATE)
+    first = state is None and not state_bad      # a damaged state file is not a first run: alert what is open
     state = state or {}
+    if not isinstance(state.get("sent", {}), dict):
+        state["sent"] = {}
+    if not isinstance(state.get("minute", {}), dict):
+        state["minute"] = {}
     found = checks(now, digest, progress, scan, state, prices, login_ok, checkin_day, cal_drift, login_at, cs)
     sent = state.setdefault("sent", {})
     for k in list(sent):   # keys from before 17 Dec 2026 carried the close's date: an open one stays alerted
@@ -467,6 +531,8 @@ def main():
     # an issue that went away and comes back is alerted again - but an input that couldn't be read
     # this run proves nothing: keep its open alerts, or a GitHub hiccup re-sends them next hour
     unknown = set()
+    if digest_bad:       # an unreadable digest proves nothing about the issues already alerted
+        unknown |= {"ledger", "acct-stale", "capture-missed"}
     if login_ok is None or prices is None:
         unknown |= {"prices-stale", "login-missing"}
     if checkin_day is None:
@@ -481,32 +547,33 @@ def main():
     if first and new:
         body = f"Watching the ledger, the 1-minute backfill and the daily scan. Open now: {len(new)} item(s), e.g. " + \
                "; ".join(b.rstrip(".") for _, _, b, _ in new[:3]) + "."
-        msgs = [("Watchdog is on", body, 3)]
+        msgs = [("Watchdog is on", body, 3, [k for k, *_ in new])]
     elif len(new) > 3:
         by = {}
-        for _, t, b, p in new:
-            by.setdefault(t, []).append((b, p))
-        msgs = [(t, "\n".join(b for b, _ in items[:8]) + (f"\n… and {len(items) - 8} more" if len(items) > 8 else ""),
-                 max(p for _, p in items)) for t, items in by.items()]
+        for k, t, b, p in new:
+            by.setdefault(t, []).append((b, p, k))
+        msgs = [(t, "\n".join(b for b, _, _ in items[:8]) + (f"\n… and {len(items) - 8} more" if len(items) > 8 else ""),
+                 max(p for _, p, _ in items), [k for _, _, k in items]) for t, items in by.items()]
     else:
-        msgs = [(t, b, p) for _, t, b, p in new]
+        msgs = [(t, b, p, [k]) for k, t, b, p in new]
     n_ok = 0
-    for t, b, p in msgs:
-        if not topic:
-            break
-        try:
-            send(topic, t, b, p)
-            n_ok += 1
-        except Exception as e:
-            print(f"::warning::ntfy send failed ({type(e).__name__})")
-    if n_ok == len(msgs) or not topic:
-        for k, *_ in new:
+    # each message marks its own keys: one failed send used to leave ALL of this run's alerts unmarked, so the
+    # ones that did arrive came again the next hour (review-40 L12)
+    for t, b, p, ks in msgs:
+        if topic:
+            try:
+                send(topic, t, b, p)
+                n_ok += 1
+            except Exception as e:
+                print(f"::warning::ntfy send failed ({type(e).__name__}) - will try again next run")
+                continue
+        for k in ks:
             sent[k] = now.isoformat(timespec="minutes")
     state["checked_at"] = now.isoformat(timespec="minutes")
-    try:
-        priv.put_json(STATE, state, "watchdog: state", sha=sha, retries=1)
-    except Exception as e:
-        print(f"::warning::watchdog state not saved ({type(e).__name__})")
+
+    def redo(fresh):
+        fresh.update(sent=sent, minute=state.get("minute", {}), checked_at=state["checked_at"])
+    save_state(priv, state, sha, "watchdog: state", redo)
     print(f"watchdog: {len(found)} open, {len(new)} new, {n_ok} alert(s) sent")
     return 0
 

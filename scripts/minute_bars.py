@@ -323,7 +323,7 @@ def months(start, end):
         m = month_end(m) + dt.timedelta(days=1)
 
 
-def archive(kite, priv, day=None):
+def archive(kite, priv, day=None, with_daily=True):
     """Save today's file, and any of the last 30 days that are missing (a day
     without a login, or a run that never happened). Kite serves 60 days of
     minute candles, so missed days can still be fetched."""
@@ -352,7 +352,10 @@ def archive(kite, priv, day=None):
         prog_now["no_session"] = prog["no_session"]
         priv.put_json(PROGRESS, prog_now, f"minute bars: {days[-1]} had no trading", sha_now)
 
-    for k in range((today - start).days + 1):
+    span = (today - start).days
+    # today first: it is the newest download and the one a later cut-off or the 3-day cap must not cost;
+    # then the missed days, oldest first
+    for k in [span] + list(range(span)):
         d = start + dt.timedelta(days=k)
         ses = market_session.session(d)
         if not ses or d.isoformat() in no_session or (d == today and dt.datetime.now(IST) < ses[1] and day is None):
@@ -407,7 +410,7 @@ def archive(kite, priv, day=None):
             prog_now = prog_now or {}
             prog_now["archive_from"] = prog["archive_from"] = d.isoformat()   # the history backfill stops the day before
             priv.put_json(PROGRESS, prog_now, "minute bars: daily archive started", sha)
-    if day is None:
+    if day is None and with_daily:
         # official close + whole-day volume (the minute candles of F&O stocks miss the closing auction)
         # job timeout 180 min: daily gets what is left of ~160 min after the minute days (resumable)
         run_daily(kite, priv, max(0, min(DAILY_BUDGET_MIN, 160 - int((time.monotonic() - t0) // 60))))
@@ -425,6 +428,27 @@ def history(kite, priv, budget_min=320):
     done = set(prog.get("months_done", []))
     rels = Releases(priv)
     rel = rels.release("minute-history", "Minute candles history")
+    # A month whose file is already in the release but is not noted in the progress file (the run was cut
+    # off, or the note failed to save, after the upload): continue from the saved file instead of
+    # downloading the month again. A file is uploaded only for a complete month (see below).
+    try:
+        saved = {a.get("name") for a in rels.assets(rel) if a.get("state", "uploaded") == "uploaded" and a.get("size", 1)}
+    except Exception as e:
+        print(f"::warning::could not list the saved history files ({type(e).__name__})")
+        saved = set()
+    adopt = sorted(k for k in (f"{m0:%Y-%m}" for m0, _ in months(HIST_START, end))
+                   if k not in done and f"minute-hist-{k}.parquet" in saved)
+    if adopt:
+        done |= set(adopt)
+        print(f"{len(adopt)} month(s) already saved as files but not noted: noted as done, not downloaded again.")
+        try:
+            prog, sha = priv.get_json(PROGRESS, None)
+            prog = prog or {}
+            prog["months_done"] = sorted(done | set(prog.get("months_done", [])))
+            prog["updated_at"] = dt.datetime.now(IST).strftime("%Y-%m-%d %H:%M IST")
+            priv.put_json(PROGRESS, prog, f"minute history: {len(adopt)} saved month(s) noted", sha)
+        except Exception as e:
+            print(f"::warning::could not save the progress note ({type(e).__name__}); the next run notes it")
     toks = universe(kite)
     did, last_dur = 0, 30 * 60
     for m0, m1 in months(HIST_START, end):
@@ -864,6 +888,17 @@ def main():
     elif mode == "daily":
         r = daily(kite, priv, int(sys.argv[2]) if len(sys.argv) > 2 else DAILY_BUDGET_MIN)
         return 1 if r in ("failed", "error") else 0
+    elif mode == "minutes":
+        # First step of the history workflow: only the minute files of today / the missed days, each
+        # uploaded as soon as it is downloaded, before the long jobs (daily candles, history months).
+        now = dt.datetime.now(IST)
+        import market_session
+        ses = market_session.session(now.date())
+        if (ses and now >= ses[1]) or now.time() < dt.time(5, 40):
+            archive(kite, priv, with_daily=False)
+            left = -1
+        else:
+            print("Session not over yet: no minute file to save first.")
     elif mode == "history":
         # Today's archive comes first: GitHub keeps only one waiting run per
         # concurrency group, so a history run started around the close could
@@ -874,7 +909,10 @@ def main():
             now = dt.datetime.now(IST)
             ses = market_session.session(now.date())
             if (ses and now >= ses[1]) or now.time() < dt.time(5, 40):   # overnight: the last session
-                archive(kite, priv)
+                if os.environ.get("MINUTE_DAYS_DONE") == "1":            # the step before saved the minute files
+                    run_daily(kite, priv, DAILY_BUDGET_MIN)
+                else:
+                    archive(kite, priv)
         except Exception as e:
             print(f"::warning::today's archive check failed ({type(e).__name__})")
         budget = int(sys.argv[2]) if len(sys.argv) > 2 else 320
@@ -882,7 +920,7 @@ def main():
     out = os.environ.get("GITHUB_OUTPUT")
     if out and left is not None:
         with open(out, "a") as f:
-            f.write(f"remaining={left}\n")
+            f.write("minutes_done=1\n" if mode == "minutes" else f"remaining={left}\n")
     return 0
 
 
