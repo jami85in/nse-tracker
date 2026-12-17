@@ -152,6 +152,8 @@ def build_weeks(bars):
         gap = (dt.date.fromisoformat(days_b[0]["date"]) - dt.date.fromisoformat(days_a[-1]["date"])).days
         if gap > 10:            # a data hole, not consecutive weeks
             continue
+        if any("brk" in d for d in days_b):     # a price reset in the week: not a week anyone could trade
+            continue
         out.append({"start": days_b[0]["date"], "ref": days_a[-1]["c"], "days": days_b})
     # the latest week is still running unless it has reached Friday — leave it
     # out so a half week isn't scored as if Friday's close had come
@@ -237,12 +239,15 @@ def _brief(sc):
     return {k: sc.get(k) for k in ("fills", "win_rate", "avg", "per_week", "worst")}
 
 
-def best_plan(weeks, sim, recent_n=RECENT):
+def best_plan(weeks, sim, recent_n=RECENT, keep=None):
     recent = weeks[-recent_n:]
     rows = []
     for e in ENTRY_GRID:
         for t in TARGET_GRID:
-            full = score(sim(weeks, e, t), len(weeks))
+            res_all = sim(weeks, e, t)
+            if keep is not None:            # L36: week-by-week results, reused by the walk-forward check
+                keep[(e, t)] = res_all
+            full = score(res_all, len(weeks))
             rec = score(sim(recent, e, t), len(recent))
             if full["fills"] < MIN_FILLS or rec["fills"] < MIN_FILLS_RECENT:
                 continue
@@ -272,12 +277,50 @@ STALE_DAYS = 7                  # a stock whose last bar is this many days behin
 MAX_SESSION_GAP = 5             # calendar days; a longer gap is a data hole (suspension,
                                 # trade-to-trade weeks), never a tradable overnight move
 
+# Price resets (L36, owner 17 Dec 2026): a session that OPENS below the lowest price the exchange
+# allows is not a move anyone could trade: it is the price being reset by a demerger / spin-off /
+# capital reduction, or a split/bonus whose ratio the adjuster above does not know (SKFINDIA
+# 15 Oct 2025 opened 54% down on its demerger; the "sell the rise" test booked +53.7% on it).
+# NSE's widest band is 20% a session, so the floor is 0.8 x the previous close for each weekday
+# since that close (a missing bar may hide a session: two lower circuits can reach 0.64). The
+# repo has no demerger table for these stocks (cycles.KNOWN_CA lists bonuses, already adjusted
+# before this runs, so nothing is handled twice). Falls only: on the upside the same test flags
+# ETF bad prints and two-session moves, never a corporate action. A reset day is treated exactly
+# like a data hole: no order is priced off the close before it, a trade open across it is left
+# out, its week is left out, and it is not in the daily/weekly range figures.
+RESET_FLOOR = 0.80
+RESET_GAP = 999                 # what _gap() reports into a reset day: longer than any hole limit
+
+
+def mark_resets(bars):
+    """Flag (bar["brk"] = True) every bar that opens below the circuit floor; return
+    [{date, open_vs_prev}]. Run on bars already adjusted for known splits and bonuses."""
+    found = []
+    for a, b in zip(bars, bars[1:]):
+        d0, d1 = dt.date.fromisoformat(a["date"]), dt.date.fromisoformat(b["date"])
+        if (d1 - d0).days > MAX_SESSION_GAP:
+            continue                            # a data hole: already left out everywhere
+        wd = sum(1 for k in range(1, (d1 - d0).days + 1) if (d0 + dt.timedelta(days=k)).weekday() < 5)
+        floor = a["c"] * RESET_FLOOR ** max(1, wd)
+        if b["o"] < floor - max(0.05, floor * 0.0005):      # one tick of rounding in the circuit price
+            b["brk"] = True
+            found.append({"date": b["date"], "open_vs_prev": r4(b["o"] / a["c"] - 1)})
+    return found
+
 
 def _gap(a, b):
-    return (dt.date.fromisoformat(b["date"]) - dt.date.fromisoformat(a["date"])).days
+    if "brk" in b:              # a price reset: handled as a data hole
+        return RESET_GAP
+    k = (a["date"], b["date"])      # L36: every level re-walks the same bars, so each pair of
+    g = _GAPS.get(k)                # dates is worked out once (see _GAPS)
+    if g is None:
+        if len(_GAPS) > 200000:     # bounded: one stock adds about 1,600 pairs
+            _GAPS.clear()
+        g = _GAPS[k] = (dt.date.fromisoformat(k[1]) - dt.date.fromisoformat(k[0])).days
+    return g
 
 
-def sim_short(bars, entry, target, hold, side):
+def sim_short(bars, entry, target, hold, side, ends=None):
     """side 'buy': buy entry% below the previous close, sell target% above the
     fill; 'sell': sell entry% above, buy back target% below. Unfilled targets
     close at the close of the hold-th session after the fill. Returns
@@ -323,6 +366,8 @@ def sim_short(bars, entry, target, hold, side):
             continue
         r = (exit_px / fill - 1) if side == "buy" else (fill - exit_px) / fill
         res.append((r - ROUND_TRIP_COST, timed_out))
+        if ends is not None:        # L36: the bar each trade closed on (walk-forward check)
+            ends.append(j)
         i = j + 1
     return res, max(1, n - 1)
 
@@ -342,13 +387,17 @@ def score_short(res, sessions):
     }
 
 
-def best_short(bars, side, recent_n=D_RECENT):
+def best_short(bars, side, recent_n=D_RECENT, keep=None):
     recent = bars[-(recent_n + 1):]
     rows = []
     for e in D_ENTRY_GRID:
         for t in D_TARGET_GRID:
             for h in D_HOLD_GRID:
-                full = score_short(*sim_short(bars, e, t, h, side))
+                ends = [] if keep is not None else None
+                res_all, sess_all = sim_short(bars, e, t, h, side, ends)
+                if keep is not None:    # L36: every trade and the bar it closed on, for the walk-forward check
+                    keep[(e, t, h)] = (res_all, ends)
+                full = score_short(res_all, sess_all)
                 rec = score_short(*sim_short(recent, e, t, h, side))
                 if full["fills"] < D_MIN_FILLS or rec["fills"] < D_MIN_FILLS_RECENT:
                     continue
@@ -360,6 +409,143 @@ def best_short(bars, side, recent_n=D_RECENT):
     return rows[:TOP_N]
 
 
+# ── walk-forward check of the "Per week" figure (L36, owner 17 Dec 2026) ──
+# The plan on the card is the best of 90 levels (63 for the weekly plans) on the very history
+# it is scored on, so its "Per week" flatters. Here the level is picked again, by the same rule,
+# on prices up to one, two and three years ago, and each pick is followed for the year after
+# it (OOS_TEST_SESSIONS sessions / OOS_TEST_WEEKS weeks), which the pick never saw. The three
+# test years do not overlap. Charges are deducted exactly as in the main figure; tax is not.
+# History starts Sep 2020 (about 1,550 sessions): three test years leave the earliest pick
+# about three years to choose from; a fourth would leave it barely the 500 sessions the
+# main rule needs. Shown only with OOS_MIN_WEEKS test weeks (two test years) and
+# OOS_MIN_TRADES trades: on one year the figure's own sampling error (about 0.15% a week)
+# is as large as the typical figure. Adds fields only; nothing above reads them.
+OOS_CUTS = 3
+_GAPS = {}                      # _gap()'s memo: (earlier date, later date) -> calendar days apart
+OOS_TEST_SESSIONS, OOS_TEST_WEEKS = 250, 52
+OOS_MIN_WEEKS, OOS_MIN_TRADES = 100, 10
+
+
+def _oos_pack(tests, now, weeks_per_unit):
+    """tests: [(fit_to, row picked then or None, [returns after], units tested)], oldest first."""
+    rets, units, picks, same, shown, out_tests = [], 0, 0, 0, 0.0, []
+    for fit_to, row, r, u in tests:
+        t = {"fit_to": fit_to}
+        if row is None:
+            t["pick"] = None                # no level passed the rule then: the card would have shown none
+        else:
+            picks += 1
+            units += u
+            rets += r
+            shown += row["all"]["per_week"] * u
+            is_now = bool(now) and all(row.get(k) == now.get(k) for k in ("entry", "target", "hold"))
+            same += is_now
+            t.update({"entry": row["entry"], "target": row["target"], "shown": row["all"]["per_week"],
+                      "trades": len(r), "per_week": r4(sum(r) / u / weeks_per_unit), "same_as_now": is_now})
+            if "hold" in row:
+                t["hold"] = row["hold"]
+        out_tests.append(t)
+    weeks = int(round(units * weeks_per_unit))
+    o = {"cuts": len(tests), "picks": picks, "weeks": weeks, "trades": len(rets), "same_as_now": same,
+         "per_week": r4(sum(rets) / units / weeks_per_unit) if units else None,
+         "shown_then": r4(shown / units) if units else None, "tests": out_tests}
+    total = sum(rets)
+    # share of the figure that the single biggest trade supplies (a demerger-type day shows here)
+    o["top_trade"] = r4(max(rets)) if rets else None
+    o["top_trade_share"] = r4(max(rets) / total) if rets and total > 0 else None
+    o["enough"] = weeks >= OOS_MIN_WEEKS and len(rets) >= OOS_MIN_TRADES
+    if not o["enough"]:
+        o["why"] = ("no test year yet" if not tests else "no level passed the rule at the earlier dates" if not picks
+                    else f"only {weeks} test weeks" if weeks < OOS_MIN_WEEKS else f"only {len(rets)} trades in the test weeks")
+    return o
+
+
+def oos_short(bars, side, kept, listed, now):
+    """Walk-forward for a 1-3 day plan. `kept` = best_short's per-level trades on the full history.
+    A level's trades on bars[:k] are exactly its full-history trades that closed by bar k-1 (one
+    trade at a time, in order), so only the "lately" window is simulated again for each date."""
+    n, tests = len(bars), []
+    for f in range(OOS_CUTS, 0, -1):
+        k = n - OOS_TEST_SESSIONS * f                       # bars[:k] is all the pick may see
+        if not (k >= 2 * D_RECENT or (listed and k >= SHORT_MIN_SESSIONS)):
+            continue
+        rec_n = D_RECENT if k >= 2 * D_RECENT else SHORT_RECENT_YOUNG
+        recent, rows = bars[k - (rec_n + 1):k], []
+        for e in D_ENTRY_GRID:
+            for t in D_TARGET_GRID:
+                for h in D_HOLD_GRID:
+                    res_all, ends = kept[(e, t, h)]
+                    m = 0
+                    while m < len(ends) and ends[m] <= k - 1:
+                        m += 1
+                    full = score_short(res_all[:m], max(1, k - 1))
+                    if full["fills"] < D_MIN_FILLS:
+                        continue
+                    rec = score_short(*sim_short(recent, e, t, h, side))
+                    if rec["fills"] < D_MIN_FILLS_RECENT or full["avg"] < MIN_AVG or rec["avg"] < 0:
+                        continue
+                    rows.append({"entry": e, "target": t, "hold": h, "all": full,
+                                 "score": r4(min(full["per_week"], rec["per_week"]))})
+        rows.sort(key=lambda r: (r["score"], r["all"]["win_rate"]), reverse=True)
+        if not rows:
+            tests.append((bars[k - 1]["date"], None, [], 0))
+            continue
+        b = rows[0]
+        after = bars[k - 1:k + OOS_TEST_SESSIONS]           # the last bar seen gives the first order's price
+        res, _ = sim_short(after, b["entry"], b["target"], b["hold"], side)
+        tests.append((bars[k - 1]["date"], b, [r[0] for r in res], len(after) - 1))
+    return _oos_pack(tests, now, 1 / 5)
+
+
+def oos_weekly(weeks, kept, listed, now):
+    """Walk-forward for a weekly plan. Each week is tested on its own, so a level's results on
+    weeks[:k] are the first k of its full-history results (`kept`, from best_plan)."""
+    n, tests = len(weeks), []
+    for f in range(OOS_CUTS, 0, -1):
+        k = n - OOS_TEST_WEEKS * f
+        if not (k >= MIN_WEEKS or (listed and k >= WEEK_MIN_YOUNG)):
+            continue
+        rec_n = RECENT if k >= MIN_WEEKS else WEEK_RECENT_YOUNG
+        rows = []
+        for e in ENTRY_GRID:
+            for t in TARGET_GRID:
+                res_all = kept[(e, t)]
+                full = score(res_all[:k], k)
+                rec = score(res_all[max(0, k - rec_n):k], min(k, rec_n))
+                if full["fills"] < MIN_FILLS or rec["fills"] < MIN_FILLS_RECENT:
+                    continue
+                if full["avg"] < MIN_AVG or rec["avg"] < 0:
+                    continue
+                rows.append({"entry": e, "target": t, "all": full, "score": r4(min(full["per_week"], rec["per_week"]))})
+        rows.sort(key=lambda r: (r["score"], r["all"]["win_rate"]), reverse=True)
+        fit_to = weeks[k - 1]["days"][-1]["date"]
+        if not rows:
+            tests.append((fit_to, None, [], 0))
+            continue
+        b = rows[0]
+        after = kept[(b["entry"], b["target"])][k:k + OOS_TEST_WEEKS]
+        tests.append((fit_to, b, [r[0] for r in after if r is not None], len(after)))
+    return _oos_pack(tests, now, 1)
+
+
+def oos_pooled(stocks):
+    """For the page header: across every stock with enough test weeks, the figure the pick showed
+    when it was made against what it earned in the unseen year(s) after."""
+    out = {}
+    for key in ("short_buy", "short_sell", "buy_dip", "sell_rise"):
+        rows = [v["oos"][key] for v in stocks.values() if (v.get("oos") or {}).get(key)]
+        ok = sorted((o["shown_then"], o["per_week"]) for o in rows if o["enough"])
+        if not ok:
+            out[key] = {"stocks": 0, "not_enough": len(rows)}
+            continue
+        after = [a for _, a in ok]
+        out[key] = {"stocks": len(ok), "not_enough": len(rows) - len(ok),
+                    "median_in_sample": r4(pct([s for s, _ in ok], 50)), "median_oos": r4(pct(after, 50)),
+                    "share_negative": r4(sum(1 for a in after if a < 0) / len(ok)),
+                    "share_below_in_sample": r4(sum(1 for s, a in ok if a < s) / len(ok))}
+    return out
+
+
 # ── per stock ──────────────────────────────────────────────────────────────
 def analyse(sym, raw):
     bars = clean_bars(raw)
@@ -369,6 +555,7 @@ def analyse(sym, raw):
     if len(bars) < 60:
         return None
     bars, events, warnings = adjust_corporate_actions(bars, sym)   # R13: with the symbol, so KNOWN_CA (BRIGADE 1:3) applies
+    resets = mark_resets(bars)
     last = bars[-1]
     out = {"symbol": sym, "as_of": last["date"], "close": round(last["c"], 2),
            "history_from": bars[0]["date"], "days": len(bars)}
@@ -382,7 +569,7 @@ def analyse(sym, raw):
                 "up": pct_block([h / pc - 1 for l, h, pc in rows]),
                 "range": pct_block([(h - l) / pc for l, h, pc in rows])}
     out["daily"] = {"all": daily(dd), "last250": daily(dd[-250:])}
-    trs = [max(b["h"], a["c"]) - min(b["l"], a["c"]) for a, b in zip(bars[-15:], bars[-14:])]
+    trs = [max(b["h"], a["c"]) - min(b["l"], a["c"]) for a, b in zip(bars[-15:], bars[-14:]) if "brk" not in b]
     out["atr14_pct"] = r4(sum(trs) / len(trs) / last["c"]) if trs else None
 
     weeks = build_weeks(bars)
@@ -410,13 +597,16 @@ def analyse(sym, raw):
         wref = {"close": round(prev[-1]["c"], 2), "date": prev[-1]["date"], "for": "this week"} if prev else None
     out["week_ref"] = wref
     wc = wref["close"] if wref else c
-    young = None
+    young, oos = None, {}
     if len(weeks) >= MIN_WEEKS or (listed and len(weeks) >= WEEK_MIN_YOUNG):
         wrec = RECENT if len(weeks) >= MIN_WEEKS else WEEK_RECENT_YOUNG
         if wrec != RECENT:
             out["week_recent_label"], young = f"last {wrec} weeks", True
-        out["buy_dip"] = best_plan(weeks, sim_buy_dip, wrec)
-        out["sell_rise"] = best_plan(weeks, sim_sell_rise, wrec)
+        kd, ks = {}, {}
+        out["buy_dip"] = best_plan(weeks, sim_buy_dip, wrec, kd)
+        out["sell_rise"] = best_plan(weeks, sim_sell_rise, wrec, ks)
+        oos["buy_dip"] = oos_weekly(weeks, kd, listed, (out["buy_dip"] or [None])[0])
+        oos["sell_rise"] = oos_weekly(weeks, ks, listed, (out["sell_rise"] or [None])[0])
         for key in ("buy_dip", "sell_rise"):
             for p in out[key]:
                 if key == "buy_dip":
@@ -432,8 +622,11 @@ def analyse(sym, raw):
         drec = D_RECENT if len(bars) >= 2 * D_RECENT else SHORT_RECENT_YOUNG
         if drec != D_RECENT:
             out["short_recent_label"], young = "last 6 months", True
-        out["short_buy"] = best_short(bars, "buy", drec)
-        out["short_sell"] = best_short(bars, "sell", drec)
+        kb, kl = {}, {}
+        out["short_buy"] = best_short(bars, "buy", drec, kb)
+        out["short_sell"] = best_short(bars, "sell", drec, kl)
+        oos["short_buy"] = oos_short(bars, "buy", kb, listed, (out["short_buy"] or [None])[0])
+        oos["short_sell"] = oos_short(bars, "sell", kl, listed, (out["short_sell"] or [None])[0])
         for key, sign in (("short_buy", -1), ("short_sell", 1)):
             for p in out[key]:
                 p["order"] = round(c * (1 + sign * p["entry"]), 2)
@@ -442,9 +635,17 @@ def analyse(sym, raw):
         out["young_note"] = (f"Price history starts {listed} (listing or move to the main board); the first "
                              f"{LISTING_SKIP} sessions are left out, leaving about {len(bars)} to test on. These numbers "
                              "rest on fewer trades than for older stocks — a rough guide, not a track record.")
+    if resets:                  # new field + a plain warning in place of the "unexplained gap" one for that day
+        out["resets"] = resets
+        warnings = [f"The price was reset on {r['date']} (it opened {round(-r['open_vs_prev'] * 100)}% lower: a demerger, "
+                    "spin-off, a split/bonus not on file or a wrong price in the data, not a fall anyone could trade). That day is left out of "
+                    "every test and range figure here." for r in resets[-2:]] + \
+                   [w for w in warnings if not any(f"gap on {r['date']} " in w for r in resets)]
     out["warnings"] = warnings[:3]
     if events:
         out["adjusted_for"] = events[-3:]
+    if oos:
+        out["oos"] = oos                    # L36: new field; everything above is unchanged
     return out
 
 
@@ -551,6 +752,12 @@ def main():
         "more_count": len(more),
         "stocks": mine,
     }
+    out["out_of_sample"] = {                    # L36: new field, for the page header
+        "cuts": OOS_CUTS, "test_sessions": OOS_TEST_SESSIONS, "test_weeks": OOS_TEST_WEEKS,
+        "min_weeks": OOS_MIN_WEEKS, "min_trades": OOS_MIN_TRADES,
+        "levels_tested": {"short": len(D_ENTRY_GRID) * len(D_TARGET_GRID) * len(D_HOLD_GRID),
+                          "week": len(ENTRY_GRID) * len(TARGET_GRID)},
+        "after_charges": True, "pooled": oos_pooled(stocks)}
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, "w") as f:
         json.dump(out, f, separators=(",", ":"))
