@@ -377,7 +377,7 @@ let symbolsLoaded = false;
 async function ensureSymbols() {
   if (symbolsLoaded) return; symbolsLoaded = true;
   const meta = await getJSON("data/symbols_meta.json");
-  const syms = Object.keys(meta || {}).sort();
+  const syms = Object.keys(meta || {}).filter((s) => s[0] !== "_").sort();   // "_meta" is the file's own header, not a stock
   $("symlist").innerHTML = syms.map((s) => `<option value="${esc(s)}"></option>`).join("");
 }
 $("tm-rule").innerHTML = Object.entries(E.RULES).map(([k, r]) => `<option value="${k}">${esc(r.label)}</option>`).join("");

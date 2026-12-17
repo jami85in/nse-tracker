@@ -362,7 +362,7 @@ const RAW_BASE    = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_R
 // instead of requiring a manual file diff to find out. This exists because
 // PWA/service-worker caching has repeatedly made "is this actually deployed
 // yet" the hardest part of diagnosing issues in this app.
-const BUILD_VERSION = "2026-12-17.2";
+const BUILD_VERSION = "2026-12-17.3";
 
 // NSE trading calendar — keep in step with scripts/market_session.py.
 // Special sessions on a weekend (Diwali Muhurat) and weekday holidays.
@@ -1000,8 +1000,9 @@ function scanSessionDate(scanTime) {
   if (Number(m[2]) >= 9) return m[1];
   return new Date(new Date(m[1] + "T00:00:00Z").getTime() - 86400000).toISOString().slice(0, 10);
 }
-function scanLabel(scanTime) {
-  const sess = scanSessionDate(scanTime), ran = (scanTime || "").slice(0, 10), hm = (scanTime || "").slice(11, 16);
+function scanLabel(scanTime, dataDate) {
+  // dataDate = the scan's own data_date (the session of its bars); the run time is only a guess at it
+  const sess = dataDate || scanSessionDate(scanTime), ran = (scanTime || "").slice(0, 10), hm = (scanTime || "").slice(11, 16);
   return sess && ran && sess !== ran ? `${sess.slice(5)} close (ran ${ran.slice(5)} ${hm})` : `${sess.slice(5)} ${hm}`;
 }
 
@@ -1073,8 +1074,8 @@ function SqueezeCard({ stock, onInvest, rank, livePrice, zoneStats, relStrength,
                 cushion >= 3 ? T.green : cushion >= 1 ? T.warn : T.red
               } />
             )}
-            {stock.promoted_from_watchlist && stock.promoted_date === scanDate && <Pill label="GRADUATED TODAY" color={T.warn} />}
-            {stock.promoted_from_watchlist && stock.promoted_date !== scanDate && <Pill label="FROM WATCHLIST" color={T.muted} />}
+            {stock.promoted_from_watchlist && stock.promoted_date === ((scanData && scanData.data_date) || scanDate) && <Pill label="GRADUATED TODAY" color={T.warn} />}
+            {stock.promoted_from_watchlist && stock.promoted_date !== ((scanData && scanData.data_date) || scanDate) && <Pill label="FROM WATCHLIST" color={T.muted} />}
           </div>
           <div style={{ color: T.muted, fontSize: 11, marginTop: 2 }}>
             NSE · Daily chart{daysTracked != null && daysTracked > 0 ? ` · watching ${daysTracked}d` : ""}
@@ -2570,7 +2571,7 @@ function MonitorPage({ scanData, positions, holdings, livePrices, priceUpdated, 
                   </div>
                 );
               })()}
-              <div style={{ color: T.muted, fontSize: 9, marginTop: 8 }}>From your Zerodha trades · P&L vs the FIFO rate of the shares still held (oldest shares sold first, buying charges included; booked profit is in the strip above) · original buy price and break-even in Portfolio → 📒 Ledger</div>
+              <div style={{ color: T.muted, fontSize: 9, marginTop: 8 }}>From your Zerodha trades · P&L vs the FIFO rate of the shares still held (oldest shares sold first; buying charges included, except STT; booked profit is in the strip above) · original buy price and break-even in Portfolio → 📒 Ledger</div>
             </div>
           </Section>
         );
@@ -3011,6 +3012,40 @@ function cyLongText(L, tag) {
   if (!lv || !lv.n) return null;
   return `Since ${cyYear(L.first_date)}${tag || ""}: worked ${cyFrac(lv.hit, lv.n)} yrs · median ${cyPct(lv.median, 0)} · worst ${cyPct(lv.worst, 0)} · beat market ${cyFrac(lv.beat_rate, cyMktN(lv))}`;
 }
+// Check on later seasons (cycles.py out_of_sample): the window picked again on prices up to one and two
+// years back, followed for its next season. Display only. Old data files have no oos_* fields: show nothing.
+const CY_OOS_NOTE = "“Worked” is counted on the same years the season was picked from, so it looks better than it is.";
+function cyOosText(s, min) {
+  if (!s || typeof s.oos_n !== "number") return null;
+  if (s.oos_n < (min || 2)) return `Season picked again from older prices, then followed: not enough history${s.oos_n === 1 ? ` (1 season so far: ${cyPct(Math.round(s.oos_median), 0)})` : ""}.`;
+  return `Season picked again from older prices (often a different one), then followed: rose ${s.oos_up} of ${s.oos_n} · median ${cyPct(Math.round(s.oos_median), 0)}${s.oos_beat_of ? ` · beat market ${s.oos_beat} of ${s.oos_beat_of}` : ""}.`;
+}
+function CyOosSection({ o, pool, grade, min }) {
+  if (!o) return null;
+  const ym = v => `${CY_MONTHS[+v.slice(5, 7) - 1]} ${v.slice(0, 4)}`;
+  const p = pool && pool[grade];
+  return (
+    <CySection title="🧪 Checked on later seasons"
+      note={`${CY_OOS_NOTE} Here the season is picked again using only prices up to one and two years ago, then followed for the next season it had not seen.`}>
+      <div style={{ color: T.text, fontSize: 13, lineHeight: 1.6, marginBottom: 6 }}>{cyOosText(o.tests ? { oos_n: o.n, oos_up: o.up, oos_median: o.median, oos_beat: o.beat, oos_beat_of: o.beat_of } : null, min)}</div>
+      {(o.tests || []).map(t => (
+        <div key={t.fit_to} style={{ padding: "6px 0", borderTop: `1px solid ${T.border}`, fontSize: 12, color: T.muted, lineHeight: 1.5 }}>
+          Prices up to end-{ym(t.fit_to)}: <span style={{ color: T.text }}>{cyWindowText(t)}</span> ({t.grade_then} then{t.same_window ? ", same season as now" : ", not the season shown now"}).
+          {" "}{t.season}: {typeof t.ret === "number"
+            ? <><b style={{ color: t.ret > 0 ? T.green : T.red }}>{cyPct(Math.round(t.ret), 0)}</b>{typeof t.market === "number" ? <> vs market {cyPct(Math.round(t.market), 0)}</> : null}</>
+            : (t.pending ? "still running" : "no price data")}
+        </div>
+      ))}
+      {(o.tests || []).length === 0 && <div style={{ color: T.muted, fontSize: 12 }}>The price history is too short to pick a season two years ago.</div>}
+      {p && p.n > 0 && (
+        <div style={{ color: T.muted, fontSize: 12, marginTop: 8, lineHeight: 1.5 }}>
+          All stocks graded {grade} at the time: {p.up} of {p.n} next seasons rose{p.beat_of ? `, ${p.beat} of ${p.beat_of} beat the market` : ""} (median {cyPct(p.median)}{typeof p.market_median === "number" ? ` vs market ${cyPct(p.market_median)}` : ""}).
+          {" "}A stock often earns today's grade in these same seasons, so its own check can look better than this.
+        </div>
+      )}
+    </CySection>
+  );
+}
 function cySeasonLabel(y, e, h) {
   const x = y * 12 + (e - 1) + h;
   return `${CY_MONTHS[e - 1]} ${y} – ${CY_MONTHS[x % 12]} ${Math.floor(x / 12)}`;
@@ -3110,7 +3145,7 @@ function cyBandReliability(stocks) {
   return out;
 }
 
-function CycleDetail({ symbol, summaryRow, held, onClose, sizeNote, onBuy, longRow, longMeta, sig, livePrice, pricesStale }) {
+function CycleDetail({ symbol, summaryRow, held, onClose, sizeNote, onBuy, longRow, longMeta, sig, livePrice, pricesStale, oos }) {
   const [d, setD] = useState(null);
   const [err, setErr] = useState(null);
   useEffect(() => {
@@ -3280,7 +3315,9 @@ function CycleDetail({ symbol, summaryRow, held, onClose, sizeNote, onBuy, longR
             </CySection>
 
             {d.alternatives && d.alternatives.length > 0 && (
-              <CySection title="🔀 Other windows that also worked" note="Ranked below the main window because they beat the market less consistently or by less.">
+              <CySection title="🔀 Other windows that also worked" note={d.alternatives.some(w => typeof w.score === "number" && typeof d.best.score === "number" && w.score > d.best.score)
+                ? "Some of these score higher than the main window. The main window was chosen because it scores close to the best one and fits this stock's usual low and high months better."
+                : "None of these scores higher than the main window on the overall test: how often and by how much each one beat the market and the stock's own usual move."}>
                 {d.alternatives.map((w, i) => (
                   <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "6px 0", borderTop: i ? `1px solid ${T.border}` : "none", fontSize: 12 }}>
                     <span style={{ color: T.text }}>{cyWindowText(w)} <span style={{ color: T.muted }}>({w.hold} mo)</span></span>
@@ -3289,6 +3326,8 @@ function CycleDetail({ symbol, summaryRow, held, onClose, sizeNote, onBuy, longR
                 ))}
               </CySection>
             )}
+
+            <CyOosSection o={d.out_of_sample} pool={oos && oos.by_grade_then} grade={d.grade} min={oos && oos.min_seasons} />
 
             <CyLongSection L={longRow} meta={longMeta} best={d.best} tabGrade={d.grade} tabFirst={d.first_date} />
 
@@ -3607,6 +3646,7 @@ function AccountNote({ ledger }) {
       <div style={{ color: T.muted, fontSize: 11, lineHeight: 1.5, marginBottom: 10 }}>
         Every account added together. {lagging.length > 0 && <>{lagging.map(x => `${x.short}: trades to ${x.last_trade || "—"}`).join(" · ")} (from Console tradebooks). </>}
         Tax is worked out per person — pick an account for its own tax figures.
+        {((ledger.internal_transfers || {}).matched || []).length > 0 && <> Shares moved between family accounts ({ledger.internal_transfers.matched.length}) are not counted as sales or purchases here: they keep their first cost and buy date. Each account's own view still shows the move.</>}
       </div>
     );
   }
@@ -4059,7 +4099,8 @@ function LedgerGate({ state, what, onOpenLedger, children }) {
 
 // Portfolio views show only the open quantity and the FIFO rate of those open
 // shares (owner, 17 Dec 2026): what the shares still held cost when the oldest
-// shares are taken as sold first, buying charges included (ledger tax_cost).
+// shares are taken as sold first, buying charges included except STT (ledger tax_cost:
+// brokerage, stamp duty, exchange and SEBI fees, GST and DP charges are in it; STT is not, as for tax).
 // The carried original buy price, the effective cost and the break-even stay in
 // the 📒 Ledger tab. Older ledgers without tax_cost fall back to the held cost
 // (sales matched against the latest shares), then to the effective cost.
@@ -4236,8 +4277,8 @@ function AutoPortfolio({ ledger, livePrices, scanData }) {
         Built from your Zerodha tradebooks and the daily Kite capture (trades to {ledger.sources?.last_trade || "—"}). P&L is after all charges.
         A sale while you keep holding the stock is matched against the shares you bought most recently; selling out uses all that's left,
         so over a whole holding the total is the same. A sale at a loss bought back within 30 days (tax harvesting) books nothing.
-        Open positions show the FIFO rate of the shares still held: the oldest shares count as sold first, buying charges included.
-        {Math.abs(fifoGap(ledger.holdings)) >= 1 && <> Booked P&L uses the other order (latest shares first), so on the shares still held the two differ by {sgnRs(fifoGap(ledger.holdings))} in all: unrealised and booked on this page do not add up to the whole by that amount; "tax (FIFO) sales" above is the booked figure on the same footing as the FIFO rate.</>}
+        Open positions show the FIFO rate of the shares still held: the oldest shares count as sold first; the rate includes the buying charges (brokerage, stamp duty, exchange fees, GST) but not STT.
+        {Math.abs(fifoGap(ledger.holdings)) >= 1 && <> Booked P&L uses the other order (latest shares first), so on the shares still held the two differ: unrealised and booked on this page, added together, come to {rs(Math.abs(Math.round(fifoGap(ledger.holdings))))} {fifoGap(ledger.holdings) > 0 ? "more" : "less"} than your true overall gain; "tax (FIFO) sales" above is the booked figure on the same footing as the FIFO rate.</>}
         {" "}Tax figures (FIFO, STCG/LTCG), the original buy price and the break-even are in 📒 Ledger. Buy or sell in Kite as usual — it shows up here after the evening sync.
       </div>
     </div>
@@ -5210,7 +5251,9 @@ function ReturnsCard({ r }) {
 // long-term 12.5% above ₹1.25 lakh a year. Short-term losses can absorb
 // long-term gains; long-term losses only long-term gains.
 const LTCG_EXEMPT = 125000;
-// ledger.py long_term_from = buy date + 12 months, and a sale counts as long-term only AFTER it (d_sell > that day)
+// ledger.py long_term_from = the last day a sale is still short-term: buy date + 12 months (a 29 Feb buy: 1 Mar of the
+// next year). Held MORE than 12 months, counted from the buy date to the day before the sale, so a sale is long-term
+// only AFTER that day (d_sell > long_term_from); the dashboard never works the date out itself.
 const ltFirstDay = d => new Date(Date.parse(d) + 86400000).toISOString().slice(0, 10);
 function cgTax(st, lt) {
   let s = st, l = lt;
@@ -5580,9 +5623,9 @@ function LedgerPanel({ livePrices }) {
           {(data.closed || []).length > 0 && (
             <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, padding: 12, marginBottom: 8 }}>
               <div onClick={() => setShowClosed(!showClosed)} style={{ color: T.muted, fontSize: 11, letterSpacing: 1, cursor: "pointer" }}>CLOSED POSITIONS ({data.closed.length}) {showClosed ? "▲" : "▼"}</div>
-              {showClosed && data.closed.map(c => (
-                <div key={c.symbol} style={{ display: "flex", justifyContent: "space-between", fontSize: 11, padding: "4px 0", borderTop: `1px solid ${T.border}`, marginTop: 4, color: T.text }}>
-                  <span>{c.symbol}</span><span style={{ color: c.total_pnl >= 0 ? T.green : T.red }}>{sgnRs(c.total_pnl)}</span>
+              {showClosed && data.closed.map((c, i) => (
+                <div key={`${c.acct || ""}:${c.symbol}:${i}`} style={{ display: "flex", justifyContent: "space-between", fontSize: 11, padding: "4px 0", borderTop: `1px solid ${T.border}`, marginTop: 4, color: T.text }}>
+                  <span>{c.symbol}{c.acct ? <span style={{ color: T.muted, fontSize: 10 }}> · {c.acct}{(data.holdings || []).some(h => h.symbol === c.symbol) ? " (still held in another account)" : ""}</span> : null}</span><span style={{ color: c.total_pnl >= 0 ? T.green : T.red }}>{sgnRs(c.total_pnl)}</span>
                 </div>
               ))}
             </div>
@@ -5894,6 +5937,7 @@ function CyclesPage({ holdings, positions, onRecordBuy, livePrices, pricesStale 
                 {s.wf_worked === true && <span style={{ color: T.green }}> · ✓ held in latest test</span>}
                 {s.wf_worked === false && <span style={{ color: T.red }}> · ✗ failed latest test</span>}
               </div>
+              <div style={{ color: T.muted, fontSize: 11, marginTop: 2, lineHeight: 1.4 }}>{cyOosText(s, data.out_of_sample && data.out_of_sample.min_seasons)} {CY_OOS_NOTE}</div>
               {(() => {
                 const L = long && long.stocks[s.symbol];
                 const weaker = !!(L && L.live && typeof L.live.hit === "number" && L.live.hit < (s.hit || 0) - 1e-9);
@@ -5930,7 +5974,7 @@ function CyclesPage({ holdings, positions, onRecordBuy, livePrices, pricesStale 
       {open && <CycleDetail symbol={open} summaryRow={rowFor(open)} held={held.has(open)} sizeNote={rowFor(open) ? smallNote(rowFor(open)) : null}
         onBuy={onRecordBuy && rowFor(open) ? () => setBuying(rowFor(open)) : null} onClose={() => setOpen(null)}
         longRow={long ? long.stocks[open] || null : null} longMeta={long}
-        sig={sig} livePrice={lp(open)} pricesStale={pricesStale} />}
+        sig={sig} livePrice={lp(open)} pricesStale={pricesStale} oos={data.out_of_sample} />}
       {buying && <CycleBuyModal row={buying} sizeNote={smallNote(buying)} onClose={() => setBuying(null)}
         onConfirm={pos => { setBuying(null); setOpen(null); onRecordBuy(pos); }} />}
     </div>
@@ -6230,7 +6274,9 @@ function App() {
   // exists, since weekends/holidays have no history file for that date.
   useEffect(() => {
     if (!scanData || !scanData.scan_time) return;
-    const todayStr = scanSessionDate(scanData.scan_time);
+    // the scan's own session (data_date), as data/history files are named; the run time is only the fallback:
+    // a scan run on the previous session's bars compared itself with its own history file and found nothing new
+    const todayStr = scanData.data_date || scanSessionDate(scanData.scan_time);
     const todaySet = new Set([
       ...(scanData.squeeze_stocks || []).map(s => s.symbol),
       ...(scanData.countertrend_stocks || []).map(s => s.symbol),
@@ -6470,7 +6516,7 @@ function App() {
           <NewBuildBanner />
           <div style={{ color: T.muted, fontSize: 10, marginTop: 1, display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
             {scanData && <Pill label={(scanData.market_mood || "").split(/\s+—\s+/)[0]} />}
-            {scanData?.scan_time && <span>scan {scanLabel(scanData.scan_time)}</span>}
+            {scanData?.scan_time && <span>scan {scanLabel(scanData.scan_time, scanData.data_date)}</span>}
             {nextPoll && <span>· next check <Countdown nextAt={nextPoll} /></span>}
           </div>
         </div>
@@ -6717,7 +6763,7 @@ function App() {
                     <span style={{ fontSize: 18 }}>🏛️</span>
                     <div>
                       <div style={{ color: T.warn, fontWeight: 700, fontSize: 13 }}>Market closed today</div>
-                      <div style={{ color: T.muted, fontSize: 11, marginTop: 1 }}>{why} · showing the {scanSessionDate(scanData.scan_time)} session</div>
+                      <div style={{ color: T.muted, fontSize: 11, marginTop: 1 }}>{why} · showing the {scanData.data_date || scanSessionDate(scanData.scan_time)} session</div>
                     </div>
                   </div>);
               })()}
