@@ -362,7 +362,7 @@ const RAW_BASE    = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_R
 // instead of requiring a manual file diff to find out. This exists because
 // PWA/service-worker caching has repeatedly made "is this actually deployed
 // yet" the hardest part of diagnosing issues in this app.
-const BUILD_VERSION = "2026-12-17.3";
+const BUILD_VERSION = "2026-12-17.4";
 
 // NSE trading calendar — keep in step with scripts/market_session.py.
 // Special sessions on a weekend (Diwali Muhurat) and weekday holidays.
@@ -1819,12 +1819,12 @@ function LongTermRow({ holding, onDelete, scanData, livePrices, pricesStale }) {
   // number — the freshest available price should always win. Scan price
   // now only fills in when livePrices has no entry for the symbol at all.
   const currentPrice = (holding.source === "ledger" && ledgerRow ? ledgerPrice(ledgerRow, livePrices || {}, ledgerShared) : null) || livePrices?.[holding.symbol] || livePrices?.[`${holding.symbol}-SM`] || blastSignal?.price || squeezeSignal?.price || watchSignal?.price || null;
-  const currentReturn = currentPrice ? ((currentPrice - holding.avgPrice) / holding.avgPrice) * 100 : null;
+  const currentReturn = currentPrice && holding.avgPrice > 0 ? ((currentPrice - holding.avgPrice) / holding.avgPrice) * 100 : null;   // FIFO rate 0 (only bonus shares left: nil tax cost) has no %
   const investedValue = holding.avgPrice * holding.qty;
   const currentValue = currentPrice ? currentPrice * holding.qty : null;
   const gainLoss = currentValue ? currentValue - investedValue : null;
 
-  const targetPct = holding.targetExit ? ((holding.targetExit - holding.avgPrice) / holding.avgPrice) * 100 : null;
+  const targetPct = holding.targetExit && holding.avgPrice > 0 ? ((holding.targetExit - holding.avgPrice) / holding.avgPrice) * 100 : null;
 
   let signalBadge = null;
   if (blastSignal) signalBadge = { label: "EXIT SIGNAL", color: T.blast, note: `blast is exhausting (${blastSignal.return_since_entry >= 0 ? "+" : ""}${fmt(blastSignal.return_since_entry)}% move since its squeeze fired) — scanner says exit` };
@@ -1844,14 +1844,14 @@ function LongTermRow({ holding, onDelete, scanData, livePrices, pricesStale }) {
           </div>
           <div style={{ color: T.muted, fontSize: 11, marginTop: 2 }}>
             {holding.source === "ledger"
-              ? <>{holding.qty} shares · FIFO rate ₹{fmt(holding.avgPrice)}{holding.firstBuy ? ` · since ${holding.firstBuy}` : ""}</>
+              ? <>{holding.qty} shares · FIFO rate ₹{fmt(holding.avgPrice)}{holding.avgPrice === 0 ? " (bonus shares: nil cost for tax)" : ""}{holding.firstBuy ? ` · since ${holding.firstBuy}` : ""}</>
               : <>{holding.qty} shares · avg ₹{fmt(holding.avgPrice)}
                   {holding.addedDate ? ` · since ${holding.addedDate}` : holding.source === "zerodha" ? " · synced from Zerodha" : ""}</>}
           </div>
           {ledgerRow && holding.source !== "ledger" && (
             <div style={{ color: T.muted, fontSize: 11, marginTop: 1 }}>
               your shares @ ₹{fmt(heldPs(ledgerRow))}
-              {currentPrice ? <b style={{ color: currentPrice >= heldPs(ledgerRow) ? T.green : T.red }}> ({pct((currentPrice / heldPs(ledgerRow) - 1) * 100)})</b> : null}
+              {currentPrice && heldPs(ledgerRow) > 0 ? <b style={{ color: currentPrice >= heldPs(ledgerRow) ? T.green : T.red }}> ({pct((currentPrice / heldPs(ledgerRow) - 1) * 100)})</b> : null}
               <span> · from your trades</span>
             </div>
           )}
@@ -1860,6 +1860,11 @@ function LongTermRow({ holding, onDelete, scanData, livePrices, pricesStale }) {
           {currentReturn != null ? (
             <>
               <div style={{ color: currentReturn >= 0 ? T.green : T.red, fontWeight: 800, fontSize: 16 }}>{pct(currentReturn)}</div>
+              <div style={{ color: T.muted, fontSize: 11 }}>₹{fmt(currentPrice)}</div>
+            </>
+          ) : currentPrice ? (
+            <>
+              <div style={{ color: T.muted, fontWeight: 800, fontSize: 16 }}>—</div>
               <div style={{ color: T.muted, fontSize: 11 }}>₹{fmt(currentPrice)}</div>
             </>
           ) : (
@@ -4802,6 +4807,7 @@ function RangeCard({ s, stock, mode, side, sizePct, missingWhy }) {
         {wk && <><br />Typical week: low {pc1(wk.down.p50)} below last week's close (1 in 4 weeks {pc1(wk.down.p75)}+), high {pc1(wk.up.p50)} above.</>}
       </div>
       {stock.young_note && <div style={{ color: T.warn, fontSize: 11, marginTop: 6, lineHeight: 1.5 }}>⚠️ {stock.young_note}</div>}
+      {(stock.warnings || []).map((w, i) => <div key={i} style={{ color: stock.stale && i === 0 ? T.red : T.warn, fontSize: 11, marginTop: 6, lineHeight: 1.5 }}>⚠️ {w}</div>)}
       {best ? (
         <div style={{ marginTop: 8, background: T.green + "10", border: `1px solid ${T.green}33`, borderRadius: 8, padding: 10 }}>
           <div style={{ color: T.text, fontSize: 12, lineHeight: 1.5 }}><RangePlanText p={best} mode={mode} side={side} wref={stock.week_ref} tick={stock.tick} /></div>
@@ -5546,7 +5552,7 @@ function LedgerPanel({ livePrices }) {
                 ); })()}
                 <div style={{ color: T.muted, fontSize: 10, marginTop: 6, lineHeight: 1.5 }}>
                   {h.dividends_gross > 0 && <>After ₹{Math.round(h.dividends_gross).toLocaleString("en-IN")} dividends, break-even is {rs(h.breakeven_after_div)}. </>}
-                  {h.original_cost != null && Math.abs(h.original_cost - h.tax_cost) > Math.max(0.5, 0.003 * h.tax_cost) && <>Tax cost is {h.tax_cost < h.original_cost ? "lower" : "higher"} than the original buy price because sales and later buys changed which shares are left (FIFO: oldest sold first). </>}
+                  {h.original_cost != null && Math.abs(h.original_cost - h.tax_cost) > Math.max(0.5, 0.003 * h.tax_cost) && <>Tax cost is {h.tax_cost < h.original_cost ? "lower" : "higher"} than the original buy price because {(h.lots || []).some(l => l && l.bonus) ? "bonus shares count at nil cost for tax, from the bonus date, and the shares bought count as sold first" : "sales and later buys changed which shares are left (FIFO: oldest sold first)"}. </>}
                   {h.original_cost != null && Math.abs((h.round_cost ?? h.effective_cost) - h.original_cost) > Math.max(0.5, 0.003 * h.original_cost) && <>Effective cost folds in {(h.round_cost ?? h.effective_cost) < h.original_cost ? "profits" : "losses"} from partial sales, intraday trades and charges. </>}
                   {h.earlier_loss_in_cost > 0
                     ? <>Effective cost includes {rs(h.earlier_loss_in_cost)} lost in earlier, closed-out rounds — it's what this stock still has to make back (this round alone: {rs(h.round_cost)} a share). </>
