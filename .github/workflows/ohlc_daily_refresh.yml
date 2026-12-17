@@ -68,6 +68,7 @@ jobs:
           # Started by the price loop after the close: wait for TODAY's bars (NSE publishes ~17:30-19:00 IST),
           # instead of the 19:00 schedule GitHub starts at 02:00-09:00 IST (review-20 R01).
           WAIT_MIN: ${{ github.event.inputs.wait_minutes || '0' }}
+          GH_TOKEN: ${{ github.token }}
         # The 3-day dip rule needs the latest session's bar: retry (3 min apart) until reference
         # stocks have it, and fail the run (red) if they still don't, instead of passing silently.
         run: |
@@ -106,6 +107,13 @@ jobs:
               sleep 180
             fi
           done
+          # After 4 hours of waiting the only other starts are GitHub's schedules, which ran 02:30-12:15 IST next
+          # day in Dec 2026. One more waiting run (never a third: the second ends after midnight).
+          HM=$(TZ=Asia/Kolkata date +%H%M)
+          if [ "$WAIT_MIN" = "240" ] && [ "$HM" -ge 1530 ] && [ "$HM" -lt 2200 ]; then
+            gh workflow run ohlc_daily_refresh.yml --ref main -f wait_minutes=240 -f lookback_days=4 \
+              && echo "::notice::Started one more waiting run" || echo "::warning::Could not start another waiting run"
+          fi
           echo "::error::The latest session's bars are still missing after $try tries"; exit 1
 
       # NSE hands back the previous session's file for a holiday, so each

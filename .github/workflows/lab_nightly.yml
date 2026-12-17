@@ -9,6 +9,11 @@ name: Trade Lab (odds and big deals)
 # Runs after the daily OHLC refresh and after the scan finish, plus two backup times
 # (GitHub often runs schedules late or not at all) and a manual "Run workflow" button.
 # Each script leaves its file alone when nothing changed, so most runs commit nothing.
+# Every run starts with a one-second check (scripts/lab_check.py): when all three files are already
+# built from the newest bars and the scan now in the repo, the run ends there (no NSE downloads, no
+# commit). A missing, damaged or older file - which is also what a failed earlier run leaves - gets
+# the full build. A run started by the OHLC refresh while the scan is still on the older day leaves
+# the build to the run the scan starts two minutes later. "Run workflow" always builds in full.
 # Writes only under data/lab/. No secrets used.
 on:
   workflow_run:
@@ -44,28 +49,39 @@ jobs:
             data/backtest/raw_ohlc
           sparse-checkout-cone-mode: true
 
+      - name: Already current? (quick check before the full build)
+        id: check
+        env:
+          EVENT: ${{ github.event_name }}
+          TRIGGER: ${{ github.event.workflow_run.name }}
+          LAB_WAIT_FOR_SCAN: "1"     # "0": a refresh-started run builds at once even when the scan is still to come
+        run: python3 scripts/lab_check.py || echo "build=true" >> "$GITHUB_OUTPUT"
+
       - uses: actions/setup-python@v6
+        if: steps.check.outputs.build != 'false'
         with:
           python-version: "3.11"
 
       - uses: actions/setup-node@v4
+        if: steps.check.outputs.build != 'false'
         with:
           node-version: "22"
 
       - name: Big deals (NSE bulk and block)
+        if: steps.check.outputs.build != 'false'
         run: python scripts/lab_deals.py
 
       - name: Delivery % (NSE full bhavcopy)
-        if: ${{ !cancelled() }}      # the previous file is kept if NSE can't be reached
+        if: ${{ !cancelled() && steps.check.outputs.build != 'false' }}      # the previous file is kept if NSE can't be reached
         timeout-minutes: 7
         run: python scripts/lab_delivery.py || echo "::warning::delivery step failed; previous file kept"
 
       - name: Time Machine odds
-        if: ${{ !cancelled() }}      # still runs if the NSE deals step failed
+        if: ${{ !cancelled() && steps.check.outputs.build != 'false' }}      # still runs if the NSE deals step failed
         run: node scripts/lab_odds.mjs
 
       - name: Commit data/lab
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.check.outputs.build != 'false' }}
         run: |
           git config user.name "nse-tracker-bot"
           git config user.email "actions@github.com"

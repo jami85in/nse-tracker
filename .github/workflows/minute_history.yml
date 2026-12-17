@@ -14,6 +14,10 @@ name: Minute candles — history backfill (all NSE stocks, since 2015)
 # the whole login window is used, not just the three scheduled slots. It skips
 # that when another Kite job is already waiting (GitHub keeps one waiting run per
 # concurrency group, so a new one would push the daily archive out).
+# Order inside a run (17 Dec 2026): the minute files of today and of any missed day are downloaded and
+# uploaded FIRST, in their own step; only then come the daily candles and the history months. A run that
+# is cut off later has lost nothing: saved files are found by name on the next run (days and months
+# alike - a month uploaded but not yet noted in the progress file is noted, not downloaded again).
 
 on:
   schedule:
@@ -40,22 +44,36 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install --quiet kiteconnect pyarrow
+      - name: Save the minute files first (today and missed days)
+        id: today
+        timeout-minutes: 100       # up to 3 days at ~21 min each; each day is uploaded as soon as it is complete
+        continue-on-error: true    # the backfill below still runs, and does this itself if it did not finish
+        env:
+          KITE_API_KEY: ${{ secrets.KITE_API_KEY }}
+          SECRETS_REPO_PAT: ${{ secrets.SECRETS_REPO_PAT }}
+          SECRETS_REPO: ${{ secrets.SECRETS_REPO }}
+        run: |
+          echo "T0=$(date +%s)" >> "$GITHUB_ENV"
+          python scripts/minute_bars.py minutes
       - name: Backfill the next months
         id: hist
         env:
           KITE_API_KEY: ${{ secrets.KITE_API_KEY }}
           SECRETS_REPO_PAT: ${{ secrets.SECRETS_REPO_PAT }}
           SECRETS_REPO: ${{ secrets.SECRETS_REPO }}
+          MINUTE_DAYS_DONE: ${{ steps.today.outputs.minutes_done }}
         run: |
-          # time budget: at most 320 min, and finish by 05:40 IST (Kite resets logins ~06:00)
+          # time budget: at most 320 min less what the step above used, and finish by 05:40 IST
+          # (Kite resets logins ~06:00)
           BUDGET=$(python - <<'PY'
-          import datetime
+          import datetime, os, time
+          used = int(max(0, time.time() - float(os.environ.get("T0") or time.time())) // 60)
           ist = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
           now = datetime.datetime.now(ist)
           reset = now.replace(hour=5, minute=40, second=0, microsecond=0)
           if reset <= now:
               reset += datetime.timedelta(days=1)
-          print(max(0, min(320, int((reset - now).total_seconds() // 60))))
+          print(max(0, min(320 - used, int((reset - now).total_seconds() // 60))))
           PY
           )
           echo "Time budget: ${BUDGET} min"

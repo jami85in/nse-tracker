@@ -223,7 +223,9 @@ jobs:
                 git commit -q -m "prices(kite): $(date -u +'%H:%M UTC')"
                 for try in 1 2 3; do
                   git pull -q --rebase --autostash origin main && git push -q && break
-                  echo "push attempt $try failed — retrying"; sleep 10
+                  echo "push attempt $try failed — retrying"
+                  git rebase --abort 2>/dev/null || true   # a clash left the rebase open: tries 2-3 could not run, files held conflict marks
+                  sleep 10
                 done
                 fetched=$((fetched+1))
                 echo "[$(ist)] prices committed (#$fetched)"

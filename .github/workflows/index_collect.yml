@@ -28,6 +28,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: main     # a run that waited behind another one must start from that run's commit (one-line files always clash)
       - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
