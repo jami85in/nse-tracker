@@ -32,7 +32,9 @@ def _clean(x):
 
 
 def _key(t):
-    return (str(t.get("exchange")), str(t.get("trade_id")))
+    # BSE numbers its fills from 1 for each scrip every day: the stock is part of the key (review-20 R16-1;
+    # 26 Nov 2026: fills of two BSE stocks shared an id and one replaced the other in the day's file)
+    return (str(t.get("exchange")), str(t.get("tradingsymbol")), str(t.get("trade_id")))
 
 
 def signature(trades):
@@ -50,10 +52,12 @@ class GitHub:
     def get(self, path):
         """(parsed_json, sha), or (None, None) if the file doesn't exist yet."""
         try:
-            with urllib.request.urlopen(urllib.request.Request(self.base + path, headers=self.hdr), timeout=30) as r:
+            rq = urllib.request.Request(self.base + path, headers={k: v for k, v in self.hdr.items() if k != "Authorization"})
+            rq.add_unredirected_header("Authorization", self.hdr["Authorization"])   # token never follows a redirect (R07-5)
+            with urllib.request.urlopen(rq, timeout=30) as r:
                 env = json.load(r)
         except urllib.error.HTTPError as e:
-            if e.code == 404:
+            if e.code == 404 and (e.geturl() or rq.full_url) == rq.full_url:   # a 404 after a redirect is not "no file yet"
                 return None, None
             raise
         return json.loads(base64.b64decode(env.get("content") or b"e30=").decode() or "{}"), env.get("sha")
@@ -62,7 +66,9 @@ class GitHub:
         body = {"message": message, "content": base64.b64encode(json.dumps(obj, indent=0).encode()).decode()}
         if sha:
             body["sha"] = sha
-        req = urllib.request.Request(self.base + path, data=json.dumps(body).encode(), headers=self.hdr, method="PUT")
+        req = urllib.request.Request(self.base + path, data=json.dumps(body).encode(), method="PUT",
+                                     headers={k: v for k, v in self.hdr.items() if k != "Authorization"})
+        req.add_unredirected_header("Authorization", self.hdr["Authorization"])
         with urllib.request.urlopen(req, timeout=30) as r:
             return r.status
 

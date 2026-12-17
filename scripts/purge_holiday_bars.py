@@ -14,7 +14,12 @@ How a fake day is recognised: a date on which at least 90% of stocks (and at
 least MIN_SYMBOLS of them) have a bar identical in open, high, low and close
 to their previous bar. A real session never looks like that market-wide; a
 single untraded stock does, and is left alone. Dates in market_session.HOLIDAYS
-are removed too.
+are removed too, with one exception: a holiday that directly follows a special
+session (Saturday / Muhurat) and whose bars are NOT copies holds that session's
+real prices under the wrong date (2020-11-16, 2021-11-05, 2024-01-22,
+2024-05-20). Those bars are moved to the session's date instead (same rules as
+scripts/redate_special_sessions.py); if they cannot be moved they are left in
+place and counted, never deleted.
 
 Idempotent and cheap: run after every daily OHLC refresh. Prints only dates
 and counts.
@@ -29,6 +34,11 @@ try:
     from market_session import HOLIDAYS  # noqa: E402
 except Exception:                        # keep working even if the calendar module moves
     HOLIDAYS = {}
+try:
+    from market_session import special_session_before  # noqa: E402
+    from redate_special_sessions import redate_bars    # noqa: E402
+except Exception:                        # without both, such bars are left where they are
+    special_session_before = redate_bars = None
 
 DIRS = [d for d in os.environ.get("PURGE_DIRS", "data/backtest/raw_ohlc,data/backtest/raw_ohlc_hist").split(",") if d]
 SHARE = 0.9
@@ -45,7 +55,11 @@ def load(path):
         return None
 
 
-def fake_dates(folder):
+LAST = {}   # extra counts of the latest purge() call: {"moved": n, "left": n, "dates": {holiday: session}}
+
+
+def survey(folder):
+    """(seen, same): per date, how many files have a bar after an earlier bar / identical to it."""
     seen, same = collections.Counter(), collections.Counter()
     for name in os.listdir(folder):
         if not name.endswith(".json"):
@@ -60,16 +74,51 @@ def fake_dates(folder):
             seen[d] += 1
             if all(a.get(k) == b.get(k) for k in KEYS):
                 same[d] += 1
-    found = {d for d, n in seen.items() if n >= MIN_SYMBOLS and same[d] >= SHARE * n}
-    return found | {d for d in HOLIDAYS if d in seen}
+    return seen, same
+
+
+def copy_dates(seen, same):
+    return {d for d, n in seen.items() if n >= MIN_SYMBOLS and same[d] >= SHARE * n}
+
+
+def fake_dates(folder):
+    seen, same = survey(folder)
+    return copy_dates(seen, same) | {d for d in HOLIDAYS if d in seen}
+
+
+def session_moves(seen, same):
+    """{holiday: special session} for listed holidays whose bars are real prices of the special session
+    just before them: not copies (under 90% equal to the previous bar, whatever the file count)."""
+    if not (special_session_before and redate_bars):
+        return {}
+    out = {}
+    for h in HOLIDAYS:
+        if seen.get(h) and same[h] < SHARE * seen[h] and h not in copy_dates(seen, same):
+            t = special_session_before(h)
+            if t:
+                out[h] = t
+    return out
+
+
+def protected_dates(seen, same):
+    """Listed holidays with non-copy bars that this run can't check for a special session: left alone."""
+    if special_session_before and redate_bars:
+        return set()
+    return {h for h in HOLIDAYS if seen.get(h) and same[h] < SHARE * seen[h]}
 
 
 def purge(folder):
     if not os.path.isdir(folder):
         return 0, 0, []
-    bad = fake_dates(folder)
+    LAST.clear()
+    LAST.update(moved=0, left=0, dates={})
+    seen, same = survey(folder)
+    moves = session_moves(seen, same)
+    bad = copy_dates(seen, same) | {d for d in HOLIDAYS if d in seen}
     if not bad:
         return 0, 0, []
+    LAST["dates"] = dict(moves)
+    delete = bad - set(moves) - protected_dates(seen, same)
     files = removed = 0
     for name in os.listdir(folder):
         if not name.endswith(".json"):
@@ -78,9 +127,17 @@ def purge(folder):
         bars = load(path)
         if not bars:
             continue
-        keep = [b for b in bars if b.get("date") not in bad]
-        if len(keep) != len(bars):
-            removed += len(bars) - len(keep)
+        moved_here, src = False, bars
+        if moves:
+            new, counts = redate_bars(bars, moves)
+            if new is not None:
+                src, moved_here = new, True
+            LAST["moved"] += sum(n for (what, _), n in counts.items() if what == "moved")
+            removed += sum(n for (what, _), n in counts.items() if what == "dropped")
+        LAST["left"] += sum(1 for b in src if isinstance(b, dict) and b.get("date") in bad and b.get("date") not in delete)
+        keep = [b for b in src if not (isinstance(b, dict) and b.get("date") in delete)]
+        if moved_here or len(keep) != len(src):
+            removed += len(src) - len(keep)
             files += 1
             tmp = path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
@@ -95,7 +152,10 @@ def main():
         if bad:
             shown = ", ".join(bad[-6:]) + (f" (+{len(bad) - 6} earlier)" if len(bad) > 6 else "")
             print(f"{folder}: {len(bad)} holiday date(s) found [{shown}] — "
-                  f"removed {removed} bars from {files} files")
+                  f"removed {removed} bars, {files} files changed")
+            if LAST.get("moved") or LAST.get("left"):
+                print(f"{folder}: special-session bars stored under a holiday: moved {LAST['moved']} to the "
+                      f"session's date ({len(LAST['dates'])} date(s)), left in place {LAST['left']}")
         else:
             print(f"{folder}: no holiday bars")
     return 0

@@ -32,11 +32,23 @@ REGULAR = ("09:15", "15:30")
 
 # date: (open, close, label) — equity continuous-trading window, IST
 SPECIAL_SESSIONS = {
+    # Past sessions the old price worker saved under the next holiday's date (see HOLIDAYS below and
+    # scripts/redate_special_sessions.py). Listed so the bars moved back to these dates count as sessions.
+    "2020-11-14": ("18:15", "19:15", "Diwali Muhurat trading (Samvat 2077, Saturday)"),
+    "2021-11-04": ("18:15", "19:15", "Diwali Muhurat trading (Samvat 2078)"),
+    "2024-01-20": ("09:15", "15:30", "Saturday full session (22 Jan 2024 was made a holiday)"),
+    "2024-05-18": ("09:15", "12:30", "Saturday special session (disaster-recovery site test)"),
     "2026-11-08": ("14:20", "15:30", "Diwali Muhurat trading (Samvat 2083)"),
 }
 
 # Weekday exchange holidays (NSE equity segment)
 HOLIDAYS = {
+    # Past holidays that follow a special session: the old worker saved that session's bars under these dates.
+    "2020-11-16": "Diwali Balipratipada",
+    "2021-11-04": "Diwali Laxmi Pujan",      # Muhurat session that evening: stays a session (rule below)
+    "2021-11-05": "Diwali Balipratipada",
+    "2024-01-22": "Special holiday",
+    "2024-05-20": "General election (Mumbai)",
     "2026-11-10": "Diwali Balipratipada",
     "2026-11-24": "Guru Nanak Jayanti",
     "2026-12-25": "Christmas",
@@ -45,6 +57,27 @@ HOLIDAYS = {
 # holiday list shows it): the exchange trades and publishes a bar, so it counts as a session for the dip
 # rules, the holiday-bar purge and the OHLC check (review E7).
 HOLIDAYS = {k: v for k, v in HOLIDAYS.items() if k not in SPECIAL_SESSIONS}
+
+
+def special_session_before(day_iso):
+    """The special session that is the last session before the holiday `day_iso` ('YYYY-MM-DD'), or None.
+    The old price worker read no weekend file and got that session's file back when it asked for the
+    holiday, so a real (non-copy) bar found on such a holiday belongs to this date: Sat 14 Nov 2020 for
+    Mon 16 Nov 2020, Thu 4 Nov 2021 for Fri 5 Nov 2021. None when a regular session lies in between."""
+    if day_iso not in HOLIDAYS:
+        return None
+    try:
+        d = datetime.date.fromisoformat(day_iso)
+    except ValueError:
+        return None
+    for _ in range(7):
+        d -= datetime.timedelta(days=1)
+        k = d.isoformat()
+        if k in SPECIAL_SESSIONS:
+            return k
+        if d.weekday() < 5 and k not in HOLIDAYS:
+            return None
+    return None
 
 
 def _hm(day, hm):
