@@ -362,7 +362,7 @@ const RAW_BASE    = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_R
 // instead of requiring a manual file diff to find out. This exists because
 // PWA/service-worker caching has repeatedly made "is this actually deployed
 // yet" the hardest part of diagnosing issues in this app.
-const BUILD_VERSION = "2026-12-17.1";
+const BUILD_VERSION = "2026-12-17.2";
 
 // NSE trading calendar — keep in step with scripts/market_session.py.
 // Special sessions on a weekend (Diwali Muhurat) and weekday holidays.
@@ -1817,7 +1817,7 @@ function LongTermRow({ holding, onDelete, scanData, livePrices, pricesStale }) {
   // where "Current Value" and "Gain/Loss" are literally computed from this
   // number — the freshest available price should always win. Scan price
   // now only fills in when livePrices has no entry for the symbol at all.
-  const currentPrice = livePrices?.[holding.symbol] || livePrices?.[`${holding.symbol}-SM`] || blastSignal?.price || squeezeSignal?.price || watchSignal?.price || null;
+  const currentPrice = (holding.source === "ledger" && ledgerRow ? ledgerPrice(ledgerRow, livePrices || {}, ledgerShared) : null) || livePrices?.[holding.symbol] || livePrices?.[`${holding.symbol}-SM`] || blastSignal?.price || squeezeSignal?.price || watchSignal?.price || null;
   const currentReturn = currentPrice ? ((currentPrice - holding.avgPrice) / holding.avgPrice) * 100 : null;
   const investedValue = holding.avgPrice * holding.qty;
   const currentValue = currentPrice ? currentPrice * holding.qty : null;
@@ -1843,7 +1843,7 @@ function LongTermRow({ holding, onDelete, scanData, livePrices, pricesStale }) {
           </div>
           <div style={{ color: T.muted, fontSize: 11, marginTop: 2 }}>
             {holding.source === "ledger"
-              ? <>{holding.qty} shares @ ₹{fmt(holding.avgPrice)}{holding.firstBuy ? ` · since ${holding.firstBuy}` : ""}</>
+              ? <>{holding.qty} shares · FIFO rate ₹{fmt(holding.avgPrice)}{holding.firstBuy ? ` · since ${holding.firstBuy}` : ""}</>
               : <>{holding.qty} shares · avg ₹{fmt(holding.avgPrice)}
                   {holding.addedDate ? ` · since ${holding.addedDate}` : holding.source === "zerodha" ? " · synced from Zerodha" : ""}</>}
           </div>
@@ -2548,7 +2548,7 @@ function MonitorPage({ scanData, positions, holdings, livePrices, priceUpdated, 
             <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, padding: 14 }}>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(2,1fr)", gap: 12 }}>
                 <Stat label="Value" value={rs(value)} sub={H.length < (ledger.holdings || []).length ? `${(ledger.holdings || []).length - H.length} without a price left out` : null} />
-                <Stat label="P&L on shares held" value={sgnRs(value - eff)} color={value - eff >= 0 ? T.green : T.red} sub={eff ? `${value - eff >= 0 ? "+" : ""}${((value / eff - 1) * 100).toFixed(1)}%` : null} />
+                <Stat label="P&L on shares held" value={sgnRs(value - eff)} color={value - eff >= 0 ? T.green : T.red} sub={eff ? `${value - eff >= 0 ? "+" : ""}${((value / eff - 1) * 100).toFixed(1)}% vs FIFO rate` : null} />
               </div>
               <ProfitStrip ledger={ledger} />
               <SwingLevels ledger={ledger} livePrices={livePrices} pricesStale={pricesStale} />
@@ -2570,7 +2570,7 @@ function MonitorPage({ scanData, positions, holdings, livePrices, priceUpdated, 
                   </div>
                 );
               })()}
-              <div style={{ color: T.muted, fontSize: 9, marginTop: 8 }}>From your Zerodha trades · P&L vs the all-in cost of the shares still held (booked profit is in the strip above) · details in Portfolio → 📒 Ledger</div>
+              <div style={{ color: T.muted, fontSize: 9, marginTop: 8 }}>From your Zerodha trades · P&L vs the FIFO rate of the shares still held (oldest shares sold first, buying charges included; booked profit is in the strip above) · original buy price and break-even in Portfolio → 📒 Ledger</div>
             </div>
           </Section>
         );
@@ -3654,7 +3654,7 @@ function AccountsTable({ ledger }) {
         </tbody>
       </table>
       <div style={{ color: T.muted, fontSize: 10, marginTop: 6, lineHeight: 1.5 }}>
-        Gain and XIRR since each account's first trade, after charges, with dividends; "vs 7% FD" is Gain minus the interest a 7% fixed deposit would have earned on the same money, counting only the days it was invested (+ ahead of the FD, − behind it; the interest itself = Gain − this figure); "Booked FY" is this year's profit booked ({rows[0].fy}). Tap an account to open it.
+        Value, Gain and "vs 7% FD" are as at each account's last ledger run (the date under its name, or last evening's close for a live account), not at the live prices used in the tiles around this table. Gain and XIRR since each account's first trade, after charges, with dividends; "vs 7% FD" is Gain minus the interest a 7% fixed deposit would have earned on the same money, counting only the days it was invested (+ ahead of the FD, − behind it; the interest itself = Gain − this figure); "Booked FY" is this year's profit booked ({rows[0].fy}). Tap an account to open it.
       </div>
     </div>
   );
@@ -3711,7 +3711,7 @@ const kAmt = v => {
   if (a < 999500) return s + Math.round(a / 1000) + "K";
   return s + (a / 1e5).toFixed(1).replace(/\.0$/, "") + "L";
 };
-const pctOf = (a, b) => (typeof a === "number" && b ? ((a / b - 1) * 100) : null);
+const pctOf = (a, b) => (typeof a === "number" && b > 0 ? ((a / b - 1) * 100) : null);   // a cost at or below zero (already recovered by booked profit) has no meaningful %
 // Same money in a 7% fixed deposit (ledger "bank" block). One set of words everywhere:
 // "a 7% FD would have earned ₹A" (interest it WOULD have earned: an opportunity cost, not
 // money received), "your P&L ₹B" (after charges, with dividends), and "ahead of / behind
@@ -4057,14 +4057,21 @@ function LedgerGate({ state, what, onOpenLedger, children }) {
   );
 }
 
-// Portfolio views show only the open quantity and what those shares cost:
-// the cost of the shares still held (all charges in; a sale while holding
-// takes the latest shares; a tax-harvest buy-back keeps the original cost).
-// Profit or loss already booked from the stock never moves it — that lives in
-// the 📒 Ledger tab (effective cost, break-even). Older ledgers fall back to
-// the effective cost.
-const heldTot = h => (typeof h.held_cost_total === "number" ? h.held_cost_total : h.net_invested);
-const heldPs = h => (typeof h.held_cost === "number" ? h.held_cost : h.effective_cost);
+// Portfolio views show only the open quantity and the FIFO rate of those open
+// shares (owner, 17 Dec 2026): what the shares still held cost when the oldest
+// shares are taken as sold first, buying charges included (ledger tax_cost).
+// The carried original buy price, the effective cost and the break-even stay in
+// the 📒 Ledger tab. Older ledgers without tax_cost fall back to the held cost
+// (sales matched against the latest shares), then to the effective cost.
+// For a plain price without charges, put `typeof h.zerodha_avg === "number" ? h.zerodha_avg :`
+// first in heldPs (Zerodha's own average of the open shares) and make heldTot return heldPs(h) * h.qty.
+const lastInTot = h => (typeof h.held_cost_total === "number" ? h.held_cost_total : h.net_invested);
+const fifoOk = h => typeof h.tax_cost === "number" && typeof h.tax_cost_total === "number";
+const heldTot = h => (fifoOk(h) ? h.tax_cost_total : lastInTot(h));
+const heldPs = h => (fifoOk(h) ? h.tax_cost : typeof h.held_cost === "number" ? h.held_cost : h.effective_cost);
+// Booked profit on these views still counts a sale made while holding against the latest shares;
+// this is how far that basis is from FIFO on the shares still held (0 when no such sale happened).
+const fifoGap = hs => (hs || []).reduce((a, h) => a + (fifoOk(h) && typeof h.held_cost_total === "number" ? h.held_cost_total - h.tax_cost_total : 0), 0);
 // Profit (or loss) already booked in the current round: the effective cost
 // (break-even) folds it in. null when negligible or unknown.
 const bookedInRound = h => {
@@ -4127,7 +4134,7 @@ function AutoPortfolio({ ledger, livePrices, scanData }) {
         <div style={{ display: "grid", gridTemplateColumns: "repeat(2,1fr)", gap: 12 }}>
           <Stat label="Holdings value" value={rs(value)} sub={priced.length < H.length ? `${priced.length} of ${H.length} stocks · ${H.length - priced.length} without a price left out` : `${H.length} stocks`} />
           <Stat label="Unrealised P&L" value={sgnRs(value - invested)} color={value - invested >= 0 ? T.green : T.red}
-            sub={invested ? `${pct((value / invested - 1) * 100)} on shares still held` : null} />
+            sub={invested ? `${pct((value / invested - 1) * 100)} on shares still held, vs FIFO rate` : null} />
           <Stat label={`Booked P&L ${fy}`} value={sgnRs(booked)} color={booked >= 0 ? T.green : T.red}
             sub={`${sales.length} sales${fyDiv ? ` + dividends ${rs(fyDiv)}` : ", after charges"}${Math.abs(bookedFifo - bookedSales) >= 1 ? ` · tax (FIFO) sales ${sgnRs(bookedFifo)}` : ""}`} />
           <Stat label={`Dividends ${fy}`} value={rs(fyR.dividends_gross || 0)} color={T.green} sub={[fyR.charges ? `charges ${rs(fyR.charges)}` : null, (() => { const bb = (ledger.dividends || []).filter(d => d && d.buyback && fyOfDate(d.ex_date) === fy).reduce((a, d) => a + (d.gross || 0), 0); return bb ? `incl. buyback ${rs(bb)}, not in booked` : null; })()].filter(Boolean).join(" · ") || null} />
@@ -4140,7 +4147,7 @@ function AutoPortfolio({ ledger, livePrices, scanData }) {
           <div style={{ color: T.muted, fontSize: 10, marginTop: 10, lineHeight: 1.6 }}>
             {best && <>Best exit {best.s} {sgnRs(tradePnl(best))} · worst {worst.s} {sgnRs(tradePnl(worst))}. </>}
             {intraday.length > 0 && <>Intraday: {intraday.length} days, {sgnRs(intraday.reduce((a, s) => a + tradePnl(s), 0))}. </>}
-            {harvest.length > 0 && <>♻️ {harvest.length} tax-harvest sale(s) (sold and rebought) aren't counted as exits.</>}
+            {harvest.length > 0 && <>♻️ {harvest.length} sale(s) of shares you then bought back aren't counted as exits.</>}
           </div>
         )}
       </div>
@@ -4180,7 +4187,7 @@ function AutoPortfolio({ ledger, livePrices, scanData }) {
               <SuspBadge h={h} livePrices={livePrices} small />
             </div>
             <div style={{ color: T.muted, fontSize: 10, marginTop: 1 }}>
-              {h.qty} sh · {rs(heldPs(h))} → {px != null ? rs(px) : "no price"}{days != null ? ` · ${days}d` : ""}
+              {h.qty} sh · FIFO rate {rs(heldPs(h))} → now {px != null ? rs(px) : "no price"}{days != null ? ` · ${days}d` : ""}
             </div>
             {h.bank && (() => { const b = liveBank(h.bank, px, h.qty); return <div style={{ color: b.vs_bank >= 0 ? T.green : T.red, fontSize: 10, marginTop: 1 }}>{b.vs_bank >= 0 ? "▲" : "▼"} {bankTxt(b)}{bankRate(b) ? ` · ${bankRate(b)}` : ""}</div>; })()}
           </div>
@@ -4229,7 +4236,9 @@ function AutoPortfolio({ ledger, livePrices, scanData }) {
         Built from your Zerodha tradebooks and the daily Kite capture (trades to {ledger.sources?.last_trade || "—"}). P&L is after all charges.
         A sale while you keep holding the stock is matched against the shares you bought most recently; selling out uses all that's left,
         so over a whole holding the total is the same. A sale at a loss bought back within 30 days (tax harvesting) books nothing.
-        Tax figures (FIFO, STCG/LTCG) are in 📒 Ledger. Buy or sell in Kite as usual — it shows up here after the evening sync.
+        Open positions show the FIFO rate of the shares still held: the oldest shares count as sold first, buying charges included.
+        {Math.abs(fifoGap(ledger.holdings)) >= 1 && <> Booked P&L uses the other order (latest shares first), so on the shares still held the two differ by {sgnRs(fifoGap(ledger.holdings))} in all: unrealised and booked on this page do not add up to the whole by that amount; "tax (FIFO) sales" above is the booked figure on the same footing as the FIFO rate.</>}
+        {" "}Tax figures (FIFO, STCG/LTCG), the original buy price and the break-even are in 📒 Ledger. Buy or sell in Kite as usual — it shows up here after the evening sync.
       </div>
     </div>
   );
@@ -4744,7 +4753,7 @@ function RangeCard({ s, stock, mode, side, sizePct, missingWhy }) {
       )}
       {s.qty != null && (
         <div style={{ color: T.muted, fontSize: 11, marginTop: 2 }}>
-          {s.qty} sh · cost {rs(s.cost)} · {s.unreal != null ? <span style={{ color: s.unreal >= 0 ? T.green : T.red }}>{sgnRs(s.unreal)} unrealised</span> : "—"}
+          {s.qty} sh · FIFO rate {rs(s.cost)} · {s.unreal != null ? <span style={{ color: s.unreal >= 0 ? T.green : T.red }}>{sgnRs(s.unreal)} unrealised</span> : "—"}
         </div>
       )}
       <div style={{ color: T.muted, fontSize: 11, marginTop: 6, lineHeight: 1.5 }}>
@@ -5253,7 +5262,7 @@ function TaxCard({ data, H, fy }) {
   losers.sort((x, y) => x.loss - y.loss);
   // lots in profit that turn long-term soon: selling first means 20% instead of 12.5%
   const soon = [];
-  const in60 = new Date(Date.now() + 60 * 86400000).toISOString().slice(0, 10);
+  const in60 = new Date(Date.parse(today) + 60 * 86400000).toISOString().slice(0, 10);
   H.forEach(h => {
     if (h.px == null) return;
     (h.lots || []).forEach(l => {
@@ -5494,7 +5503,7 @@ function LedgerPanel({ livePrices }) {
                 ); })()}
                 <div style={{ color: T.muted, fontSize: 10, marginTop: 6, lineHeight: 1.5 }}>
                   {h.dividends_gross > 0 && <>After ₹{Math.round(h.dividends_gross).toLocaleString("en-IN")} dividends, break-even is {rs(h.breakeven_after_div)}. </>}
-                  {h.original_cost != null && Math.abs(h.original_cost - h.tax_cost) > Math.max(0.5, 0.003 * h.tax_cost) && <>Tax cost is {h.tax_cost < h.original_cost ? "lower" : "higher"} than the original price because of tax-harvest sales. </>}
+                  {h.original_cost != null && Math.abs(h.original_cost - h.tax_cost) > Math.max(0.5, 0.003 * h.tax_cost) && <>Tax cost is {h.tax_cost < h.original_cost ? "lower" : "higher"} than the original buy price because sales and later buys changed which shares are left (FIFO: oldest sold first). </>}
                   {h.original_cost != null && Math.abs((h.round_cost ?? h.effective_cost) - h.original_cost) > Math.max(0.5, 0.003 * h.original_cost) && <>Effective cost folds in {(h.round_cost ?? h.effective_cost) < h.original_cost ? "profits" : "losses"} from partial sales, intraday trades and charges. </>}
                   {h.earlier_loss_in_cost > 0
                     ? <>Effective cost includes {rs(h.earlier_loss_in_cost)} lost in earlier, closed-out rounds — it's what this stock still has to make back (this round alone: {rs(h.round_cost)} a share). </>
@@ -7139,7 +7148,7 @@ function App() {
                         <div style={{ color: T.muted, fontSize: 10, letterSpacing: 1, marginBottom: 10 }}>HOLDINGS SUMMARY</div>
                         <div style={{ display: "grid", gridTemplateColumns: "repeat(2,1fr)", gap: 10 }}>
                           <Stat label="Holdings" value={holdings.length} />
-                          <Stat label={appLedger ? "Invested (shares held)" : "Total Invested"} value={curr(holdings.reduce((s,h) => s + h.avgPrice * h.qty, 0))} />
+                          <Stat label={appLedger ? "Invested (shares held, FIFO rate)" : "Total Invested"} value={curr(holdings.reduce((s,h) => s + h.avgPrice * h.qty, 0))} />
                           <Stat label="Exit Alerts" value={(scanData?.blast_stocks || []).filter(b => holdings.some(h => h.symbol === b.symbol)).length} color={T.blast} />
                           <Stat label="Re-entry Signals" value={(scanData?.squeeze_stocks || []).filter(sq => holdings.some(h => h.symbol === sq.symbol) && isLiveSignal(sq, livePrices[sq.symbol] || sq.price)).length} color={T.accent} />
                         </div>
