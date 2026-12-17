@@ -1,0 +1,68 @@
+name: NSE Join renamed stocks (one-off per rename)
+
+# A stock that changes its NSE symbol gets a new price file and the old one stops. data/symbol_renames.json
+# lists the renames; scripts/stitch_renames.py joins OLD.json onto NEW.json in data/backtest/raw_ohlc,
+# deletes OLD.json, and tidies the symbol lists, symbols_meta.json and market_caps.json.
+# Run by hand: first with dry_run = true (checks and counts only), then with dry_run = false.
+# The script refuses (and this run fails, changing nothing) if the two files disagree on a date or the
+# price at the join jumps by more than 20%. Safe to run again: a second run changes and commits nothing.
+# Start it only when no OHLC refresh or gap fill is running or queued (weekend, or a weekday about
+# 11:00-14:00 IST): GitHub keeps one waiting run per concurrency group.
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Checks and counts only, change nothing"
+        required: false
+        default: "true"
+        type: choice                      # fixed list: no free text in the shell
+        options: ["true", "false"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nse-ohlc-daily        # writes the same raw_ohlc files as the daily refresh: never both at once
+  cancel-in-progress: false
+
+jobs:
+  stitch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main     # a run queued behind a refresh must start from that run's commit
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Checks and counts (dry run)
+        run: python scripts/stitch_renames.py --dry-run
+
+      - name: Join the files and commit
+        if: ${{ github.event.inputs.dry_run == 'false' }}
+        run: |
+          git config user.name "nse-tracker-bot"
+          git config user.email "actions@github.com"
+          # Same loop as redate_special_sessions.yml: on a push clash neither side may win (the other
+          # run's new bars and this run's join are both wanted), so this run starts again from the saved
+          # files and repeats the join, which is safe because the script changes nothing the second time.
+          for try in 1 2 3; do
+            python scripts/stitch_renames.py
+            # only what the script writes; "git add" on the folder also stages the deleted old files
+            git add data/backtest/raw_ohlc/
+            for f in data/backtest/symbols_all.json data/backtest/symbols.json data/symbols_meta.json data/market_caps.json; do
+              if [ -f "$f" ]; then git add "$f"; fi
+            done
+            if git diff --staged --quiet; then
+              echo "::notice::Nothing to join: the renamed stocks are already on their new files"; exit 0
+            fi
+            git commit -q -m "ohlc: join renamed stocks onto their new symbols $(date -u +'%Y-%m-%d %H:%M UTC')"
+            git pull -q --rebase --autostash origin main && git push -q && exit 0
+            git rebase --abort 2>/dev/null || true
+            git fetch -q origin main && git reset -q --hard origin/main
+            sleep 15
+          done
+          echo "::error::Could not push the joined files after 3 attempts"; exit 1
