@@ -30,6 +30,7 @@
  * Per-day status on /backtest and /indices (16 Dec 2026). A day whose NSE file could not be
  * read used to be counted in trading_days_failed and nothing else, so a caller could not tell
  * which days to ask for again. The answer now also carries
+ *   &also=2026-11-08  Saturdays / Sundays to read too (special sessions); weekend files are skipped otherwise
  *   days:        { "2026-12-14": "ok", "2026-12-15": "http_503", "2026-12-16": "no_file", ... }
  *                one entry per weekday of the range. "ok" = read and merged; "no_file" = NSE has
  *                no file for that date (holiday, or not published yet); "wrong_date" = the file
@@ -42,7 +43,7 @@
  * "not_tried". The old fields are unchanged.
  */
 
-const WORKER_VERSION = "2026-12-16.1";
+const WORKER_VERSION = "2026-12-17.1";
 const READ_TIMEOUT_MS = 15000;
 const READ_BUDGET = 45;         // Cloudflare's free plan allows 50 outgoing requests per call
 const TIME_BUDGET_MS = 55000;   // callers wait 90 s
@@ -105,6 +106,13 @@ async function readArchive(url, looksRight, budget) {
     }
   }
   return { text: null, status };
+}
+
+// ?also=2026-11-08,2025-02-01 -> Saturdays / Sundays to read as well (special sessions: Muhurat, budget day).
+// Weekend files are otherwise never asked for. At most 8 dates, each YYYY-MM-DD.
+function alsoFromQuery(url) {
+  const raw = (url.searchParams.get("also") || "").split(",").map((s) => s.trim());
+  return new Set(raw.filter((s) => /^\d{4}-\d{2}-\d{2}$/.test(s)).slice(0, 8));
 }
 
 function dayReport(days) {
@@ -397,12 +405,13 @@ export default {
       const wanted = indicesParam ? new Set(indicesParam.split(",").map(s => s.trim())) : null;
 
       const dailyValues = {}; // { indexName: [{date, open, high, low, close}, ...] }
+      const also = alsoFromQuery(url);
       let daysFetched = 0, daysFailed = 0;
       const days = {}, budget = { reads: READ_BUDGET, deadline: Date.now() + TIME_BUDGET_MS };
       for (let d = 0; d <= calendarDays; d++) {
         const date = new Date(startDate.getTime() + d * 86400000);
-        if (date.getDay() === 0 || date.getDay() === 6) continue;
         const dateStr = date.toISOString().slice(0, 10);
+        if ((date.getUTCDay() === 0 || date.getUTCDay() === 6) && !also.has(dateStr)) continue;
         const got = await readArchive(`${ARCH}/content/indices/ind_close_all_${ddmmyyyy(date)}.csv`,
                                       (t) => t.length >= 50, budget);
         days[dateStr] = got.status;
@@ -442,12 +451,13 @@ export default {
 
       const ser = seriesFromQuery(url), extra = extraFromQuery(url, ser);
       const ohlc = {}; // { SYMBOL: [{date, open, high, low, close}, ...] }
+      const also = alsoFromQuery(url);
       let daysFetched = 0, daysFailed = 0;
       const days = {}, budget = { reads: READ_BUDGET, deadline: Date.now() + TIME_BUDGET_MS };
       for (let d = 0; d <= calendarDays; d++) {
         const date = new Date(startDate.getTime() + d * 86400000);
-        if (date.getDay() === 0 || date.getDay() === 6) continue;
         const dateStr = date.toISOString().slice(0, 10);
+        if ((date.getUTCDay() === 0 || date.getUTCDay() === 6) && !also.has(dateStr)) continue;
         const got = await readArchive(`${ARCH}/products/content/sec_bhavdata_full_${ddmmyyyy(date)}.csv`,
                                       (t) => t.includes("LAST_PRICE"), budget);
         days[dateStr] = got.status;
