@@ -61,6 +61,8 @@ jobs:
 
       - name: Collect SME OHLC
         env:
+          BACKTEST_WORKER_URL: ${{ secrets.BACKTEST_WORKER_URL }}
+          BACKTEST_PROXY_KEY: ${{ secrets.BACKTEST_PROXY_KEY }}
           SME_CHUNK_DAYS: "30"
           SME_START_DATE: ${{ github.event.inputs.start_date || '2023-01-01' }}
           SME_TIME_BUDGET_SECONDS: ${{ github.event.inputs.time_budget || '300' }}

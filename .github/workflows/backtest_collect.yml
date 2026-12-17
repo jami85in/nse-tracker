@@ -46,6 +46,7 @@ jobs:
       - name: Fetch backtest chunks (loops for up to ~8 min per run)
         env:
           BACKTEST_WORKER_URL: ${{ secrets.BACKTEST_WORKER_URL }}
+          BACKTEST_PROXY_KEY: ${{ secrets.BACKTEST_PROXY_KEY }}
           BACKTEST_CHUNK_DAYS: "28"
           BACKTEST_START_DATE: "2020-09-01"
           BACKTEST_TIME_BUDGET_SECONDS: "480"   # 8 minutes of chunk-fetching

@@ -49,6 +49,7 @@ jobs:
       - name: Fetch shares outstanding
         env:
           BACKTEST_WORKER_URL: ${{ secrets.BACKTEST_WORKER_URL }}
+          BACKTEST_PROXY_KEY: ${{ secrets.BACKTEST_PROXY_KEY }}
           SHARES_TIME_BUDGET_SECONDS: "420"
           SHARES_REFRESH_ALL: ${{ github.event.inputs.refresh_all || 'false' }}
         run: python scripts/fetch_shares_outstanding.py

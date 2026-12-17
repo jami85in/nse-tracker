@@ -64,6 +64,7 @@ jobs:
       - name: Fill trade-to-trade gaps
         env:
           BACKTEST_WORKER_URL: ${{ secrets.BACKTEST_WORKER_URL }}
+          BACKTEST_PROXY_KEY: ${{ secrets.BACKTEST_PROXY_KEY }}
           BACKTEST_UNIVERSE: "all"
           BACKTEST_SERIES: ${{ github.event.inputs.series || 'BE,BZ' }}
           BACKTEST_MERGE: "fill"

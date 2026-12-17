@@ -37,6 +37,7 @@ jobs:
       - name: Fetch sector membership
         env:
           BACKTEST_WORKER_URL: ${{ secrets.BACKTEST_WORKER_URL }}
+          BACKTEST_PROXY_KEY: ${{ secrets.BACKTEST_PROXY_KEY }}
         run: python scripts/sector_fetch.py
 
       - name: Compute relative strength

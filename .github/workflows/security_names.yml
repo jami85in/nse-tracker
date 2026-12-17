@@ -37,6 +37,7 @@ jobs:
       - name: Fetch NSE security names
         env:
           BACKTEST_WORKER_URL: ${{ secrets.BACKTEST_WORKER_URL }}
+          BACKTEST_PROXY_KEY: ${{ secrets.BACKTEST_PROXY_KEY }}
         run: python scripts/fetch_security_names.py
 
       - name: Commit data

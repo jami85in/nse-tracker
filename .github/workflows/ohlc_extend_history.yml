@@ -39,6 +39,7 @@ jobs:
       - name: Fetch older OHLC chunks
         env:
           BACKTEST_WORKER_URL: ${{ secrets.BACKTEST_WORKER_URL }}
+          BACKTEST_PROXY_KEY: ${{ secrets.BACKTEST_PROXY_KEY }}
           BACKTEST_UNIVERSE: "all"
           BACKTEST_START_DATE: "2014-01-01"
           BACKTEST_END_DATE: "2020-08-31"

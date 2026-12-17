@@ -37,6 +37,7 @@ jobs:
       - name: Fetch index chunks
         env:
           BACKTEST_WORKER_URL: ${{ secrets.BACKTEST_WORKER_URL }}
+          BACKTEST_PROXY_KEY: ${{ secrets.BACKTEST_PROXY_KEY }}
           INDEX_CHUNK_DAYS: "28"
           INDEX_START_DATE: "2020-09-01"
           INDEX_TIME_BUDGET_SECONDS: "300"
