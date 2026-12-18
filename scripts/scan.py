@@ -2160,6 +2160,101 @@ def audit_and_backfill_ledger(ledger: dict) -> dict:
     return summary
 
 
+# ── Stopped squeezes (owner's decision of 18 Dec 2026: "Remove + weekly line") ──────────────────────────────
+# A squeeze whose price has traded at or under its stop is over: a GTT stop order placed from the card would
+# have fired. The stop is the one the card shows, the frozen entry price less GTT_STOP_PCT (7%), and it is
+# tested against the LOW of every daily bar after the entry day, not only the close. The entry then leaves
+# the In Play / Countertrend lists (its status becomes STOPPED) and is written, once, to a permanent record
+# that the dashboard's "stopped this week" line reads. It is counted as a loss, never silently dropped.
+STOPPED_LOG_PATH = "data/stopped_squeezes.json"
+STOPPED_SHOW_DAYS = 30        # how long a stopped squeeze is published to the dashboard / kept in the ledger
+
+
+def squeeze_stop_hit(symbol: str, entry: dict, scan_date: str):
+    """First daily bar after the entry day whose low is at or under the stop, as
+    {"stop", "date", "price", "result_pct"}; None when the stop has not been touched or the bars cannot say.
+    price = the stop itself, or that day's open when the stock opened under it (a stop order then sells at
+    about the open)."""
+    try:
+        ep, ed = float(entry.get("entry_price") or 0), entry.get("entry_date")
+        if ep <= 0 or not ed:
+            return None
+        stop = round(ep * (1 - GTT_STOP_PCT), 2)
+        df = load_committed_ohlc(symbol)
+        if df is None or len(df) == 0:
+            return None
+        d = df[(df["date"] > pd.to_datetime(str(ed)[:10])) & (df["date"] <= pd.to_datetime(scan_date))]
+        if len(d) == 0:
+            return None
+        low = (d["low"] if "low" in d else d["close"]).fillna(d["close"])
+        hit = d[(low <= stop) & (low > 0)]
+        if len(hit) == 0:
+            return None
+        bar = hit.iloc[0]
+        prev = df.loc[df["date"] < bar["date"], "close"]
+        pc = float(prev.iloc[-1]) if len(prev) else 0.0
+        _o = float(bar["open"]) if ("open" in bar and not pd.isna(bar["open"])) else float(bar["close"])
+        if pc > 0 and float(bar["close"]) < 0.82 * pc and _o < 0.82 * pc:
+            # An 18%+ gap on the stop day that the split/bonus adjustment did not remove (cycles.CA_MAX_RATIO) may be an
+            # unadjusted corporate action, not a loss: a permanent STOPPED record cannot be undone. Not marked; the card
+            # stays in the red "Below the -7% stop" group until the bars are fixed. Review L38b.
+            print(f"Stopped squeezes: {symbol} gapped {(float(bar['close']) / pc - 1) * 100:.0f}% on {bar['date']:%Y-%m-%d}"
+                  f" - possible unadjusted split/bonus; NOT marked stopped. Check the corporate-action table.")
+            return None
+        opn = bar.get("open")
+        price = float(opn) if (opn is not None and not pd.isna(opn) and 0 < float(opn) < stop) else stop
+        return {"stop": stop, "date": bar["date"].strftime("%Y-%m-%d"), "price": round(price, 2),
+                "result_pct": round((price / ep - 1) * 100, 2)}
+    except Exception:
+        return None
+
+
+def load_stopped_log() -> list:
+    try:
+        with open(STOPPED_LOG_PATH) as f:
+            got = json.load(f).get("stopped")
+        return [r for r in got if isinstance(r, dict)] if isinstance(got, list) else []
+    except Exception:
+        return []
+
+
+def mark_stopped_squeezes(ledger: dict, scan_date: str) -> list:
+    """Turn every open SQUEEZE whose stop has been touched into STOPPED and add it to the permanent record.
+    Runs after the audit, so the entry price is already on the same scale as the bars. Idempotent. Returns
+    the records to publish (stopped, or first recorded, in the last STOPPED_SHOW_DAYS days), newest first."""
+    log = load_stopped_log()
+    seen = {(r.get("symbol"), r.get("entry_date")) for r in log}
+    new = 0
+    for sym, e in ledger.items():
+        if not isinstance(e, dict) or e.get("status") != "SQUEEZE":
+            continue
+        hit = squeeze_stop_hit(sym, e, scan_date)
+        if not hit:
+            continue
+        e["status"] = "STOPPED"
+        e["stopped_date"], e["stopped_price"] = hit["date"], hit["price"]
+        e["stopped_result_pct"], e["stopped_recorded"] = hit["result_pct"], scan_date
+        e["exit_reason"] = f"stop {hit['stop']} touched on {hit['date']}"
+        if (sym, e.get("entry_date")) not in seen:
+            seen.add((sym, e.get("entry_date")))
+            log.append({"symbol": sym, "list": "countertrend" if e.get("trend_conflict") else "in_play",
+                        "entry_date": e.get("entry_date"), "entry_price": e.get("entry_price"),
+                        "stop": hit["stop"], "stopped_date": hit["date"], "stopped_price": hit["price"],
+                        "result_pct": hit["result_pct"], "recorded": scan_date})
+            new += 1
+    if new:
+        log.sort(key=lambda r: (str(r.get("stopped_date")), str(r.get("symbol"))))
+        os.makedirs(os.path.dirname(STOPPED_LOG_PATH), exist_ok=True)
+        with open(STOPPED_LOG_PATH, "w") as f:
+            dump_json_safe({"updated": now_ist_str(), "note": "Squeezes that traded at or under their stop "
+                            "(entry less 7%, daily low). Each is a closed, losing signal.", "stopped": log}, f, indent=1)
+        print(f"Stopped squeezes: {new} newly recorded (their stop was touched), {len(log)} on record.")
+    cut = (pd.to_datetime(scan_date) - pd.Timedelta(days=STOPPED_SHOW_DAYS)).strftime("%Y-%m-%d")
+    show = [r for r in log if max(str(r.get("stopped_date")), str(r.get("recorded"))) >= cut
+            and str(r.get("recorded")) <= scan_date]
+    return sorted(show, key=lambda r: (str(r.get("stopped_date")), str(r.get("symbol"))), reverse=True)
+
+
 def reconcile_open_positions(ledger: dict, scan_date: str) -> int:
     """Backstop: guarantee every open SQUEEZE position shows a CURRENT price
     and an up-to-date trend_conflict, even if the scan loop skipped it.
@@ -2294,6 +2389,10 @@ def update_ledger(ledger: dict, all_candidates: list, scan_date: str, scan_indic
     # 1. Update/insert from this scan's fresh results
     for symbol, cand in fresh_by_symbol.items():
         existing = ledger.get(symbol)
+        if existing and existing.get("status") == "STOPPED":
+            # The stopped squeeze is closed for good (its entry is never resumed). A fresh read on a later night is a
+            # new signal with its own entry, as in the backtest (no cool-down after a stop); the record file keeps the stop.
+            existing = None
         if (existing and existing.get("status") == "BLAST" and cand.setup != "BLAST"
                 and existing.get("blast_triggered_date")):
             # An exit signal past its retention that is no longer firing must go, as the rule above says. It used
@@ -2479,6 +2578,12 @@ def update_ledger(ledger: dict, all_candidates: list, scan_date: str, scan_indic
                 age_days = (today - pd.to_datetime(spotted_date)).days
                 if age_days >= WATCHLIST_RETENTION_DAYS:
                     to_drop.append(symbol)
+        elif entry.get("status") == "STOPPED":
+            try:
+                if (today - pd.to_datetime(entry.get("stopped_recorded"))).days >= STOPPED_SHOW_DAYS:
+                    to_drop.append(symbol)   # the permanent record (STOPPED_LOG_PATH) keeps it
+            except Exception:
+                pass
         elif entry.get("status") == "SQUEEZE":
             # Open SQUEEZE position that wasn't re-detected as a candidate
             # today (it drifted out of the strict squeeze zone but hasn't hit
@@ -2898,6 +3003,8 @@ def run(backfill_days: int = 0, allow_weekend: bool = False):
     # with entry_price=None ("since entry at None").
     audit_and_backfill_ledger(ledger)
 
+    # A squeeze whose stop has been touched leaves the lists and goes on record (see mark_stopped_squeezes).
+    stopped_squeezes = mark_stopped_squeezes(ledger, scan_date)
 
     # Build the dashboard view FROM THE LEDGER, not just today's fresh
     # candidates — this is what makes SQUEEZE entries persist until a real
@@ -3084,7 +3191,7 @@ def run(backfill_days: int = 0, allow_weekend: bool = False):
     long_symbols = set()
     for key, v in ledger.items():
         status = v.get("status") if isinstance(v, dict) else None
-        if status in ("SQUEEZE", "BLAST", "WATCHLIST"):
+        if status in ("SQUEEZE", "BLAST", "WATCHLIST", "STOPPED"):   # STOPPED: as before, while its entry is kept
             long_symbols.add(key)  # ledger key IS the symbol
     for lst in (squeeze_sorted, blast_sorted, watchlist_sorted):
         for s in lst:
@@ -3126,6 +3233,8 @@ def run(backfill_days: int = 0, allow_weekend: bool = False):
         "weekly_alignment": getattr(scan_all_symbols, "last_weekly_alignment", {}),
         "trend_quality": getattr(scan_all_symbols, "last_trend_quality", {}),
         "market_regime": compute_market_regime(scan_date),
+        # squeezes whose stop was touched (the last STOPPED_SHOW_DAYS days): the dashboard's weekly line and list
+        "stopped_squeezes": stopped_squeezes,
     }
 
     os.makedirs("data", exist_ok=True)
