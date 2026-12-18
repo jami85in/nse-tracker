@@ -362,7 +362,7 @@ const RAW_BASE    = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_R
 // instead of requiring a manual file diff to find out. This exists because
 // PWA/service-worker caching has repeatedly made "is this actually deployed
 // yet" the hardest part of diagnosing issues in this app.
-const BUILD_VERSION = "2026-12-18.2";
+const BUILD_VERSION = "2026-12-18.3";
 
 // NSE trading calendar — keep in step with scripts/market_session.py.
 // Special sessions on a weekend (Diwali Muhurat) and weekday holidays.
@@ -4278,8 +4278,8 @@ function AutoPortfolio({ ledger, livePrices, scanData }) {
       </div>
 
       <div style={{ color: T.text, fontWeight: 700, marginBottom: 8, fontSize: 14 }}>Open positions ({H.length})</div>
-      {H.map(({ h, px, r, pnl, days, sig }) => (
-        <div key={h.symbol} style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", background: T.card, borderLeft: `3px solid ${r == null ? T.border : r >= 0 ? T.green : T.red}`, borderRadius: 6, marginBottom: 6 }}>
+      {H.map(({ h, px, r, pnl, days, sig }) => { const nv = niftyHold(h, px), nc = niftyCol(nv.k); return (
+        <div key={h.symbol} data-hold-nifty={nv.k || "none"} style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", background: niftyTint(nc), borderLeft: `3px solid ${r == null ? T.border : r >= 0 ? T.green : T.red}`, borderRadius: 6, marginBottom: 6 }}>
           <div style={{ minWidth: 0, flex: 1 }}>
             <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
               <span style={{ fontFamily: "monospace", fontWeight: 700, fontSize: 13, color: T.text }}>{h.symbol}</span>
@@ -4290,18 +4290,19 @@ function AutoPortfolio({ ledger, livePrices, scanData }) {
               {h.qty} sh · FIFO rate {rs(heldPs(h))} → now {px != null ? rs(px) : "no price"}{days != null ? ` · ${days}d` : ""}
             </div>
             {h.bank && (() => { const b = liveBank(h.bank, px, h.qty); return <div style={{ color: b.vs_bank >= 0 ? T.green : T.red, fontSize: 10, marginTop: 1 }}>{b.vs_bank >= 0 ? "▲" : "▼"} {bankTxt(b)}{bankRate(b) ? ` · ${bankRate(b)}` : ""}</div>; })()}
+            {nv.k && <div style={{ marginTop: 3 }}><NiftyChip v={nv} /></div>}
           </div>
           <div style={{ textAlign: "right", flexShrink: 0 }}>
             <div style={{ color: r == null ? T.muted : r >= 0 ? T.green : T.red, fontWeight: 800, fontSize: 13 }}>{r != null ? pct(r) : "—"}</div>
             <div style={{ color: T.muted, fontSize: 10 }}>{pnl != null ? sgnRs(pnl) : ""}</div>
           </div>
         </div>
-      ))}
+      ); })}
 
       <div style={{ color: T.text, fontWeight: 700, margin: "18px 0 8px", fontSize: 14 }}>Sales in {fy} ({sales.length})</div>
       {sales.length === 0 && <div style={{ color: T.muted, fontSize: 12, padding: "6px 0" }}>No sales in this year.</div>}
-      {shown.map((s, i) => (
-        <div key={`${s.d}-${s.s}-${s.kind}-${i}`} style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", background: T.card, borderLeft: `3px solid ${tradePnl(s) >= 0 ? T.green : T.red}`, borderRadius: 6, marginBottom: 6 }}>
+      {shown.map((s, i) => { const nv = niftyRow(s, s.pnl), nc = niftyCol(nv.k); return (
+        <div key={`${s.d}-${s.s}-${s.kind}-${i}`} data-sale-nifty={nv.k || "none"} style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", background: niftyTint(nc), borderLeft: `3px solid ${tradePnl(s) >= 0 ? T.green : T.red}`, borderRadius: 6, marginBottom: 6 }}>
           <div style={{ minWidth: 0, flex: 1 }}>
             <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
               <span style={{ fontFamily: "monospace", fontWeight: 700, fontSize: 13, color: T.text }}>{s.s}</span>
@@ -4320,13 +4321,14 @@ function AutoPortfolio({ ledger, livePrices, scanData }) {
                 {s.harvest_q ? `♻️ bought back — tax harvest, books no profit · ` : `vs the shares bought last · `}tax (FIFO) {sgnRs(s.pnl)}
               </div>
             )}
+            {nv.k && <div style={{ marginTop: 3 }}><NiftyChip v={nv} />{typeof s.tp === "number" && Math.abs(s.tp - (s.pnl || 0)) >= 1 && <span style={{ color: T.muted, fontSize: 10 }}> on the tax (FIFO) P&L</span>}</div>}
           </div>
           <div style={{ textAlign: "right", flexShrink: 0 }}>
             <div style={{ color: tradePnl(s) >= 0 ? T.green : T.red, fontWeight: 800, fontSize: 13 }}>{sgnRs(tradePnl(s))}</div>
             <div style={{ color: T.muted, fontSize: 10 }}>{(() => { const b = typeof s.tbuy === "number" ? s.tbuy : s.buy; return b ? pct((s.sell / b - 1) * 100) : ""; })()}</div>
           </div>
         </div>
-      ))}
+      ); })}
       {sales.length > 15 && (
         <div onClick={() => setShowAll(v => !v)} style={{ color: T.accent, fontSize: 12, textAlign: "center", padding: 8, cursor: "pointer" }}>
           {showAll ? "Show fewer" : `Show all ${sales.length} sales`}
@@ -4530,7 +4532,7 @@ function repricePicks(P, ledger, livePrices, asofMap, today) {
   const liveMode = liveToday && (!atClose || today > asOf);
   const out = { picks: [], live: 0, stamp: null, missing: [], atClose, liveMode, asOf };
   ((P && P.picks) || []).forEach(p0 => {
-    const p = { ...p0, _asOf: asOf };
+    const p = { ...p0, _asOf: asOf, _divY: P && P.nifty_div_yield };
     if (liveMode && p.open && p.qty_now > 0) {
       const key = lp[p.symbol] != null ? p.symbol : `${p.symbol}-SM`;
       const px = lp[key], st = String(am[key] || "");
@@ -4580,13 +4582,75 @@ function niftyVs(mine, nifty) {
 function niftyCol(k) { return k === "beat" ? T.green : k === "behind" ? T.red : null; }
 // the gap in whole rupees, as the "vs Nifty" figure shows it; a gap under 50 paise reads "under ₹1", not "₹0"
 function niftyBy(edge) { return Math.abs(edge) < 0.5 ? "under ₹1" : sgnRs(Math.abs(edge)).slice(1); }
-function NiftyChip({ v }) {
+function NiftyChip({ v, final }) {
   const c = niftyCol(v.k), by = niftyBy(v.edge);
   const txt = v.k === "beat" ? `▲ Beat Nifty by ${by}` : v.k === "behind" ? `▼ Behind Nifty by ${by}`
-    : v.k === "level" ? "= Level with Nifty" : "No Nifty comparison yet";
+    : v.k === "level" ? "= Level with Nifty" : final ? "No Nifty comparison" : "No Nifty comparison yet";
   return (
     <span data-nifty={v.k || "none"} style={{ display: "inline-block", fontSize: 11, fontWeight: 700, lineHeight: 1.35, color: v.k === "behind" ? "#F87171" : c || T.muted,
       background: c ? c + "1F" : "transparent", border: `1px solid ${c ? c + "66" : T.border}`, borderRadius: 12, padding: "2px 9px", whiteSpace: "nowrap" }}>{txt}</span>
+  );
+}
+// Holdings, closed stocks and sales (owner, 18 Dec 2026: "add it everywhere"): the ledger's nifty_pnl / vs_nifty /
+// nifty_value for each row (same rupees, same days, as Picks). A holding is re-valued at the live price like the FD
+// line: the Nifty side (nifty_value: what the money would be worth in Nifty) does not depend on the stock's price.
+function niftyHold(h, px) {
+  if (!h || typeof h.nifty_value !== "number" || typeof h.nifty_pnl !== "number" || typeof px !== "number" || !isFinite(px) || !h.qty) return { k: null, edge: null };
+  return niftyVs(px * h.qty - h.nifty_value + h.nifty_pnl, h.nifty_pnl);
+}
+const niftyRow = (r, mine) => (r && typeof r.nifty_pnl === "number" ? niftyVs(mine, r.nifty_pnl) : { k: null, edge: null });
+const niftyTint = nc => (nc ? `linear-gradient(270deg, ${nc}17, ${T.card} 60%)` : T.card);
+// "How Nifty was worked out" (owner, 18 Dec 2026: he read "on ₹10,02,037" as ₹10 lakh held for the whole pick). The
+// ledger's nifty_lots: each buy's own rupees in Nifty 50 for that buy's own days, from the same stretches and level
+// as nifty_pnl, so the lines add up to "Nifty, same ₹". Collapsed by default; old ledgers without the field show nothing.
+// a pick's % is on its capital (the most in at once), so it says so: "+4.2% of ₹10.0 lakh"
+const pcOf = (v, cap) => (v == null ? "—" : cap > 0 ? `${pcTxt(v)} of ${lakhs(cap)}` : pcTxt(v));
+const lotDay = (iso, y) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || "")); return m ? `${+m[3]} ${CY_MONTHS[+m[2] - 1]}${m[1] !== y ? ` ${m[1]}` : ""}` : String(iso || "—"); };
+const nfLvl = v => (typeof v === "number" ? v.toLocaleString("en-IN", { maximumFractionDigits: 0 }) : "—");
+function NiftyLots({ p }) {
+  const [open, setOpen] = useState(false);
+  const lots = Array.isArray(p.nifty_lots) ? p.nifty_lots.filter(x => x && typeof x.gain === "number" && typeof x.amount === "number") : [];
+  if (!lots.length || lots.length !== p.nifty_lots.length || typeof p.nifty_pnl !== "number") return null;
+  const y = String(p._asOf || istToday()).slice(0, 4);
+  const off = Math.round(p.nifty_pnl) - lots.reduce((a, x) => a + Math.round(x.gain), 0);   // in whole rupees, as shown
+  const held = lots.some(x => !x.out), early = lots.some(x => x.before_nifty);
+  const gcol = v => (v > 0 ? T.green : v < 0 ? "#F87171" : T.muted);
+  return (
+    <div data-nifty-lots={lots.length} style={{ marginTop: 8, borderTop: `1px solid ${T.border}` }}>
+      <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open}
+        style={{ display: "block", width: "100%", textAlign: "left", background: "transparent", border: 0, color: T.accent, fontSize: 12, fontWeight: 700, padding: "8px 0 4px", minHeight: 34, cursor: "pointer" }}>
+        {open ? "▾" : "▸"} How Nifty was worked out
+      </button>
+      {open && (
+        <div data-nifty-lots-open style={{ fontSize: 11, color: T.text, lineHeight: 1.45 }}>
+          <div style={{ color: T.muted, marginBottom: 6 }}>Each buy's own money, put into Nifty 50 on the day it went in and taken out the day those shares were sold. Each line earns only for its own days.</div>
+          {lots.map((x, i) => (
+            <div key={i} data-nifty-lot style={{ padding: "6px 0", borderTop: i ? `1px dashed ${T.border}` : "none" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                <span style={{ fontWeight: 700 }}>
+                  {x.out && x.out === x.in ? `${lotDay(x.in, y)}, bought and sold same day` : `${lotDay(x.in, y)} → ${x.out ? lotDay(x.out, y) : "still held"}`} · {x.days} day{x.days === 1 ? "" : "s"}
+                </span>
+                <span style={{ fontWeight: 700, color: gcol(x.gain), whiteSpace: "nowrap" }}>{sgnRs(x.gain)}</span>
+              </div>
+              <div style={{ color: T.muted, fontSize: 10.5 }}>
+                {rs(x.amount)} in · Nifty {nfLvl(x.nifty_from)} → {nfLvl(x.nifty_to)}{typeof x.nifty_pct === "number" ? ` (${x.nifty_pct >= 0 ? "+" : ""}${x.nifty_pct.toFixed(2)}%)` : ""}
+              </div>
+            </div>
+          ))}
+          <div style={{ display: "flex", justifyContent: "space-between", gap: 8, borderTop: `1px solid ${T.border}`, padding: "6px 0 2px", fontWeight: 700 }}>
+            <span>Total = Nifty, same ₹</span>
+            <span style={{ color: gcol(p.nifty_pnl), whiteSpace: "nowrap" }}>{sgnRs(p.nifty_pnl)}</span>
+          </div>
+          <div style={{ color: T.muted, fontSize: 10, marginTop: 4 }}>
+            {lots.length > 1 && p.capital ? <>The money was not all in for the whole time: {rs(p.capital)} is the most that was in at once, and the % figures above are of that amount. </> : null}
+            Each line includes Nifty's dividends{typeof p._divY === "number" ? `, taken as ${+(p._divY * 100).toFixed(2)}% a year` : ""}.
+            {held ? ` "Still held" runs to the latest Nifty close in the ledger run${p._asOf ? ` of ${lotDay(p._asOf, "")}` : ""}.` : ""}
+            {early ? " Nifty data starts after some buys: those days use its first close (no move, dividends only)." : ""}
+            {off ? ` Lines are rounded to the rupee; the total is exact.` : ""}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 function PickCard({ p, added, acct }) {
@@ -4613,10 +4677,11 @@ function PickCard({ p, added, acct }) {
            : <><br />{p.note || "added by you"}{p.first_buy_price ? ` · first buy ${rs(p.first_buy_price)}` : ""}</>}
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6, marginTop: 8 }}>
-        <Stat label="Your P&L" value={`${sgnRs(p.pnl)}`} color={p.pnl >= 0 ? T.green : T.red} sub={pcTxt(p.pnl_pct)} />
-        <Stat label="Nifty, same ₹" value={p.nifty_pnl != null ? sgnRs(p.nifty_pnl) : "—"} color={p.nifty_pnl == null ? T.muted : p.nifty_pnl >= 0 ? T.green : T.red} sub={pcTxt(p.nifty_pnl_pct)} />
-        <Stat label="vs Nifty" value={edge != null ? sgnRs(edge) : "—"} color={nc || T.muted} sub={`on ${rs(p.capital)}`} />
+        <Stat label="Your P&L" value={`${sgnRs(p.pnl)}`} color={p.pnl >= 0 ? T.green : T.red} sub={pcOf(p.pnl_pct, p.capital)} />
+        <Stat label="Nifty, same ₹" value={p.nifty_pnl != null ? sgnRs(p.nifty_pnl) : "—"} color={p.nifty_pnl == null ? T.muted : p.nifty_pnl >= 0 ? T.green : T.red} sub={pcOf(p.nifty_pnl_pct, p.capital)} />
+        <Stat label="vs Nifty" value={edge != null ? sgnRs(edge) : "—"} color={nc || T.muted} sub={`on ${rs(p.capital)} (most in at once)`} />
       </div>
+      <NiftyLots p={p} />
       {p.dividends > 0 && <div style={{ color: T.muted, fontSize: 10, marginTop: 4 }}>Includes {rs(p.dividends)} dividends (before TDS).</div>}
     </div>
   );
@@ -5662,6 +5727,7 @@ function LedgerPanel({ livePrices }) {
                     {bankRate(b) ? ` · ${bankRate(b)}` : ""}
                   </div>
                 ); })()}
+                {(() => { const nv = niftyHold(h, h.px); return nv.k ? <div data-hold-nifty={nv.k} style={{ marginTop: 6 }}><NiftyChip v={nv} /> <span style={{ color: T.muted, fontSize: 10 }}>same ₹ in Nifty 50 {sgnRs(h.nifty_pnl)}{h.nifty_as_of ? ` (to ${h.nifty_as_of})` : ""}</span></div> : null; })()}
                 <div style={{ color: T.muted, fontSize: 10, marginTop: 6, lineHeight: 1.5 }}>
                   {h.dividends_gross > 0 && <>After ₹{Math.round(h.dividends_gross).toLocaleString("en-IN")} dividends, break-even is {rs(h.breakeven_after_div)}. </>}
                   {h.original_cost != null && Math.abs(h.original_cost - h.tax_cost) > Math.max(0.5, 0.003 * h.tax_cost) && <>Tax cost is {h.tax_cost < h.original_cost ? "lower" : "higher"} than the original buy price because {(h.lots || []).some(l => l && l.bonus) ? "bonus shares count at nil cost for tax, from the bonus date, and the shares bought count as sold first" : "sales and later buys changed which shares are left (FIFO: oldest sold first)"}. </>}
@@ -5741,11 +5807,12 @@ function LedgerPanel({ livePrices }) {
           {(data.closed || []).length > 0 && (
             <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, padding: 12, marginBottom: 8 }}>
               <div onClick={() => setShowClosed(!showClosed)} style={{ color: T.muted, fontSize: 11, letterSpacing: 1, cursor: "pointer" }}>CLOSED POSITIONS ({data.closed.length}) {showClosed ? "▲" : "▼"}</div>
-              {showClosed && data.closed.map((c, i) => (
-                <div key={`${c.acct || ""}:${c.symbol}:${i}`} style={{ display: "flex", justifyContent: "space-between", fontSize: 11, padding: "4px 0", borderTop: `1px solid ${T.border}`, marginTop: 4, color: T.text }}>
+              {showClosed && data.closed.map((c, i) => { const nv = niftyRow(c, c.total_pnl), nc = niftyCol(nv.k); return (
+                <div key={`${c.acct || ""}:${c.symbol}:${i}`} data-closed-nifty={nv.k || "none"} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 4, fontSize: 11, padding: nc ? "4px 0 4px 6px" : "4px 0", borderTop: `1px solid ${T.border}`, borderLeft: nc ? `3px solid ${nc}` : "none", background: nc ? `linear-gradient(270deg, ${nc}17, transparent 60%)` : "transparent", marginTop: 4, color: T.text }}>
                   <span>{c.symbol}{c.acct ? <span style={{ color: T.muted, fontSize: 10 }}> · {c.acct}{(data.holdings || []).some(h => h.symbol === c.symbol) ? " (still held in another account)" : ""}</span> : null}</span><span style={{ color: c.total_pnl >= 0 ? T.green : T.red }}>{sgnRs(c.total_pnl)}</span>
+                  {"nifty_pnl" in c && <span style={{ flexBasis: "100%" }}><NiftyChip v={nv} final /></span>}
                 </div>
-              ))}
+              ); })}
             </div>
           )}
 
