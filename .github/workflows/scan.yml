@@ -85,6 +85,10 @@ jobs:
           # weekend analysis run actually executes. workflow_run / scheduled
           # runs have no inputs, so this evaluates empty and the flag isn't set.
           FORCE_WEEKEND: ${{ github.event.inputs.force_weekend }}
+          # Owner, 18 Dec 2026: Rs 1.4 crore for about four weeks while the stored average volume (fixed in
+          # build_symbols_meta.py the same day) collects ~20 clean days; then remove this line (default Rs 2 crore)
+          # around 15 Jan 2027.
+          SCAN_MIN_AVG_TURNOVER_CR: "1.4"
         run: |
           if [ "$DIAGNOSE" = "true" ]; then
             python scripts/scan.py --diagnose
