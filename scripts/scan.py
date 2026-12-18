@@ -203,8 +203,12 @@ def fetch_nifty500_universe(session: requests.Session) -> list:
 
 # ── Universe quality filters (noise / operator-manipulation reduction) ─────
 EXCLUDE_ETFS      = os.environ.get("SCAN_EXCLUDE_ETFS", "1") == "1"
-MIN_MARKET_CAP_CR = float(os.environ.get("SCAN_MIN_MARKET_CAP_CR", "1000"))  # ₹ crore
+MIN_MARKET_CAP_CR = float(os.environ.get("SCAN_MIN_MARKET_CAP_CR", "1000"))  # ₹ crore (0 switches the floor off)
+MARKET_CAPS_PATH  = "data/market_caps.json"   # {"caps": {SYM: {"mcap_cr": x}}}, written by fetch_market_caps.py
 MIN_AVG_VOLUME    = float(os.environ.get("SCAN_MIN_AVG_VOLUME", "10000"))    # shares/day
+# Rupee turnover floor: average daily traded value (avg_volume x last close) in ₹ crore. Default 2, the threshold
+# fetch_market_caps.py uses (MCAP_MIN_TURNOVER_CR). 0 switches it off.
+MIN_AVG_TURNOVER_CR = float(os.environ.get("SCAN_MIN_AVG_TURNOVER_CR", "2"))
 SYMBOLS_META_PATH = "data/symbols_meta.json"  # {symbol: {is_etf, market_cap_cr, avg_volume}}
 
 # Real listed stocks whose symbols pattern-match ETF markers but are NOT ETFs.
@@ -264,6 +268,47 @@ def is_etf_symbol(sym: str) -> bool:
     return False
 
 
+_LAST_CLOSE = {}
+
+
+def last_committed_close(sym: str):
+    """Last close in data/backtest/raw_ohlc/{sym}.json, None if there is no usable bar. Reads only the end of
+    the file (the bars are stored oldest first), so the turnover floor costs no second full load per symbol."""
+    if sym in _LAST_CLOSE:
+        return _LAST_CLOSE[sym]
+    close = None
+    path = os.path.join("data", "backtest", "raw_ohlc", f"{sym}.json")
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - 600))
+            tail = f.read().decode("utf-8", "ignore")
+        hits = re.findall(r'"close":\s*(-?[0-9][0-9.eE+-]*)', tail[tail.rfind("{"):])
+        if hits:
+            close = float(hits[-1])
+        else:                                    # unusual layout: fall back to a full read
+            with open(path) as f:
+                bars = json.load(f)
+            close = float(bars[-1]["close"]) if bars else None
+    except Exception:
+        close = None
+    if close is not None and not (close > 0):
+        close = None
+    _LAST_CLOSE[sym] = close
+    return close
+
+
+def avg_turnover_cr(sym: str, avg_volume):
+    """Average daily traded value in ₹ crore = rolling average volume x last close (the measure
+    fetch_market_caps.py uses). None when either number is missing: missing data never excludes a symbol."""
+    if not isinstance(avg_volume, (int, float)) or isinstance(avg_volume, bool):
+        return None
+    close = last_committed_close(sym)
+    if close is None:
+        return None
+    return avg_volume * close / 1e7
+
+
 def apply_universe_filters(symbols: list) -> list:
     """Filter the raw symbol list to reduce noise and avoid operator-driven
     micro-caps: drop ETFs, and — when symbols_meta.json is present — require
@@ -274,23 +319,67 @@ def apply_universe_filters(symbols: list) -> list:
     to ETF-only exclusion until the metadata is populated — it never silently
     drops the whole universe. Populate the metadata with build_symbols_meta.py."""
     meta = load_symbols_meta()
-    kept, dropped_etf, dropped_mcap, dropped_vol = [], 0, 0, 0
+    kept, dropped = [], {}
     for sym in symbols:
         reason = symbol_excluded(sym, meta)
-        if reason == "etf":
-            dropped_etf += 1
-        elif reason == "mcap":
-            dropped_mcap += 1
-        elif reason == "vol":
-            dropped_vol += 1
+        if reason:      # ANY reason drops the symbol (an unknown reason used to fall through and be kept)
+            dropped[reason] = dropped.get(reason, 0) + 1
         else:
             kept.append(sym)
+    dropped_etf, dropped_mcap, dropped_vol = (dropped.get(k, 0) for k in ("etf", "mcap", "vol"))
+    _other = "".join(f", {n} {r}" for r, n in sorted(dropped.items()) if r not in ("etf", "mcap", "vol"))
 
     print(f"Universe filters: {len(symbols)} -> {len(kept)} "
           f"(dropped {dropped_etf} ETFs, {dropped_mcap} < ₹{MIN_MARKET_CAP_CR:.0f}cr, "
-          f"{dropped_vol} < {MIN_AVG_VOLUME:.0f} avg vol"
+          f"{dropped_vol} < {MIN_AVG_VOLUME:.0f} avg vol{_other}"
           f"{'; no symbols_meta.json — mcap/vol skipped' if not meta else ''})")
+    _nocap = sum(1 for s in kept if str(s).upper() in _NO_CAP_FIGURE)
+    if _nocap:
+        print(f"  {_nocap} kept stock(s) have no market-cap figure: kept, not dropped "
+              f"(market-cap floor ₹{MIN_MARKET_CAP_CR:.0f}cr applies only where a figure exists)")
     return kept
+
+
+SECURITY_NAMES_PATH = "data/nse_security_names.json"   # NSE's EQUITY_L, fetch_security_names.py (weekly)
+SYMBOL_RENAMES_PATH = "data/symbol_renames.json"       # {OLD: {"to": NEW, ...}}
+_NSE_EQ = None
+_LISTED_PROTECTED = None
+
+
+def _nse_eq_symbols() -> set:
+    """Symbols on NSE's equity list, or an empty set when that file is missing or
+    implausibly small (then this check is off)."""
+    global _NSE_EQ
+    if _NSE_EQ is None:
+        try:
+            with open(SECURITY_NAMES_PATH) as f:
+                names = json.load(f).get("names") or {}
+            _NSE_EQ = {str(k).upper() for k in names} if len(names) >= 2000 else set()
+        except Exception:
+            _NSE_EQ = set()
+        if not _NSE_EQ:
+            print(f"::warning::not-on-NSE-list filter off: {SECURITY_NAMES_PATH} missing or too small")
+    return _NSE_EQ
+
+
+def _listed_protected() -> set:
+    """Symbols the not-on-NSE-list rule must never drop: both sides of every rename in symbol_renames.json (a
+    renamed stock is alive; the names file can lag the rename by a week) and every held symbol."""
+    global _LISTED_PROTECTED
+    if _LISTED_PROTECTED is None:
+        keep = set()
+        try:
+            with open(SYMBOL_RENAMES_PATH) as f:
+                ren = json.load(f)
+            for old, v in (ren.items() if isinstance(ren, dict) else []):
+                keep.add(str(old).upper())
+                new = v.get("to") if isinstance(v, dict) else v
+                if isinstance(new, str) and new:
+                    keep.add(new.upper())
+        except Exception:
+            pass
+        _LISTED_PROTECTED = keep | held_symbols()
+    return _LISTED_PROTECTED
 
 
 def load_symbols_meta():
@@ -299,6 +388,49 @@ def load_symbols_meta():
         return m if isinstance(m, dict) else {}
     except Exception:
         return {}
+
+
+_MARKET_CAPS = None
+_NO_CAP_FIGURE = set()   # symbols that reached the market-cap check without a figure (kept; counted in the log)
+
+
+def load_market_caps() -> dict:
+    """{SYMBOL: market cap in Rs crore} from data/market_caps.json, the file Cycles reads (read-only here).
+    Empty when the file is missing, unreadable or implausibly small: the floor is then off and the log says so,
+    rather than a broken file emptying the scan."""
+    global _MARKET_CAPS
+    if _MARKET_CAPS is None:
+        caps = {}
+        try:
+            with open(MARKET_CAPS_PATH) as f:
+                raw = json.load(f).get("caps") or {}
+            for k, v in raw.items():
+                c = v.get("mcap_cr") if isinstance(v, dict) else None
+                if isinstance(c, (int, float)) and not isinstance(c, bool) and c > 0:
+                    caps[str(k).upper()] = float(c)
+        except Exception as e:
+            print(f"::warning::market-cap floor off: {MARKET_CAPS_PATH} unreadable ({type(e).__name__})")
+        if caps and len(caps) < 500:
+            print(f"::warning::market-cap floor off: {MARKET_CAPS_PATH} has only {len(caps)} figures")
+            caps = {}
+        _MARKET_CAPS = caps
+    return _MARKET_CAPS
+
+
+def market_cap_cr(sym: str, m: dict = None):
+    """Market cap in Rs crore: market_caps.json first, then symbols_meta.json's own figure (the order Cycles
+    uses). None when there is no figure. A stock WITHOUT a figure is not dropped: fetch_market_caps.py only asks
+    for stocks trading Rs 2 crore a day or more, so 'no figure' is not evidence of a small company. It is kept
+    and counted in the scan log (review L31, owner's rule: nothing is dropped silently)."""
+    s = (sym or "").upper()
+    cap = load_market_caps().get(s)
+    if cap is None and isinstance(m, dict):
+        c = m.get("market_cap_cr")
+        if isinstance(c, (int, float)) and not isinstance(c, bool) and c > 0:
+            cap = float(c)
+    if cap is None:
+        _NO_CAP_FIGURE.add(s)
+    return cap
 
 
 def symbol_excluded(sym: str, meta: dict = None):
@@ -331,23 +463,76 @@ def symbol_excluded(sym: str, meta: dict = None):
     is_etf = bool(m.get("is_etf_nse")) or bool(m.get("is_etf")) or is_etf_symbol(sym)
     if EXCLUDE_ETFS and is_etf:
         return "etf"
-    mcap = m.get("market_cap_cr")
+    # Not on NSE's own equity list (EQUITY_L): an ETF / ETP the three signals above missed (that list carries no
+    # ETFs, so is_etf_nse can never be True) or a ticker that no longer exists (renamed away, suspended,
+    # delisted: its bars have stopped). Renamed symbols and held symbols are never dropped by this rule.
+    # Review-20 R03-3, re-validated in L31.
+    if EXCLUDE_ETFS:
+        _eq = _nse_eq_symbols()
+        if _eq and s not in _eq and s not in _listed_protected():
+            return "unlisted"
+    mcap = market_cap_cr(s, m)   # data/market_caps.json (symbols_meta.json carries no cap, so this never fired)
     if mcap is not None and mcap < MIN_MARKET_CAP_CR:
         return "mcap"
     vol = m.get("avg_volume")
     if vol is not None and vol < MIN_AVG_VOLUME:
         return "vol"
+    if MIN_AVG_TURNOVER_CR > 0:
+        _tv = avg_turnover_cr(sym, vol)
+        if _tv is not None and _tv < MIN_AVG_TURNOVER_CR:
+            return "turnover"
     return None
+
+
+# Size / liquidity FLOORS, as opposed to the hard "this is not a stock" filters. A stock under a floor makes no NEW
+# signal, but (owner's rule, 17 Dec 2026) a held stock never loses its card and an entry already frozen in the
+# ledger finishes its life: it stays scanned so its exit is still computed.
+FLOOR_REASONS = ("mcap", "vol", "turnover")
+_NO_NEW_SIGNALS = set()   # under a floor, scanned only so an open SQUEEZE / BLAST entry can finish (set by run())
+
+
+def held_symbols() -> set:
+    """Symbols held in the owner's and the family's accounts (names only: both files are public and carry no
+    quantities). Series suffixes are dropped, as run() does."""
+    held = set()
+    for path in ("data/zerodha_holdings.json", "data/family_holdings.json"):
+        try:
+            with open(path) as f:
+                held |= set((json.load(f).get("holdings") or {}).keys())
+        except Exception:
+            pass
+    return {re.sub(r"-(SM|ST|BE|BZ)$", "", str(h)).upper() for h in held}
 
 
 def purge_excluded_from_ledger(ledger: dict) -> int:
     """Remove ledger entries whose symbol is now excluded by the universe
-    filters (ETFs, and — when metadata exists — sub-threshold market cap /
-    volume). The universe filter only stops NEW signals; without this, ETFs and
-    micro-caps that entered the ledger before the filters existed would linger
-    on the dashboard forever. Runs every scan; safe and idempotent."""
+    filters. The universe filter only stops NEW signals; without this, ETFs
+    that entered the ledger before the filters existed would linger on the
+    dashboard forever. Runs every scan; safe and idempotent.
+
+    Never removed (owner's rules, 17 Dec 2026):
+      - a stock held in any account, whatever the reason;
+      - an open SQUEEZE or a BLAST exit whose stock fell under a size / liquidity
+        floor (FLOOR_REASONS): it is listed in `.finishing` so run() keeps
+        scanning it until its own exit rule removes it.
+    A WATCHLIST entry under a floor was never a signal and is removed."""
     meta = load_symbols_meta()
-    drop = [s for s in list(ledger.keys()) if symbol_excluded(s, meta)]
+    held = held_symbols()
+    drop, finishing = [], {}
+    for s in list(ledger.keys()):
+        why = symbol_excluded(s, meta)
+        if not why or str(s).upper() in held:
+            continue
+        e = ledger[s] if isinstance(ledger[s], dict) else {}
+        if why in FLOOR_REASONS and e.get("status") in ("SQUEEZE", "BLAST"):
+            finishing[s] = why
+            continue
+        drop.append(s)
+    purge_excluded_from_ledger.finishing = finishing
+    if finishing:
+        print(f"{len(finishing)} open ledger entry(ies) now under a universe floor stay until their own exit: "
+              f"{', '.join(f'{s} ({w})' for s, w in sorted(finishing.items())[:20])}"
+              f"{'…' if len(finishing) > 20 else ''}")
     for s in drop:
         del ledger[s]
     if drop:
@@ -1824,6 +2009,46 @@ def _audit_frozen_scale(sym: str, e: dict, cache: dict, repaired: list, flagged:
             repaired.append(f"{sym} [SQUEEZE]: GTT stop/target re-based on the frozen entry")
 
 
+# One-off repair approved by the owner on 17 Dec 2026 (reviews L14, L31). Seven squeezes opened on 10-15 Dec 2026
+# were frozen with the PREVIOUS session's close under their entry date (the stale-bar fault closed on 16 Dec).
+# Keyed by symbol AND entry date: a later entry on the same stock is never touched.
+_WRONG_DAY_ENTRIES = {
+    "GTPL": "2026-12-10", "ADVENTHTL": "2026-12-10",
+    "RADICO": "2026-12-11", "ASIANPAINT": "2026-12-11", "VTL": "2026-12-11",
+    "PARKHOTELS": "2026-12-15", "VINATIORGA": "2026-12-15",
+}
+
+
+def _repair_wrong_day_entry(sym: str, e: dict, repaired: list, flagged: list) -> bool:
+    """Give a listed entry the record of its OWN entry date: the close of that day's bar and the target, pivots
+    and target % that follow from that bar (the formulas of classify()). The entry date, the watchlist history
+    and every live field stay as they are; the GTT stop / target are re-based by step 4. Idempotent: an entry
+    whose price already is its date's close is left alone."""
+    d = _WRONG_DAY_ENTRIES.get(sym)
+    if not d or not isinstance(e, dict) or e.get("status") != "SQUEEZE" or e.get("entry_date") != d:
+        return False
+    bar = _indicators_as_of(sym, d)
+    if bar is None or str(pd.to_datetime(bar["date"]).date()) != d:
+        flagged.append(f"{sym} [SQUEEZE]: wrong-day entry not repaired, no bar for {d}")
+        return False
+    price = round(float(bar["close"]), 2)
+    old = e.get("entry_price")
+    if isinstance(old, (int, float)) and abs(old - price) < 0.005:
+        return False
+    atr14 = float(bar["atr14"]) if not pd.isna(bar.get("atr14")) else None
+    r1, r2, s1 = float(bar["r1"]), float(bar["r2"]), float(bar["s1"])
+    target = price + 3 * atr14 if (atr14 and atr14 > 0) else r1
+    pct = round((target - price) / price * 100, 2) if price else 0
+    e["entry_price"] = price
+    e["target_price"] = round(target, 2)
+    e["target_return_pct"] = pct
+    e["predicted_return"] = pct
+    e["pivot_r1"], e["pivot_r2"], e["pivot_s1"] = r1, r2, s1
+    e["gtt_target_pct"] = round(gtt_target_pct(price, atr14) * 100, 1)
+    repaired.append(f"{sym} [SQUEEZE]: entry_price {old} -> {price}, the {d} close (was the previous session's)")
+    return True
+
+
 def audit_and_backfill_ledger(ledger: dict) -> dict:
     """Repair FROZEN recommendation fields (entry_price, entry_date,
     target_price, stop) that were captured missing or wrong at entry.
@@ -1897,6 +2122,13 @@ def audit_and_backfill_ledger(ledger: dict) -> dict:
                             repaired.append(f"{sym} [SQUEEZE]: stop(S1) <- recomputed ({e['pivot_s1']})")
                     except Exception:
                         flagged.append(f"{sym} [SQUEEZE]: target/stop recompute failed")
+
+    # 3b) The seven wrong-day entries (one-off, see _WRONG_DAY_ENTRIES). Before step 4, which re-bases their GTT.
+    for sym in _WRONG_DAY_ENTRIES:
+        try:
+            _repair_wrong_day_entry(sym, ledger.get(sym), repaired, flagged)
+        except Exception:
+            flagged.append(f"{sym}: wrong-day entry repair failed")
 
     # 4) Frozen prices must be on the same (split/bonus-adjusted) scale as the bars, and the GTT plan must be
     #    the plan of the frozen entry (review L14).
@@ -2072,6 +2304,11 @@ def update_ledger(ledger: dict, all_candidates: list, scan_date: str, scan_indic
                     existing = None
             except Exception:
                 pass
+        if symbol in _NO_NEW_SIGNALS and not existing:
+            # Under a universe floor and scanned only so an open entry could finish its life. Its blast exit has
+            # run out its retention (or the entry is gone): remove it as step 2 would, and start nothing new.
+            ledger.pop(symbol, None)
+            continue
         cand_dict = asdict(cand)
         cand_dict["last_seen"] = scan_date
 
@@ -2603,6 +2840,14 @@ def run(backfill_days: int = 0, allow_weekend: bool = False):
     # filters existed — the filter blocks new signals but doesn't retroactively
     # remove old entries, so without this they'd linger on the dashboard.
     purge_excluded_from_ledger(ledger)
+    # Entries frozen before their stock fell under a floor are still scanned (price, exit-watch, the flip to a
+    # blast exit); update_ledger() starts nothing new for them.
+    _finishing = getattr(purge_excluded_from_ledger, "finishing", {})
+    _NO_NEW_SIGNALS.clear()
+    _NO_NEW_SIGNALS.update(_finishing)
+    _extra = sorted(set(_finishing) - set(universe))
+    if _extra:
+        universe = universe + _extra
 
     if backfill_days > 0:
         # Reconstruct the last N trading days sequentially, feeding each

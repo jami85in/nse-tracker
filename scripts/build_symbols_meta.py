@@ -215,6 +215,18 @@ def main():
         # Rolling average volume (EMA so a daily run converges to ~ROLL_DAYS avg)
         # + today's price, captured together at no extra API cost.
         today_vol, today_price = fetch_today_quotes(kite, symbols)
+        # Only a COMPLETED session may enter the rolling average, once per day (gate L37, 18 Dec 2026). Runs before
+        # the open fed 0 for every stock and runs during the session fed a part-day figure (8 of the last 11
+        # updates), which left the average about 30% under the real volume: the scan's share and turnover
+        # floors then cut stocks that trade above them. Prices are still taken on every run.
+        _ist = datetime.datetime.utcnow() + datetime.timedelta(hours=5, minutes=30)
+        _session = _ist.date().isoformat()
+        _done = (meta.get("_meta") or {}).get("volume_session")
+        if not (_ist.weekday() < 5 and (_ist.hour, _ist.minute) >= (15, 45) and _done != _session
+                and sum(1 for v in today_vol.values() if v > 0) >= 500):
+            print(f"  volume average NOT updated this run (needs a weekday run after 15:45 IST, once a day, "
+                  f"with traded volume; IST now {_ist:%a %H:%M}, last folded session {_done}).")
+            today_vol, _session = {}, _done
         alpha = 2.0 / (ROLL_DAYS + 1)
         updated = 0
         for s, v in today_vol.items():
@@ -234,6 +246,7 @@ def main():
     compute_market_cap(meta, today_price)
 
     meta["_meta"] = {"generated": datetime.datetime.now().isoformat(),
+                     "volume_session": (locals().get("_session") or (meta.get("_meta") or {}).get("volume_session")),
                      "roll_days": ROLL_DAYS,
                      "symbols_with_volume": sum(1 for k, v in meta.items()
                                                 if isinstance(v, dict) and v.get("avg_volume")),
