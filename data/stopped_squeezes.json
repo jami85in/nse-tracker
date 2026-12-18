@@ -1,0 +1,215 @@
+{
+ "updated": "2026-12-18 17:10 IST",
+ "note": "Squeezes that traded at or under their stop (entry less 7%, daily low). Each is a closed, losing signal.",
+ "stopped": [
+  {
+   "symbol": "INNOVISION",
+   "list": "countertrend",
+   "entry_date": "2026-08-03",
+   "entry_price": 285.75,
+   "stop": 265.75,
+   "stopped_date": "2026-08-19",
+   "stopped_price": 265.75,
+   "result_pct": -7.0,
+   "recorded": "2026-12-18"
+  },
+  {
+   "symbol": "NIVABUPA",
+   "list": "countertrend",
+   "entry_date": "2026-08-05",
+   "entry_price": 87.54,
+   "stop": 81.41,
+   "stopped_date": "2026-08-21",
+   "stopped_price": 80.08,
+   "result_pct": -8.52,
+   "recorded": "2026-12-18"
+  },
+  {
+   "symbol": "DBCORP",
+   "list": "countertrend",
+   "entry_date": "2026-08-11",
+   "entry_price": 211.86,
+   "stop": 197.03,
+   "stopped_date": "2026-09-01",
+   "stopped_price": 197.03,
+   "result_pct": -7.0,
+   "recorded": "2026-12-18"
+  },
+  {
+   "symbol": "HEIDELBERG",
+   "list": "countertrend",
+   "entry_date": "2026-09-08",
+   "entry_price": 159.72,
+   "stop": 148.54,
+   "stopped_date": "2026-09-11",
+   "stopped_price": 148.54,
+   "result_pct": -7.0,
+   "recorded": "2026-12-18"
+  },
+  {
+   "symbol": "TCI",
+   "list": "countertrend",
+   "entry_date": "2026-07-29",
+   "entry_price": 917.0,
+   "stop": 852.81,
+   "stopped_date": "2026-09-11",
+   "stopped_price": 852.81,
+   "result_pct": -7.0,
+   "recorded": "2026-12-18"
+  },
+  {
+   "symbol": "GSFC",
+   "list": "countertrend",
+   "entry_date": "2026-08-20",
+   "entry_price": 160.61,
+   "stop": 149.37,
+   "stopped_date": "2026-09-16",
+   "stopped_price": 149.37,
+   "result_pct": -7.0,
+   "recorded": "2026-12-18"
+  },
+  {
+   "symbol": "NMDC",
+   "list": "in_play",
+   "entry_date": "2026-08-21",
+   "entry_price": 84.61,
+   "stop": 78.69,
+   "stopped_date": "2026-09-28",
+   "stopped_price": 78.69,
+   "result_pct": -7.0,
+   "recorded": "2026-12-18"
+  },
+  {
+   "symbol": "SUNDRMFAST",
+   "list": "countertrend",
+   "entry_date": "2026-09-07",
+   "entry_price": 1200.5,
+   "stop": 1116.46,
+   "stopped_date": "2026-10-01",
+   "stopped_price": 1116.46,
+   "result_pct": -7.0,
+   "recorded": "2026-12-18"
+  },
+  {
+   "symbol": "JSWDULUX",
+   "list": "countertrend",
+   "entry_date": "2026-09-04",
+   "entry_price": 317.45,
+   "stop": 295.23,
+   "stopped_date": "2026-10-05",
+   "stopped_price": 295.23,
+   "result_pct": -7.0,
+   "recorded": "2026-12-18"
+  },
+  {
+   "symbol": "AXITA",
+   "list": "in_play",
+   "entry_date": "2026-09-17",
+   "entry_price": 7.99,
+   "stop": 7.43,
+   "stopped_date": "2026-10-06",
+   "stopped_price": 7.43,
+   "result_pct": -7.01,
+   "recorded": "2026-12-18"
+  },
+  {
+   "symbol": "IPCALAB",
+   "list": "in_play",
+   "entry_date": "2026-09-17",
+   "entry_price": 1970.3,
+   "stop": 1832.38,
+   "stopped_date": "2026-10-16",
+   "stopped_price": 1832.38,
+   "result_pct": -7.0,
+   "recorded": "2026-12-18"
+  },
+  {
+   "symbol": "SATIA",
+   "list": "countertrend",
+   "entry_date": "2026-10-05",
+   "entry_price": 68.51,
+   "stop": 63.71,
+   "stopped_date": "2026-10-21",
+   "stopped_price": 63.71,
+   "result_pct": -7.01,
+   "recorded": "2026-12-18"
+  },
+  {
+   "symbol": "BRIGHOTEL",
+   "list": "countertrend",
+   "entry_date": "2026-10-15",
+   "entry_price": 55.84,
+   "stop": 51.93,
+   "stopped_date": "2026-10-22",
+   "stopped_price": 51.93,
+   "result_pct": -7.0,
+   "recorded": "2026-12-18"
+  },
+  {
+   "symbol": "BAJAJHFL",
+   "list": "in_play",
+   "entry_date": "2026-10-05",
+   "entry_price": 82.79,
+   "stop": 76.99,
+   "stopped_date": "2026-10-26",
+   "stopped_price": 76.99,
+   "result_pct": -7.01,
+   "recorded": "2026-12-18"
+  },
+  {
+   "symbol": "LGBBROSLTD",
+   "list": "countertrend",
+   "entry_date": "2026-09-23",
+   "entry_price": 1734.5,
+   "stop": 1613.08,
+   "stopped_date": "2026-11-19",
+   "stopped_price": 1613.08,
+   "result_pct": -7.0,
+   "recorded": "2026-12-18"
+  },
+  {
+   "symbol": "SILGO",
+   "list": "countertrend",
+   "entry_date": "2026-11-25",
+   "entry_price": 70.7,
+   "stop": 65.75,
+   "stopped_date": "2026-12-03",
+   "stopped_price": 65.75,
+   "result_pct": -7.0,
+   "recorded": "2026-12-18"
+  },
+  {
+   "symbol": "GODREJAGRO",
+   "list": "countertrend",
+   "entry_date": "2026-12-08",
+   "entry_price": 583.25,
+   "stop": 542.42,
+   "stopped_date": "2026-12-09",
+   "stopped_price": 542.42,
+   "result_pct": -7.0,
+   "recorded": "2026-12-18"
+  },
+  {
+   "symbol": "PTL",
+   "list": "countertrend",
+   "entry_date": "2026-12-02",
+   "entry_price": 39.46,
+   "stop": 36.7,
+   "stopped_date": "2026-12-11",
+   "stopped_price": 36.7,
+   "result_pct": -6.99,
+   "recorded": "2026-12-18"
+  },
+  {
+   "symbol": "RADICO",
+   "list": "countertrend",
+   "entry_date": "2026-12-11",
+   "entry_price": 4650.4,
+   "stop": 4324.87,
+   "stopped_date": "2026-12-16",
+   "stopped_price": 4324.87,
+   "result_pct": -7.0,
+   "recorded": "2026-12-18"
+  }
+ ]
+}
