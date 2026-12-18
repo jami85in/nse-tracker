@@ -113,17 +113,23 @@ KNOWN_CA = {
     "ASTRAL": (("2021-03-18", 3 / 4),),       # 1:3 bonus
     "AXITA": (("2024-09-20", 3 / 4),),        # 1:3 bonus
     "BRIGADE": (("2026-06-17", 3 / 4),),      # 1:3 bonus
+    "CUPID": (("2024-04-04", 1 / 20),),       # 1:10 split + 1:1 bonus (no bar on the ex-date; opened 0.052 next day)
     "ECLERX": (("2022-09-21", 2 / 3),),       # 1:2 bonus
+    "GPTINFRA": (("2022-11-11", 1 / 2),),     # 1:1 bonus (opened 0.572 x the prior close)
     "HATSUN": (("2020-12-09", 3 / 4),),       # 1:3 bonus
     "KANSAINER": (("2023-07-04", 2 / 3),),    # 1:2 bonus
     "KARURVYSYA": (("2025-08-26", 5 / 6),),   # 1:5 bonus
+    "KPIGREEN": (("2024-02-15", 2 / 3),),     # 1:2 bonus (ex-day at the 5% upper circuit, 0.700)
     "MANINFRA": (("2021-11-17", 2 / 3),),     # 1:2 bonus
+    "MBAPL": (("2022-10-18", 1 / 2),),        # 1:1 bonus (no bar 18-Oct; 19-Oct at 0.551 after two 5% upper circuits)
     "MHRIL": (("2021-09-08", 2 / 3),),        # 1:2 bonus (opened 0.709 x the prior close)
     "MSUMI": (("2022-11-16", 5 / 7),),        # 2:5 bonus
+    "NAZARA": (("2022-06-24", 1 / 2),),       # 1:1 bonus (opened 0.553, closed 0.595 x the prior close)
     "PILANIINVS": (("2020-12-31", 5 / 7),),   # 2:5 bonus
     "PRECWIRE": (("2022-12-22", 2 / 3),),     # 1:2 bonus (record date = ex-date; opened 0.722)
     "SAKSOFT": (("2024-09-19", 4 / 5),),      # 1:4 bonus
-    "SBC": (("2024-01-19", 2 / 3),),          # 1:2 bonus
+    "SBC": (("2022-02-22", 1 / 20),           # 1:10 split + 1:1 bonus (circuit-locked at 0.053)
+            ("2024-01-19", 2 / 3)),           # 1:2 bonus
     "SBCL": (("2022-10-12", 2 / 3),),         # 1:2 bonus
     "SONATSOFTW": (("2022-09-08", 3 / 4),),   # 1:3 bonus
 }
