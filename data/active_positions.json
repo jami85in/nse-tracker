@@ -1228,7 +1228,7 @@
     "promoted_from_watchlist": true,
     "promoted_date": "2026-12-08",
     "confidence": "HIGH",
-    "reason": "Tightest BB at 2.94%, stoch_k 40 turning above stoch_d 34"
+    "reason": "Tightest BB at 2.94%, stoch_k 39 rising above stoch_d 34."
   },
   "RBA": {
     "symbol": "RBA",
@@ -1434,8 +1434,8 @@
     "status": "BLAST",
     "first_seen": "2026-12-02",
     "blast_triggered_date": "2026-12-02",
-    "confidence": "MEDIUM",
-    "reason": "Up 34.37% over 22 days since squeeze entry at 54.50"
+    "confidence": "HIGH",
+    "reason": "Up 34.37% over 22 days since squeeze entry, stoch_k 91 sustained."
   },
   "MBAPL": {
     "symbol": "MBAPL",
@@ -1766,7 +1766,7 @@
     "first_seen": "2026-12-03",
     "blast_triggered_date": "2026-12-03",
     "confidence": "HIGH",
-    "reason": "Up 57.52% over 15 days since squeeze entry at 389.05"
+    "reason": "Up 57.52% over 15 days since squeeze entry, stoch_k 95 strong."
   },
   "GTPL": {
     "symbol": "GTPL",
@@ -2227,7 +2227,7 @@
     "promoted_from_watchlist": true,
     "promoted_date": "2026-12-07",
     "confidence": "HIGH",
-    "reason": "BB squeezed to 4.29%, stoch_k 45 crossing above stoch_d 31"
+    "reason": "BB squeezed to 4.29%, stoch_k 45 crossing above stoch_d 31."
   },
   "MANGLMCEM": {
     "symbol": "MANGLMCEM",
@@ -2393,7 +2393,7 @@
     "status": "SQUEEZE",
     "first_seen": "2026-12-04",
     "confidence": "MEDIUM",
-    "reason": "BB mildly widened to 3.84%, stoch_k 16 still low with weak turn"
+    "reason": "BB width edged up to 3.84%; stoch_k 16 still low, early turn."
   },
   "BAJAJELEC": {
     "symbol": "BAJAJELEC",
@@ -2932,7 +2932,7 @@
     "status": "SQUEEZE",
     "first_seen": "2026-12-07",
     "confidence": "MEDIUM",
-    "reason": "BB width slightly widened to 3.78%, stoch_k barely above stoch_d 34"
+    "reason": "BB width slightly widened to 3.78%; stoch_k 34 barely above stoch_d."
   },
   "RETAIL": {
     "symbol": "RETAIL",
@@ -2973,7 +2973,7 @@
     "first_seen": "2026-12-07",
     "blast_triggered_date": "2026-12-07",
     "confidence": "HIGH",
-    "reason": "Up 40.89% over 17 days since squeeze entry at 27.05"
+    "reason": "Up 40.89% over 17 days since squeeze entry, stoch_k and stoch_d at 100."
   },
   "RUBFILA": {
     "symbol": "RUBFILA",
@@ -5287,7 +5287,7 @@
     "first_seen": "2026-12-10",
     "blast_triggered_date": "2026-12-10",
     "confidence": "HIGH",
-    "reason": "Up 39.94% over 34 days since squeeze entry at 676.30"
+    "reason": "Up 39.94% over 34 days since squeeze entry, stoch_k 95 holding strong."
   },
   "GPTINFRA": {
     "symbol": "GPTINFRA",
@@ -11044,7 +11044,7 @@
     "first_seen": "2026-12-15",
     "blast_triggered_date": "2026-12-15",
     "confidence": "HIGH",
-    "reason": "Up 45.78% over 24 days since squeeze entry at 26.21"
+    "reason": "Up 45.78% over 24 days since squeeze entry, stoch_k pinned at 100."
   },
   "NACLIND": {
     "symbol": "NACLIND",
@@ -12834,7 +12834,7 @@
     "promoted_from_watchlist": true,
     "promoted_date": "2026-12-16",
     "confidence": "HIGH",
-    "reason": "BB halved to 4.34%, stoch_k 47 rising sharply above stoch_d 35"
+    "reason": "BB halved to 4.34% from 8.82%, stoch_k 47 lifting above 35."
   },
   "RKFORGE": {
     "symbol": "RKFORGE",
@@ -13454,7 +13454,7 @@
     "first_seen": "2026-12-15",
     "blast_triggered_date": "2026-12-15",
     "confidence": "HIGH",
-    "reason": "Up 75.87% over 13 days since squeeze entry at 8.29"
+    "reason": "Up 75.87% over 13 days since squeeze entry, stoch_k pinned at 100."
   },
   "TTKHLTCARE": {
     "symbol": "TTKHLTCARE",
@@ -15407,7 +15407,7 @@
     "first_seen": "2026-12-16",
     "blast_triggered_date": "2026-12-16",
     "confidence": "HIGH",
-    "reason": "Up 43.03% over 27 days since squeeze entry at 320.15"
+    "reason": "Up 43.03% over 27 days since squeeze entry, stoch_k 80 sustained."
   },
   "BAJFINANCE": {
     "symbol": "BAJFINANCE",
@@ -15739,7 +15739,7 @@
     "status": "SQUEEZE",
     "first_seen": "2026-12-16",
     "confidence": "HIGH",
-    "reason": "BB compressed to 3.57%, stoch near zero signaling extreme oversold turn"
+    "reason": "BB compressed to 3.57% from 6.33%, stoch near zero turning up."
   },
   "GRANDOAK": {
     "symbol": "GRANDOAK",
@@ -15780,7 +15780,7 @@
     "first_seen": "2026-12-16",
     "blast_triggered_date": "2026-12-16",
     "confidence": "HIGH",
-    "reason": "Up 62.78% over 15 days since squeeze entry at 30.31"
+    "reason": "Up 62.78% over 15 days since squeeze entry, stoch_k pinned at 100."
   },
   "GRANULES": {
     "symbol": "GRANULES",
@@ -16320,8 +16320,8 @@
     "status": "BLAST",
     "first_seen": "2026-12-16",
     "blast_triggered_date": "2026-12-16",
-    "confidence": "HIGH",
-    "reason": "Up 47.66% over 3 days since squeeze entry at 53.15"
+    "confidence": "MEDIUM",
+    "reason": "Up 47.66% over 3 days since squeeze entry, very recent explosive move."
   },
   "MOTHERSON": {
     "symbol": "MOTHERSON",
@@ -18822,10 +18822,10 @@
   "AAREYDRUGS": {
     "symbol": "AAREYDRUGS",
     "price": 119.26,
-    "bb_width": 14.973530885789435,
-    "bb_width_5d_ago": 12.64549661796891,
+    "bb_width": 14.973530885790067,
+    "bb_width_5d_ago": 12.645496617969654,
     "stoch_k": 81.27977326013057,
-    "stoch_d": 78.67044227014604,
+    "stoch_d": 78.67044227014605,
     "ema10": 114.3816100501982,
     "ema30": 111.27583539496345,
     "pivot_r1": 119.56000000000003,
@@ -18851,8 +18851,8 @@
     "weak_crossover": false,
     "conviction_score": null,
     "conviction_note": null,
-    "stoch_k_chart": 39.24103374307638,
-    "stoch_d_chart": 38.16784639946143,
+    "stoch_k_chart": 39.24103374305723,
+    "stoch_d_chart": 38.167846399443185,
     "last_seen": "2026-12-17",
     "status": "BLAST",
     "first_seen": "2026-12-17",
@@ -18986,8 +18986,8 @@
   "CYBERTECH": {
     "symbol": "CYBERTECH",
     "price": 140.15,
-    "bb_width": 27.894549529613094,
-    "bb_width_5d_ago": 17.222954254527345,
+    "bb_width": 27.894549529612707,
+    "bb_width_5d_ago": 17.222954254526666,
     "stoch_k": 79.8263124956715,
     "stoch_d": 87.19872257357848,
     "ema10": 136.0305031622923,
@@ -19015,8 +19015,8 @@
     "weak_crossover": false,
     "conviction_score": null,
     "conviction_note": null,
-    "stoch_k_chart": 78.60038765334973,
-    "stoch_d_chart": 85.0267943053661,
+    "stoch_k_chart": 78.6003876533466,
+    "stoch_d_chart": 85.02679430536408,
     "last_seen": "2026-12-17",
     "status": "BLAST",
     "first_seen": "2026-12-17",
@@ -19194,10 +19194,10 @@
   "JAIBALAJI": {
     "symbol": "JAIBALAJI",
     "price": 70.38,
-    "bb_width": 20.811946828167287,
-    "bb_width_5d_ago": 14.29621395360903,
-    "stoch_k": 92.49452226859752,
-    "stoch_d": 83.76361171120298,
+    "bb_width": 20.811946828167294,
+    "bb_width_5d_ago": 14.29621395360902,
+    "stoch_k": 92.49452226859755,
+    "stoch_d": 83.76361171120297,
     "ema10": 62.59318683124428,
     "ema30": 62.81428994780895,
     "pivot_r1": 71.02666666666667,
@@ -19223,8 +19223,8 @@
     "weak_crossover": false,
     "conviction_score": null,
     "conviction_note": null,
-    "stoch_k_chart": 54.23516514594979,
-    "stoch_d_chart": 26.783667079361194,
+    "stoch_k_chart": 54.235165145948066,
+    "stoch_d_chart": 26.783667079360338,
     "last_seen": "2026-12-17",
     "status": "BLAST",
     "first_seen": "2026-12-17",
@@ -19235,8 +19235,8 @@
   "KHADIM": {
     "symbol": "KHADIM",
     "price": 129.36,
-    "bb_width": 21.41726818353654,
-    "bb_width_5d_ago": 12.573568070245178,
+    "bb_width": 21.41726818353784,
+    "bb_width_5d_ago": 12.573568070247449,
     "stoch_k": 92.27553575650462,
     "stoch_d": 95.67172298558074,
     "ema10": 125.46420673200532,
@@ -19264,8 +19264,8 @@
     "weak_crossover": false,
     "conviction_score": null,
     "conviction_note": null,
-    "stoch_k_chart": 61.15323649898399,
-    "stoch_d_chart": 67.89397781828421,
+    "stoch_k_chart": 61.153236498759036,
+    "stoch_d_chart": 67.8939778180334,
     "last_seen": "2026-12-17",
     "status": "BLAST",
     "first_seen": "2026-12-17",
@@ -19276,10 +19276,10 @@
   "LOKESHMACH": {
     "symbol": "LOKESHMACH",
     "price": 369.05,
-    "bb_width": 16.801672762528785,
-    "bb_width_5d_ago": 13.252915897004582,
-    "stoch_k": 88.42516578348227,
-    "stoch_d": 65.71216739726856,
+    "bb_width": 16.801672762529805,
+    "bb_width_5d_ago": 13.25291589700585,
+    "stoch_k": 88.42516578348226,
+    "stoch_d": 65.71216739726853,
     "ema10": 356.4891258103903,
     "ema30": 361.9231663338121,
     "pivot_r1": 379.21666666666675,
@@ -19305,8 +19305,8 @@
     "weak_crossover": false,
     "conviction_score": null,
     "conviction_note": null,
-    "stoch_k_chart": 22.492974106055698,
-    "stoch_d_chart": 16.003823720542687,
+    "stoch_k_chart": 22.492974106049576,
+    "stoch_d_chart": 16.003823720538364,
     "last_seen": "2026-12-17",
     "status": "BLAST",
     "first_seen": "2026-12-17",
@@ -19319,8 +19319,8 @@
     "price": 171.29,
     "bb_width": 48.96064459631903,
     "bb_width_5d_ago": 41.23146770708346,
-    "stoch_k": 81.89883185363352,
-    "stoch_d": 80.19427330415203,
+    "stoch_k": 81.89883185363351,
+    "stoch_d": 80.194273304152,
     "ema10": 156.661777375318,
     "ema30": 139.28069820823032,
     "pivot_r1": 170.88666666666666,
@@ -19346,8 +19346,8 @@
     "weak_crossover": false,
     "conviction_score": null,
     "conviction_note": null,
-    "stoch_k_chart": 94.67426190209294,
-    "stoch_d_chart": 88.98606654233579,
+    "stoch_k_chart": 94.67426190209189,
+    "stoch_d_chart": 88.9860665423343,
     "last_seen": "2026-12-17",
     "status": "BLAST",
     "first_seen": "2026-12-17",
@@ -19358,8 +19358,8 @@
   "MBLINFRA": {
     "symbol": "MBLINFRA",
     "price": 23.04,
-    "bb_width": 40.15491552385455,
-    "bb_width_5d_ago": 17.237309213038916,
+    "bb_width": 40.15491552385511,
+    "bb_width_5d_ago": 17.237309213040316,
     "stoch_k": 83.61297502281298,
     "stoch_d": 90.90699511517984,
     "ema10": 22.288258593177957,
@@ -19387,8 +19387,8 @@
     "weak_crossover": false,
     "conviction_score": null,
     "conviction_note": null,
-    "stoch_k_chart": 88.3107085013251,
-    "stoch_d_chart": 93.53067107700177,
+    "stoch_k_chart": 88.31070850133038,
+    "stoch_d_chart": 93.53067107700467,
     "last_seen": "2026-12-17",
     "status": "BLAST",
     "first_seen": "2026-12-17",
@@ -19400,7 +19400,7 @@
     "symbol": "MENONBE",
     "price": 402.6,
     "bb_width": 38.00264332800454,
-    "bb_width_5d_ago": 28.2971892485734,
+    "bb_width_5d_ago": 28.29718924857344,
     "stoch_k": 100.0,
     "stoch_d": 100.0,
     "ema10": 367.93105693557783,
@@ -19428,8 +19428,8 @@
     "weak_crossover": false,
     "conviction_score": null,
     "conviction_note": null,
-    "stoch_k_chart": 74.9406230253303,
-    "stoch_d_chart": 62.151568099186136,
+    "stoch_k_chart": 74.94062302528424,
+    "stoch_d_chart": 62.15156809914788,
     "last_seen": "2026-12-17",
     "status": "BLAST",
     "first_seen": "2026-12-17",
