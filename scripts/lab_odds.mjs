@@ -92,11 +92,14 @@ for (const { sym, tags, prep } of rows) {
           p10Net: r4(mc.p10Net), p90Net: r4(mc.p90Net), ambiguousShare: r4(mc.ambiguousShare), pool: mc.lookback },
     any: slimHist(hAny),
     rules,
-    verdict: E.verdict(mc, hMain).code,
-    verdict_rule: best ? best[0] : "any",
+    // no `verdict` field: the replay figure is published as a number only (owner's decision of 18 Dec 2026)
+    verdict_rule: best ? best[0] : "any",      // the rule whose past trades the page shows for this stock
   });
 }
-results.sort((a, b) => b.mc.meanNet - a.mc.meanNet || a.symbol.localeCompare(b.symbol));
+// Order: number of past trades on record (the ones the page shows for the stock), most first, then symbol.
+// Not by the replay average, which did not predict later results (review L24).
+const pastTrades = (s) => ((s.verdict_rule !== "any" && s.rules[s.verdict_rule]) || s.any || {}).trades || 0;
+results.sort((a, b) => pastTrades(b) - pastTrades(a) || a.symbol.localeCompare(b.symbol));
 
 function slimHist(h) {
   if (!h || h.error) return { error: h ? h.error : "none" };
@@ -135,5 +138,4 @@ if (prev && strip(prev) === strip(JSON.parse(JSON.stringify(out)))) {
 }
 writeFileSync(dest + ".tmp", JSON.stringify(out));
 renameSync(dest + ".tmp", dest);
-const v = {}; for (const s of results) v[s.verdict] = (v[s.verdict] || 0) + 1;
-console.log(`Trade Lab odds: ${results.length} scored, ${skipped.length} skipped, data to ${newest}. Verdicts: ${JSON.stringify(v)}`);
+console.log(`Trade Lab odds: ${results.length} scored, ${skipped.length} skipped, data to ${newest}.`);
