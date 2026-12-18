@@ -1,22 +1,7 @@
 {
-  "generated": "2026-12-18 17:10 IST",
-  "repaired_count": 14,
+  "generated": "2026-12-18 23:49 IST",
+  "repaired_count": 0,
   "flagged_count": 0,
-  "repaired": [
-    "GTPL [SQUEEZE]: entry_price 53.81 -> 53.06, the 2026-12-10 close (was the previous session's)",
-    "ADVENTHTL [SQUEEZE]: entry_price 116.84 -> 117.94, the 2026-12-10 close (was the previous session's)",
-    "RADICO [SQUEEZE]: entry_price 4680.0 -> 4650.4, the 2026-12-11 close (was the previous session's)",
-    "ASIANPAINT [SQUEEZE]: entry_price 2572.7 -> 2616.6, the 2026-12-11 close (was the previous session's)",
-    "VTL [SQUEEZE]: entry_price 537.4 -> 526.2, the 2026-12-11 close (was the previous session's)",
-    "PARKHOTELS [SQUEEZE]: entry_price 100.73 -> 99.94, the 2026-12-15 close (was the previous session's)",
-    "VINATIORGA [SQUEEZE]: entry_price 1149.5 -> 1075.4, the 2026-12-15 close (was the previous session's)",
-    "GTPL [SQUEEZE]: GTT stop/target re-based on the frozen entry",
-    "PARKHOTELS [SQUEEZE]: GTT stop/target re-based on the frozen entry",
-    "RADICO [SQUEEZE]: GTT stop/target re-based on the frozen entry",
-    "ADVENTHTL [SQUEEZE]: GTT stop/target re-based on the frozen entry",
-    "ASIANPAINT [SQUEEZE]: GTT stop/target re-based on the frozen entry",
-    "VTL [SQUEEZE]: GTT stop/target re-based on the frozen entry",
-    "VINATIORGA [SQUEEZE]: GTT stop/target re-based on the frozen entry"
-  ],
+  "repaired": [],
   "flagged": []
 }
