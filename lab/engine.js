@@ -291,20 +291,6 @@
 
   function shiftYear(d, n) { return String(+d.slice(0, 4) + n) + d.slice(4); }
 
-  /* ---------- one honest line ---------- */
-  function verdict(mc, hist) {
-    if (!mc || mc.error) return { code: "NONE", text: "Not enough data to judge." };
-    const e = mc.meanNet, h = hist && !hist.error && hist.trades >= 15 ? hist.avgNet : null;
-    const pct = (x) => (x * 100).toFixed(2) + "%";
-    if (h != null && Math.sign(e) !== Math.sign(h) && Math.abs(e) >= 0.0025 && Math.abs(h) >= 0.0025)
-      return { code: "MIXED", text: `Replays and the real record disagree (${pct(e)} vs ${pct(h)} a trade after costs). Treat as no edge.` };
-    if (e >= 0.005 && (h == null || h > 0))
-      return { code: "EDGE", text: `Leans your way: about ${pct(e)} a trade after costs in the replays.` };
-    if (e <= -0.0025 || (h != null && h <= -0.0025))
-      return { code: "AGAINST", text: `Leans against you: about ${pct(h != null && h < e ? h : e)} a trade after costs.` };
-    return { code: "COIN_FLIP", text: `Close to a coin flip: about ${pct(e)} a trade after costs.` };
-  }
-
   /* ---------- sizing ---------- */
   // plan: {entry, stop, target, exch}; acct: {capital, riskPct, maxPosPct}
   function size(plan, acct) {
@@ -352,10 +338,10 @@
       else add("PASS", "rr", `reward to risk after costs ${z.rr.toFixed(2)}`);
     }
     const mc = ctx.mc;
-    if (!mc || mc.error) add("CAUTION", "odds", "Time Machine not run for this plan");
-    else if (mc.meanNet <= -0.0025) add("BLOCK", "odds", `Time Machine average is ${(mc.meanNet * 100).toFixed(2)}% a trade after costs`);
-    else if (mc.meanNet < 0) add("CAUTION", "odds", `Time Machine average is ${(mc.meanNet * 100).toFixed(2)}% a trade after costs`);
-    else add("PASS", "odds", `Time Machine average ${(mc.meanNet * 100).toFixed(2)}% a trade after costs; target first ${(mc.pTarget * 100).toFixed(0)}%, stop first ${(mc.pStop * 100).toFixed(0)}%`);
+    // The replay average is stated as a fact with its sample size. It is never a pass, a caution or a block: it did
+    // not predict later results (review L24; owner's decision of 18 Dec 2026). INFO lines do not affect the result.
+    if (!mc || mc.error) add("INFO", "odds", "Time Machine not run for this plan");
+    else add("INFO", "odds", `Time Machine: ${Number(mc.replays).toLocaleString("en-IN")} replays built from ${mc.lookback} past sessions averaged ${(mc.meanNet * 100).toFixed(2)}% a trade after costs; target first ${(mc.pTarget * 100).toFixed(0)}%, stop first ${(mc.pStop * 100).toFixed(0)}%. A simulation, not a prediction.`);
     const h = ctx.hist;
     if (h && !h.error) {
       if (h.trades < 15) add("CAUTION", "history", `only ${h.trades} past trade(s) for this rule: too few to trust`);
@@ -379,5 +365,5 @@
     return { result, checks };
   }
 
-  return { CHARGES, legCharges, roundTrip, costFraction, rng, prepare, exitOnBar, simulate, RULES, firingToday, history, verdict, size, riskCheck, BREAK_LOW, BREAK_HIGH };
+  return { CHARGES, legCharges, roundTrip, costFraction, rng, prepare, exitOnBar, simulate, RULES, firingToday, history, size, riskCheck, BREAK_LOW, BREAK_HIGH };
 });
