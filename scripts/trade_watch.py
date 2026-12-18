@@ -78,7 +78,7 @@ class GitHub:
 # Actions minutes). Write at most once per HOLD_MIN: a newer trade waits for a later round. Nothing
 # is lost - every round asks Kite again and compares with the private file - and the after-close
 # capture rebuilds everything anyway. The day's first trade goes out at once (owner, 18 Dec 2026).
-HOLD_MIN = 25
+HOLD_MIN = 0    # owner, 18 Dec 2026 08:58: every trade synced again (a sync now costs ~1 billed minute); 25 = the hold
 
 
 def _held(cur, now_str):
