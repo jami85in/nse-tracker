@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-12 19:55 UTC",
+  "generated": "2026-12-19 10:13 UTC",
   "params": {
     "bb_threshold": 4.5,
     "target_pct": 3.0,
@@ -7,14 +7,14 @@
     "max_hold_days": 20
   },
   "overall": {
-    "trades": 7560,
-    "target_pct": 51.2,
-    "stop_pct": 28.0,
-    "timeout_pct": 20.8,
-    "expectancy_pct": -0.325,
-    "gross_pct": 0.117,
-    "buyhold_net_pct": -0.334,
-    "edge_vs_buyhold": 0.009
+    "trades": 7655,
+    "target_pct": 50.9,
+    "stop_pct": 27.9,
+    "timeout_pct": 21.3,
+    "expectancy_pct": -0.334,
+    "gross_pct": 0.109,
+    "buyhold_net_pct": -0.348,
+    "edge_vs_buyhold": 0.014
   },
   "by_year": {
     "2020": {
@@ -78,34 +78,34 @@
       "edge_vs_buyhold": 0.518
     },
     "2026": {
-      "trades": 1799,
-      "target_pct": 37.1,
-      "stop_pct": 34.7,
-      "timeout_pct": 28.1,
-      "expectancy_pct": -1.279,
-      "gross_pct": -0.818,
-      "buyhold_net_pct": -1.703,
-      "edge_vs_buyhold": 0.424
+      "trades": 1894,
+      "target_pct": 36.4,
+      "stop_pct": 33.9,
+      "timeout_pct": 29.6,
+      "expectancy_pct": -1.267,
+      "gross_pct": -0.804,
+      "buyhold_net_pct": -1.69,
+      "edge_vs_buyhold": 0.423
     }
   },
   "trend_aligned": {
-    "trades": 5936,
-    "target_pct": 50.0,
-    "stop_pct": 28.7,
-    "timeout_pct": 21.3,
-    "expectancy_pct": -0.399,
-    "gross_pct": 0.045,
-    "buyhold_net_pct": -0.346,
-    "edge_vs_buyhold": -0.053
+    "trades": 6017,
+    "target_pct": 49.6,
+    "stop_pct": 28.6,
+    "timeout_pct": 21.8,
+    "expectancy_pct": -0.408,
+    "gross_pct": 0.037,
+    "buyhold_net_pct": -0.36,
+    "edge_vs_buyhold": -0.048
   },
   "trend_conflict": {
-    "trades": 1624,
-    "target_pct": 55.6,
+    "trades": 1638,
+    "target_pct": 55.4,
     "stop_pct": 25.4,
-    "timeout_pct": 19.0,
-    "expectancy_pct": -0.056,
-    "gross_pct": 0.381,
-    "buyhold_net_pct": -0.289,
-    "edge_vs_buyhold": 0.233
+    "timeout_pct": 19.2,
+    "expectancy_pct": -0.064,
+    "gross_pct": 0.373,
+    "buyhold_net_pct": -0.304,
+    "edge_vs_buyhold": 0.24
   }
 }
