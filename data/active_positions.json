@@ -1111,7 +1111,7 @@
     "promoted_from_watchlist": true,
     "promoted_date": "2026-12-10",
     "confidence": "MEDIUM",
-    "reason": "BB width slightly wider than 5d ago; stoch_k 34 turning above stoch_d 20."
+    "reason": "BB width slightly wider than 5d ago; stoch_k 34 turning above stoch_d 19."
   },
   "NAGREEKEXP": {
     "symbol": "NAGREEKEXP",
@@ -1779,7 +1779,7 @@
     "promoted_from_watchlist": true,
     "promoted_date": "2026-12-07",
     "confidence": "HIGH",
-    "reason": "BB squeezed from 4.54% to 3.87%; stoch_k 35 leading stoch_d 35 upward."
+    "reason": "BB squeezed from 4.54% to 3.87%; stoch_k 35 crossing above stoch_d 34."
   },
   "PARKHOTELS": {
     "symbol": "PARKHOTELS",
@@ -1904,7 +1904,7 @@
     "status": "SQUEEZE",
     "first_seen": "2026-12-04",
     "confidence": "MEDIUM",
-    "reason": "BB width marginally wider than 5d ago; stoch_k 48 leading stoch_d 25 cleanly."
+    "reason": "BB width marginally wider than 5d ago; stoch_k 47 leading stoch_d 25."
   },
   "BAJAJELEC": {
     "symbol": "BAJAJELEC",
@@ -2154,7 +2154,7 @@
     "status": "SQUEEZE",
     "first_seen": "2026-12-07",
     "confidence": "MEDIUM",
-    "reason": "BB width widened from 3.55% to 4.47%; stoch_k 49 ahead of stoch_d 36."
+    "reason": "BB width widened from 3.55% to 4.47%; stoch_k 49 above stoch_d 35."
   },
   "ERIS": {
     "symbol": "ERIS",
@@ -3857,7 +3857,7 @@
     "status": "BLAST",
     "first_seen": "2026-12-10",
     "blast_triggered_date": "2026-12-10",
-    "confidence": "MEDIUM",
+    "confidence": "HIGH",
     "reason": "Up 38.07% over 35 days since squeeze entry at 676.30."
   },
   "GPTINFRA": {
@@ -12338,7 +12338,7 @@
     "status": "SQUEEZE",
     "first_seen": "2026-12-16",
     "confidence": "HIGH",
-    "reason": "BB sharply squeezed from 5.29% to 3.64%; stoch_k 15 turning above stoch_d 6."
+    "reason": "BB squeezed sharply from 5.29% to 3.64%; stoch_k 15 turning above stoch_d 6."
   },
   "GRANDOAK": {
     "symbol": "GRANDOAK",
@@ -16104,7 +16104,7 @@
     "status": "SQUEEZE",
     "first_seen": "2026-12-18",
     "confidence": "HIGH",
-    "reason": "BB tightened from 4.60% to 4.16%; stoch_k 28 crossing above stoch_d 26."
+    "reason": "BB narrowed from 4.60% to 4.16%; stoch_k 28 crossing above stoch_d 26."
   },
   "ALKEM": {
     "symbol": "ALKEM",
@@ -16683,7 +16683,7 @@
     "status": "SQUEEZE",
     "first_seen": "2026-12-18",
     "confidence": "HIGH",
-    "reason": "BB tightened from 4.67% to 4.25%; stoch_k 45 pulling well above stoch_d 32."
+    "reason": "BB tightened from 4.67% to 4.25%; stoch_k 45 pulling ahead of stoch_d 32."
   },
   "KRN": {
     "symbol": "KRN",
