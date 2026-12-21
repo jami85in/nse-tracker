@@ -362,7 +362,7 @@ const RAW_BASE    = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_R
 // instead of requiring a manual file diff to find out. This exists because
 // PWA/service-worker caching has repeatedly made "is this actually deployed
 // yet" the hardest part of diagnosing issues in this app.
-const BUILD_VERSION = "2026-12-18.3";
+const BUILD_VERSION = "2026-12-21.1";
 
 // NSE trading calendar — keep in step with scripts/market_session.py.
 // Special sessions on a weekend (Diwali Muhurat) and weekday holidays.
@@ -5318,6 +5318,138 @@ function BookedCard({ rows }) {
   );
 }
 
+// ── Month by month against a 7% FD and Nifty 50 (owner, 21 Dec 2026: "month-wise return and comparable returns from
+// FD and Nifty for the same amount … from April 2026 … for all the accounts and consolidated … how much we have covered
+// from FD returns perspective as well as from the Nifty returns perspective this year or by periods"). Display only:
+// the ledger's returns.by_month gives, per calendar month, your gain (Modified Dietz on month-end NSE closes, like the
+// year rows: buys, sales, buybacks and dividends on their own days, after charges), the capital it is measured on, and
+// what the same invested rupees would have made in a 7% FD and in Nifty 50 (with its dividends) for the same days.
+// A period's rupees add up; its % chains the monthly % (time-weighted), so adding money mid-period doesn't skew it.
+// Old ledgers without by_month show nothing.
+const MO_LABEL = m => { const x = /^(\d{4})-(\d{2})$/.exec(String(m || "")); return x ? `${CY_MONTHS[+x[2] - 1]} ${x[1]}` : String(m || "—"); };
+const chainPct = L => { if (!L.length || L.some(v => typeof v !== "number")) return null; return (L.reduce((a, v) => a * (1 + v / 100), 1) - 1) * 100; };
+const sumOf = (L, k) => { const v = L.map(x => x[k]); return v.length && v.every(n => typeof n === "number") ? v.reduce((a, n) => a + n, 0) : null; };
+// beat both → green, beat one → amber, beat neither → red; a missing figure → no colour (never guessed)
+function moTone(you, fd, nifty) {
+  if (typeof you !== "number" || typeof fd !== "number" || typeof nifty !== "number") return null;
+  if (you === 0 && fd === 0 && nifty === 0) return null;          // nothing invested that month: no verdict
+  const n = (you > fd) + (you > nifty);
+  return n === 2 ? T.green : n === 1 ? T.warn : T.red;
+}
+const moToneTxt = (you, fd, nifty) => {
+  if (typeof you !== "number" || typeof fd !== "number" || typeof nifty !== "number") return "";
+  const f = you > fd, n = you > nifty;
+  return f && n ? "▲ beat FD and Nifty" : f ? "▲ beat FD · ▼ behind Nifty" : n ? "▲ beat Nifty · ▼ behind FD" : "▼ behind FD and Nifty";
+};
+function MonthTrail({ rows }) {
+  // running total of the three gains, month by month: one line each (you solid, FD dashed, Nifty dotted)
+  if (rows.length < 2) return null;
+  const run = k => rows.reduce((a, x) => (a.push((a.length ? a[a.length - 1] : 0) + (x[k] || 0)), a), []);
+  const S = [["gain", T.accent, ""], ["fd_gain", T.warn, "5 4"], ["nifty_gain", "#8B9CFF", "2 3"]].map(([k, c, d]) => ({ k, c, d, v: run(k) }));
+  const all = S.flatMap(s => s.v).concat([0]), lo = Math.min(...all), hi = Math.max(...all), W = 320, H = 96, P = 6;
+  const x = i => P + (i * (W - 2 * P)) / (rows.length - 1), y = v => (hi === lo ? H / 2 : P + ((hi - v) * (H - 2 * P)) / (hi - lo));
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} width="100%" height={H} role="img" aria-label="Running total: you, FD and Nifty" style={{ display: "block", marginTop: 8 }}>
+      <line x1={P} x2={W - P} y1={y(0)} y2={y(0)} stroke={T.border} strokeWidth="1" />
+      {S.map(s => <polyline key={s.k} fill="none" stroke={s.c} strokeWidth={s.k === "gain" ? 2.5 : 1.6} strokeDasharray={s.d} points={s.v.map((v, i) => `${x(i)},${y(v)}`).join(" ")} />)}
+      {S.map(s => <circle key={s.k + "e"} cx={x(rows.length - 1)} cy={y(s.v[s.v.length - 1])} r="3" fill={s.c} />)}
+    </svg>
+  );
+}
+function MonthlyCard({ r }) {
+  const all = (r && Array.isArray(r.by_month) ? r.by_month : []).filter(x => x && typeof x.month === "string");
+  const [mode, setMode] = useState("fy");
+  const [from, setFrom] = useState(null), [to, setTo] = useState(null);
+  const [open, setOpen] = useState(false);
+  if (!all.length) return null;
+  const months = all.map(x => x.month), last = months[months.length - 1];
+  const fyStart = (() => { const [y, m] = last.split("-").map(Number); return `${m >= 4 ? y : y - 1}-04`; })();
+  const sel = mode === "fy" ? all.filter(x => x.month >= fyStart)
+    : mode === "3m" ? all.slice(-3)
+    : mode === "1m" ? all.slice(-1)
+    : mode === "all" ? all
+    : all.filter(x => x.month >= (from || months[0]) && x.month <= (to || last));
+  const you = sumOf(sel, "gain"), fd = sumOf(sel, "fd_gain"), nf = sumOf(sel, "nifty_gain");
+  const pk = k => sel.map(x => (x.capital > 1 ? x[k] : 0));       // a month with nothing invested chains as 0%
+  const yP = chainPct(pk("return_pct")), fP = chainPct(pk("fd_pct")), nP = chainPct(pk("nifty_pct"));
+  const live = sel.filter(x => x.capital > 1);                     // idle months are not counted as won or lost
+  const beatFd = live.filter(x => typeof x.gain === "number" && typeof x.fd_gain === "number" && x.gain > x.fd_gain).length;
+  const beatNf = live.filter(x => typeof x.gain === "number" && typeof x.nifty_gain === "number" && x.gain > x.nifty_gain).length;
+  const tone = moTone(you, fd, nf);
+  const chip = (k, label) => (
+    <button key={k} type="button" onClick={() => setMode(k)} aria-pressed={mode === k}
+      style={{ background: mode === k ? T.accent : "transparent", color: mode === k ? "#000" : T.text, border: `1px solid ${mode === k ? T.accent : T.border}`, borderRadius: 14, padding: "5px 10px", fontSize: 11, fontWeight: 700, cursor: "pointer", minHeight: 30 }}>{label}</button>
+  );
+  const vsLine = (label, them, col) => {
+    if (typeof you !== "number" || typeof them !== "number") return null;
+    const d = you - them, ahead = d >= 0;
+    const times = them > 0 && you > 0 ? ` · ${(you / them).toFixed(1)}× ${label === "FD" ? "the FD interest" : "Nifty's gain"}` : "";
+    return (
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 12, padding: "5px 0", borderTop: `1px solid ${T.border}` }}>
+        <span style={{ color: T.muted }}>vs {label} <span style={{ color: col }}>{sgnRs(them)}</span></span>
+        <span style={{ fontWeight: 800, color: ahead ? T.green : "#F87171", textAlign: "right" }}>{ahead ? "▲ ahead" : "▼ behind"} by {rsW(d)}<span style={{ color: T.muted, fontWeight: 400 }}>{times}</span></span>
+      </div>
+    );
+  };
+  const opts = months.map(m => <option key={m} value={m}>{MO_LABEL(m)}</option>);
+  const shown = [...sel].reverse(), firstRows = open ? shown : shown.slice(0, 12);
+  return (
+    <div data-monthly={sel.length} style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 12, padding: 16, marginBottom: 12 }}>
+      <div style={{ color: T.muted, fontSize: 11, letterSpacing: 1 }}>📅 MONTH BY MONTH · YOU vs 7% FD vs NIFTY 50</div>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
+        {chip("fy", `This FY (from ${MO_LABEL(fyStart)})`)}{chip("3m", "Last 3 months")}{chip("1m", MO_LABEL(last))}{chip("all", "All")}{chip("pick", "Pick months")}
+      </div>
+      {mode === "pick" && (
+        <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 8, fontSize: 12, color: T.muted }}>
+          <select value={from || months[0]} onChange={e => setFrom(e.target.value)} style={{ background: T.bg, color: T.text, border: `1px solid ${T.border}`, borderRadius: 8, padding: "6px 8px" }}>{opts}</select>
+          to
+          <select value={to || last} onChange={e => setTo(e.target.value)} style={{ background: T.bg, color: T.text, border: `1px solid ${T.border}`, borderRadius: 8, padding: "6px 8px" }}>{opts}</select>
+        </div>
+      )}
+      {!sel.length ? <div style={{ color: T.muted, fontSize: 12, marginTop: 10 }}>No months in that range.</div> : <>
+        <div data-monthly-total={tone === T.green ? "both" : tone === T.warn ? "one" : tone === T.red ? "none" : "na"}
+          style={{ marginTop: 10, background: tone ? tone + "12" : "transparent", border: `1px solid ${tone ? tone + "44" : T.border}`, borderRadius: 10, padding: 10 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
+            <span style={{ color: T.muted, fontSize: 11 }}>{MO_LABEL(sel[0].month)}{sel.length > 1 ? ` – ${MO_LABEL(sel[sel.length - 1].month)}` : ""}{sel[sel.length - 1].complete === false ? " (so far)" : ""}</span>
+            <span style={{ fontWeight: 800, fontSize: 18, color: typeof you === "number" ? (you >= 0 ? T.green : T.red) : T.muted }}>{sgnRs(you)} <span style={{ fontSize: 12 }}>{pcTxt(yP)}</span></span>
+          </div>
+          {vsLine("FD", fd, T.warn)}
+          {vsLine("Nifty 50", nf, "#8B9CFF")}
+          <div style={{ color: T.muted, fontSize: 10, marginTop: 4 }}>
+            Beat the FD in {beatFd} of {live.length} month{live.length === 1 ? "" : "s"} · beat Nifty in {beatNf} of {live.length} · FD {pcTxt(fP)} · Nifty {pcTxt(nP)}
+          </div>
+          <MonthTrail rows={sel} />
+          {sel.length > 1 && <div style={{ display: "flex", gap: 12, fontSize: 10, color: T.muted }}>
+            <span><b style={{ color: T.accent }}>━</b> you</span><span><b style={{ color: T.warn }}>╍</b> FD</span><span><b style={{ color: "#8B9CFF" }}>┈</b> Nifty</span><span>running total, ₹</span>
+          </div>}
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1.15fr 1fr 1fr", gap: 6, color: T.muted, fontSize: 9, letterSpacing: 0.5, padding: "10px 0 2px" }}>
+          <span>MONTH</span><span style={{ textAlign: "right" }}>YOU</span><span style={{ textAlign: "right" }}>FD 7%</span><span style={{ textAlign: "right" }}>NIFTY 50</span>
+        </div>
+        {firstRows.map(x => { const c = moTone(x.gain, x.fd_gain, x.nifty_gain); return (
+          <div key={x.month} data-month={x.month} data-tone={c === T.green ? "both" : c === T.warn ? "one" : c === T.red ? "none" : "na"}
+            style={{ display: "grid", gridTemplateColumns: "1fr 1.15fr 1fr 1fr", gap: 6, fontSize: 12, padding: "6px 0 6px 6px", borderTop: `1px solid ${T.border}`, borderLeft: c ? `3px solid ${c}` : "3px solid transparent", alignItems: "baseline", background: c ? `linear-gradient(270deg, ${c}14, transparent 60%)` : "transparent" }}>
+            <span style={{ color: T.text }}>{MO_LABEL(x.month)}
+              <span style={{ color: T.muted, fontSize: 9, display: "block" }}>{x.complete === false ? "so far" : x.capital ? `on ${lakhs(x.capital)}` : ""}</span>
+            </span>
+            <span style={{ textAlign: "right", fontWeight: 800, color: typeof x.gain === "number" ? (x.gain >= 0 ? T.green : T.red) : T.muted }}>{sgnRs(x.gain)}
+              <span style={{ fontSize: 9, display: "block", fontWeight: 700 }}>{pcTxt(x.return_pct)}</span>
+            </span>
+            <span style={{ textAlign: "right", color: T.text }}>{sgnRs(x.fd_gain)}<span style={{ color: T.muted, fontSize: 9, display: "block" }}>{pcTxt(x.fd_pct)}</span></span>
+            <span style={{ textAlign: "right", color: typeof x.nifty_gain === "number" ? (x.nifty_gain >= 0 ? T.text : "#F87171") : T.muted }}>{sgnRs(x.nifty_gain)}<span style={{ color: T.muted, fontSize: 9, display: "block" }}>{pcTxt(x.nifty_pct)}</span></span>
+            {c && <span style={{ gridColumn: "1 / -1", color: c === T.red ? "#F87171" : c, fontSize: 9, fontWeight: 700 }}>{moToneTxt(x.gain, x.fd_gain, x.nifty_gain)}</span>}
+          </div>
+        ); })}
+        {shown.length > 12 && <button type="button" onClick={() => setOpen(v => !v)} aria-expanded={open} style={{ background: "transparent", border: 0, color: T.accent, fontSize: 11, fontWeight: 700, padding: "8px 0", cursor: "pointer", minHeight: 32 }}>{open ? "▲ Show fewer" : `▼ Show all ${shown.length} months`}</button>}
+        <div style={{ color: T.muted, fontSize: 10, marginTop: 8, lineHeight: 1.5 }}>
+          Your gain for a month: sales booked that month, the change in your holdings' value from one month-end NSE close to the next, and dividends, after charges. Its % is on the money you had in stocks that month (Modified Dietz, like the year rows above).
+          FD and Nifty: the same rupees you had invested, for the same days only (from each buy to its sale), earning 7% a year, or in Nifty 50 with its dividends{typeof r.nifty_dividend_yield === "number" ? ` (${(r.nifty_dividend_yield * 100).toFixed(1)}% a year)` : ""}. A period's rupees add up; its % compounds the months.
+          {sel.some(x => (x.approx_prices || []).length) ? " Some month-ends had no NSE price for a stock; its last trade price was used." : ""}
+        </div>
+      </>}
+    </div>
+  );
+}
 function ReturnsCard({ r }) {
   const [open, setOpen] = useState(false);
   if (!r || !r.since_first_trade) return null;
@@ -5675,6 +5807,7 @@ function LedgerPanel({ livePrices }) {
           </div>
           <BookedCard rows={data.booked_by_fy} />
           <ReturnsCard r={data.returns} />
+          <MonthlyCard r={data.returns} />
           <TaxCard data={data} H={H} fy={fy} />
 
           {(data.warnings || []).length > 0 && (
