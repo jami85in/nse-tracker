@@ -52,6 +52,9 @@ HOLIDAYS = {
     "2026-11-10": "Diwali Balipratipada",
     "2026-11-24": "Guru Nanak Jayanti",
     "2026-12-25": "Christmas",
+    # 2027: NSE's circular is not out yet (checked 21 Dec 2026). Republic Day is fixed; the rest of the year is
+    # added from the circular when it is published (owner asked to have the list in before 1 January).
+    "2027-01-26": "Republic Day",
 }
 # A day in both lists is a special session (e.g. a weekday Diwali holiday with Muhurat trading, as NSE's
 # holiday list shows it): the exchange trades and publishes a bar, so it counts as a session for the dip

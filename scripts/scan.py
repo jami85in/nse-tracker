@@ -588,6 +588,7 @@ NSE_HOLIDAYS_2026_FALLBACK = {
     "2026-11-10": "Diwali-Balipratipada",
     "2026-11-24": "Prakash Gurpurb Sri Guru Nanak Dev",
     "2026-12-25": "Christmas",
+    "2027-01-26": "Republic Day",   # the rest of 2027 from NSE's circular when it is out (not published by 21 Dec 2026)
 }
 
 # Special sessions that run on an otherwise-non-trading day (the reverse
