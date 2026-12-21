@@ -135,7 +135,7 @@ const CLAUDE_URL = "https://claude.ai/projects";   // the project list: no proje
 const IST = 19800000, H = 3600e3, MIN = 60e3;
 // NSE calendar: keep in step with scripts/market_session.py (the watchdog alerts when future dates differ)
 // TODO(2027 CALENDAR INPUT NEEDED): NSE's 2027 trading holidays are NOT here yet; add them with market_session.py.
-const HOLIDAYS = new Set(["2026-11-10", "2026-11-24", "2026-12-25"]);
+const HOLIDAYS = new Set(["2026-11-10", "2026-11-24", "2026-12-25", "2027-01-26"]);
 const SPECIAL = { "2026-11-08": [14 * 60 + 20, 15 * 60 + 30] };   // date: [open, close] minutes IST
 
 const pad = n => String(n).padStart(2, "0");
