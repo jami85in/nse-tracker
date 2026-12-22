@@ -362,7 +362,7 @@ const RAW_BASE    = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_R
 // instead of requiring a manual file diff to find out. This exists because
 // PWA/service-worker caching has repeatedly made "is this actually deployed
 // yet" the hardest part of diagnosing issues in this app.
-const BUILD_VERSION = "2026-12-22.2";
+const BUILD_VERSION = "2026-12-22.3";
 
 // NSE trading calendar — keep in step with scripts/market_session.py.
 // Special sessions on a weekend (Diwali Muhurat) and weekday holidays.
@@ -5347,6 +5347,27 @@ function BookedCard({ rows }) {
   const fyNow = currentFY();
   const tot = rows.reduce((a, x) => a + (x.booked || 0), 0);
   const cur = rows.find(x => x.fy === fyNow);
+  // Against a 7% FD and Nifty 50 (owner, 22 Dec 2026: "include booked profits and comparison"): the ledger's fd_gain /
+  // nifty_gain on each year row - the money behind that year's sales, from each buy to its sale. A year with no
+  // figure shows a dash and no colour, and the all-years line shows only when every year with sales has one.
+  const hasCmp = rows.some(x => "fd_gain" in x);
+  const cmpRow = (x, label) => {
+    if (!x || !hasCmp || !(x.sales > 0)) return null;
+    const c = moTone(x.booked, x.fd_gain, x.nifty_gain);
+    const one = (name, v, col) => (typeof v !== "number"
+      ? <span style={{ color: T.muted }}>{name} —</span>
+      : <span style={{ whiteSpace: "nowrap" }}><span style={{ color: T.muted }}>{name}</span> <span style={{ color: col }}>{sgnRs(v)}</span> {Math.round(x.booked - v) === 0 ? <b style={{ color: T.muted }}>level</b> : <b style={{ color: x.booked > v ? T.green : "#F87171" }}>{x.booked > v ? "▲ ahead" : "▼ behind"} by {rsW(x.booked - v)}</b>}</span>);
+    return (
+      <div data-booked-cmp={x.fy || "all"} data-tone={c === T.green ? "both" : c === T.warn ? "one" : c === T.red ? "none" : "na"}
+        style={{ gridColumn: "1 / -1", display: "flex", flexWrap: "wrap", gap: "2px 12px", fontSize: 10.5, lineHeight: 1.5, padding: "4px 0 2px 6px", borderLeft: `3px solid ${c || T.border}` }}>
+        {label ? <span style={{ color: T.muted, width: "100%" }}>{label}</span> : null}
+        {one("FD 7%", x.fd_gain, T.warn)}{one("Nifty 50", x.nifty_gain, "#8B9CFF")}
+      </div>
+    );
+  };
+  const sold = rows.filter(x => x.sales > 0);
+  const sumCmp = k => (sold.length && sold.every(x => typeof x[k] === "number") ? sold.reduce((a, x) => a + x[k], 0) : null);
+  const allYears = hasCmp && sold.length > 1 ? { fy: "", sales: sold.reduce((a, x) => a + x.sales, 0), booked: tot, fd_gain: sumCmp("fd_gain"), nifty_gain: sumCmp("nifty_gain") } : null;
   return (
     <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 12, padding: 16, marginBottom: 12 }}>
       <div style={{ color: T.muted, fontSize: 11, letterSpacing: 1 }}>💰 PROFIT BOOKED, YEAR BY YEAR</div>
@@ -5359,6 +5380,12 @@ function BookedCard({ rows }) {
           return <Stat label="Booked since the first trade" value={sgnRs(tot)} color={tot >= 0 ? T.green : T.red}
             sub={`${rows.length} year${rows.length > 1 ? "s" : ""}${gaps ? ` · ${gaps} with a tradebook missing` : ""}`} />; })()}
       </div>
+      {hasCmp && (cur && cur.sales > 0 || allYears) && (
+        <div data-booked-cmp-top style={{ display: "grid", gap: 6, marginTop: 10 }}>
+          {cmpRow(cur, `${fyNow} so far, against the same money in`)}
+          {allYears && cmpRow(allYears, "All years, against the same money in")}
+        </div>
+      )}
       <div style={{ display: "grid", gridTemplateColumns: "1.1fr 1.2fr 0.8fr 1fr", gap: 6, color: T.muted, fontSize: 9, letterSpacing: 0.5, padding: "12px 0 2px" }}>
         <span>YEAR</span><span style={{ textAlign: "right" }}>BOOKED</span><span style={{ textAlign: "right" }}>SALES ON COST</span><span style={{ textAlign: "right" }}>SOLD FOR</span>
       </div>
@@ -5379,11 +5406,13 @@ function BookedCard({ rows }) {
           <span style={{ textAlign: "right", color: T.text }}>{x.proceeds > 0 ? rs(x.proceeds) : "—"}
             {x.sales > 0 && <span style={{ color: T.muted, fontSize: 9, display: "block" }}>{x.winners} up · {x.losers} down</span>}
           </span>
+          {cmpRow(x)}
         </div>
       ))}
       <div style={{ color: T.muted, fontSize: 10, marginTop: 8, lineHeight: 1.5 }}>
         Only what was actually sold, after all charges, plus dividends received (before TDS) — a year changes only when you sell or a dividend comes in. ⚠ marks a year with no tradebook: sales that year aren't counted until it's uploaded.
         A sale while you keep the stock counts against the shares you bought last (the same figure as the profit-booked strip and the Portfolio tab); "sales on cost" is that sales profit on what those shares cost. "Tax (FIFO) sales" is the same sales counted oldest shares first, as for tax. Shares still held don't count here — their paper gain or loss is in the holdings and in the market-value view below.
+        {hasCmp ? " FD 7% and Nifty 50: the money behind each sale, from the day it was bought to the day it was sold, at 7% a year or in Nifty 50 with its dividends, all counted in the year of the sale (so shares held for several years bring all those years of interest into the year they are sold). Dividends are in your figure only. A dash means a sale that year has no figure: the ledger's Nifty history does not go back that far." : ""}
       </div>
     </div>
   );
