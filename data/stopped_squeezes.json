@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-18 17:10 IST",
+ "updated": "2026-12-22 17:09 IST",
  "note": "Squeezes that traded at or under their stop (entry less 7%, daily low). Each is a closed, losing signal.",
  "stopped": [
   {
@@ -210,6 +210,50 @@
    "stopped_price": 4324.87,
    "result_pct": -7.0,
    "recorded": "2026-12-18"
+  },
+  {
+   "symbol": "ATLASCYCLE",
+   "list": "countertrend",
+   "entry_date": "2026-12-02",
+   "entry_price": 89.07,
+   "stop": 82.84,
+   "stopped_date": "2026-12-22",
+   "stopped_price": 82.84,
+   "result_pct": -6.99,
+   "recorded": "2026-12-22"
+  },
+  {
+   "symbol": "BAJAJELEC",
+   "list": "countertrend",
+   "entry_date": "2026-12-07",
+   "entry_price": 279.85,
+   "stop": 260.26,
+   "stopped_date": "2026-12-22",
+   "stopped_price": 260.26,
+   "result_pct": -7.0,
+   "recorded": "2026-12-22"
+  },
+  {
+   "symbol": "GPTINFRA",
+   "list": "countertrend",
+   "entry_date": "2026-12-16",
+   "entry_price": 113.84,
+   "stop": 105.87,
+   "stopped_date": "2026-12-22",
+   "stopped_price": 105.87,
+   "result_pct": -7.0,
+   "recorded": "2026-12-22"
+  },
+  {
+   "symbol": "SHIVAUM",
+   "list": "countertrend",
+   "entry_date": "2026-12-04",
+   "entry_price": 550.95,
+   "stop": 512.38,
+   "stopped_date": "2026-12-22",
+   "stopped_price": 512.38,
+   "result_pct": -7.0,
+   "recorded": "2026-12-22"
   }
  ]
 }
