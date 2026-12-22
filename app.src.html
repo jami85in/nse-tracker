@@ -362,7 +362,7 @@ const RAW_BASE    = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_R
 // instead of requiring a manual file diff to find out. This exists because
 // PWA/service-worker caching has repeatedly made "is this actually deployed
 // yet" the hardest part of diagnosing issues in this app.
-const BUILD_VERSION = "2026-12-22.1";
+const BUILD_VERSION = "2026-12-22.2";
 
 // NSE trading calendar — keep in step with scripts/market_session.py.
 // Special sessions on a weekend (Diwali Muhurat) and weekday holidays.
@@ -4668,7 +4668,9 @@ function PickCard({ p, added, acct }) {
         </div>
         <span style={{ fontSize: 10, color: p.open ? T.green : T.muted, fontWeight: 700, whiteSpace: "nowrap" }}>{p.open ? "● OPEN" : "CLOSED"}</span>
       </div>
-      <div style={{ marginTop: 6 }}><NiftyChip v={nv} /></div>
+      <div style={{ marginTop: 6 }}>{p._bk && !p._bkSales
+        ? <span data-pick-booked="none" style={{ display: "inline-block", fontSize: 11, fontWeight: 700, color: T.muted, border: `1px solid ${T.border}`, borderRadius: 12, padding: "2px 9px" }}>{p._bkHarv ? "Loss sale bought back: not booked here" : p.dividends > 0 ? "Only dividends booked so far" : "Nothing booked yet"}</span>
+        : <NiftyChip v={nv} final={!!p._bk} />}</div>
       <div style={{ color: T.muted, fontSize: 11, marginTop: 4, lineHeight: 1.5 }}>
         {p.start}{p.end ? ` → ${p.end}` : ""} · {p.days} day{p.days === 1 ? "" : "s"}
         {p.open && p.qty_now ? ` · ${p.qty_now} sh @ ${rs(p.price)}${p._live ? ` live ${p._live.slice(11, 16)}` : p._gapLike ? ` (ledger price${p.price_date ? ` of ${p.price_date}` : ""}: today's price is far from it, split or bonus? re-priced after the evening ledger run)` : p._noLive ? ` (ledger price${p.price_date ? ` of ${p.price_date}` : ""}, no live price)` : ""}` : ""}
@@ -4677,11 +4679,18 @@ function PickCard({ p, added, acct }) {
            : <><br />{p.note || "added by you"}{p.first_buy_price ? ` · first buy ${rs(p.first_buy_price)}` : ""}</>}
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6, marginTop: 8 }}>
+        {p._bk ? <>
+          <Stat label="Booked P&L" value={sgnRs(p.pnl)} color={p.pnl > 0 ? T.green : p.pnl < 0 ? T.red : T.muted} sub={p._bkSales ? `${p._bkSales} sale${p._bkSales === 1 ? "" : "s"}${p._cost > 1 ? ` · on ${lakhs(p._cost)}` : ""}` : p._bkHarv ? "loss moved to the buy-back" : "no sales yet"} />
+          <Stat label="FD 7%, same ₹" value={p._fd != null ? sgnRs(p._fd) : "—"} color={p._fd == null ? T.muted : T.text} sub={p._fd != null ? `${p.pnl - p._fd >= 0 ? "▲ ahead" : "▼ behind"} by ${rsW(p.pnl - p._fd)}` : ""} />
+          <Stat label="Nifty, same ₹" value={p.nifty_pnl != null ? sgnRs(p.nifty_pnl) : "—"} color={p.nifty_pnl == null ? T.muted : p.nifty_pnl >= 0 ? T.green : T.red} sub={edge != null ? `${edge >= 0 ? "▲ ahead" : "▼ behind"} by ${rsW(edge)}` : ""} />
+        </> : <>
         <Stat label="Your P&L" value={`${sgnRs(p.pnl)}`} color={p.pnl >= 0 ? T.green : T.red} sub={pcOf(p.pnl_pct, p.capital)} />
         <Stat label="Nifty, same ₹" value={p.nifty_pnl != null ? sgnRs(p.nifty_pnl) : "—"} color={p.nifty_pnl == null ? T.muted : p.nifty_pnl >= 0 ? T.green : T.red} sub={pcOf(p.nifty_pnl_pct, p.capital)} />
         <Stat label="vs Nifty" value={edge != null ? sgnRs(edge) : "—"} color={nc || T.muted} sub={`on ${rs(p.capital)} (most in at once)`} />
+        </>}
       </div>
-      <NiftyLots p={p} />
+      {p._bk && p.open && p.qty_now > 0 && <div data-pick-held style={{ color: T.muted, fontSize: 10, marginTop: 6 }}>Still holding {p.qty_now} sh: not counted here until sold.</div>}
+      {!p._bk && <NiftyLots p={p} />}
       {p.dividends > 0 && <div style={{ color: T.muted, fontSize: 10, marginTop: 4 }}>Includes {rs(p.dividends)} dividends (before TDS).</div>}
     </div>
   );
@@ -4713,6 +4722,7 @@ function DashboardPicks({ ledger, livePrices }) {
   const [src, setSrc] = useState("all");
   const [st, setSt] = useState("all");
   const [nf, setNf] = useState("all");      // all / beat / behind Nifty 50
+  const [view, setView] = useState("booked");   // booked (default when the ledger has it) / portfolio
   const family = !!(ledger.account && ledger.account.family);
   const fam = useFamilyPickLedgers(family, family ? String(ledger.generated_at || "") : "");
   const today = istToday();
@@ -4747,7 +4757,21 @@ function DashboardPicks({ ledger, livePrices }) {
     excluded: [...new Set(parts.flatMap(x => x.P.excluded || []))],
     not_counted: parts.flatMap(x => (x.P.not_counted || []).map(n => (x.acct ? { ...n, symbol: `${n.symbol} · ${x.acct}` } : n))),
   };
-  const all = parts.flatMap(x => x.run.picks.map(p => (x.acct ? { ...p, _acct: x.acct } : p)));
+  const all0 = parts.flatMap(x => x.run.picks.map(p => (x.acct ? { ...p, _acct: x.acct } : p)));
+  // Booked view (owner, 22 Dec 2026: "do the same on the picks section"): each pick shows only what it has booked -
+  // the sales closed inside it (the booked basis used everywhere, after charges) plus its dividends - against the
+  // money behind those sales in a 7% FD and in Nifty 50 from each buy to its sale (the ledger's pick.booked).
+  // Shares still held are not in it; a pick with no sale yet has no verdict. Old ledgers: the portfolio view only.
+  const hasBk = all0.length > 0 && all0.every(p => p.booked && typeof p.booked.pnl === "number");   // every pick, or an older account ledger in the Family view would read as "nothing booked"
+  const isBk = hasBk && view === "booked";
+  const num = v => (typeof v === "number" ? v : null);
+  const all = !isBk ? all0 : all0.map(p => {
+    const b = p.booked || {};
+    // only loss sales bought back (no money behind them, nothing booked): no verdict, not "level" or "ahead by ₹0"
+    const harv = b.sales > 0 && typeof b.cost === "number" && b.cost < 1 && Math.abs(b.sales_pnl || 0) < 0.5, n = harv ? 0 : b.sales || 0;
+    return { ...p, _bk: true, _bkSales: n, _bkHarv: harv, pnl: num(b.pnl) || 0, pnl_pct: null, _cost: num(b.cost),
+      nifty_pnl: n ? num(b.nifty) : null, nifty_pnl_pct: null, _fd: n ? num(b.fd) : null };
+  });
   const asOf = parts.map(x => x.P.as_of).filter(Boolean).sort()[0];
   const runs = parts.map(x => x.run);
   const priceLabel = picksPriceLabel(runs);
@@ -4762,6 +4786,24 @@ function DashboardPicks({ ledger, livePrices }) {
   const list = shown.filter(p => nf === "all" || nk(p) === nf);
   const S = picksSummary(shown, asOf);
   const ahead = S.npnl != null ? S.pnl - S.npnl : null;
+  // booked totals: FD / Nifty only when every pick with a sale has the figure (never a part sum)
+  const sold = shown.filter(p => p._bkSales > 0);
+  const allNum = k => (sold.length && sold.every(p => typeof p[k] === "number") ? sold.reduce((a, p) => a + p[k], 0) : sold.length ? null : 0);
+  const B = !isBk ? null : { pnl: shown.reduce((a, p) => a + (p.pnl || 0), 0), fd: allNum("_fd"), nifty: allNum("nifty_pnl"), sold: sold.length,
+    div: shown.reduce((a, p) => a + (p.dividends || 0), 0),
+    beatFd: sold.filter(p => typeof p._fd === "number" && p.pnl > p._fd).length, cmpFd: sold.filter(p => typeof p._fd === "number").length,
+    beatN: sold.filter(p => typeof p.nifty_pnl === "number" && p.pnl > p.nifty_pnl).length, cmpN: sold.filter(p => typeof p.nifty_pnl === "number").length };
+  const bTone = B && typeof B.fd === "number" && typeof B.nifty === "number" && sold.length ? [T.red, T.warn, T.green][(B.pnl > B.fd) + (B.pnl > B.nifty)] : null;
+  const bLine = (label, them, col) => {
+    if (typeof them !== "number") return <div style={{ fontSize: 12, padding: "5px 0", borderTop: `1px solid ${T.border}`, color: T.muted }}>vs {label}: no figure for one of the sales</div>;
+    const d = B.pnl - them;
+    return (
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 12, padding: "5px 0", borderTop: `1px solid ${T.border}` }}>
+        <span style={{ color: T.muted }}>vs {label} <span style={{ color: col }}>{sgnRs(them)}</span></span>
+        <span style={{ fontWeight: 800, color: d >= 0 ? T.green : "#F87171", textAlign: "right" }}>{d >= 0 ? "▲ ahead" : "▼ behind"} by {rsW(d)}</span>
+      </div>
+    );
+  };
   const counts = k => all.filter(p => (k === "manual" ? isAdded(p) : p.source === k)).length;
   const row = (label, you, nifty, f) => (
     <div style={{ display: "grid", gridTemplateColumns: "1.3fr 1fr 1fr", gap: 6, fontSize: 12, padding: "5px 0", borderTop: `1px solid ${T.border}` }}>
@@ -4773,11 +4815,21 @@ function DashboardPicks({ ledger, livePrices }) {
   return (
     <div>
       <div style={{ color: T.muted, fontSize: 11, marginBottom: 10, lineHeight: 1.5 }}>
-        Stocks you bought on the dashboard's signals since {P.since} or from 🔄 Cycles{P.cycles_rule === "any-buy" ? "" : " in their buy window"}, plus the ones you added — each compared with the same rupees in Nifty 50 for exactly the days they were invested (buy to sale; a same-day trade counts one day). {priceLabel}.
-        {runs.some(r => r.live > 0) ? " The Nifty 50 side stays at the ledger's last close (there's no live Nifty price)." : ""}
-        {missing.length ? ` No live price for ${missing.join(", ")}: shown at the ledger's price.` : ""}
+        Stocks you bought on the dashboard's signals since {P.since} or from 🔄 Cycles{P.cycles_rule === "any-buy" ? "" : " in their buy window"}, plus the ones you added — each compared with the same rupees in Nifty 50 for exactly the days they were invested (buy to sale; a same-day trade counts one day). {isBk ? `Booked figures are from the ledger run of ${asOf || "—"} and do not move with prices` : priceLabel}.
+        {!isBk && runs.some(r => r.live > 0) ? " The Nifty 50 side stays at the ledger's last close (there's no live Nifty price)." : ""}
+        {!isBk && missing.length ? ` No live price for ${missing.join(", ")}: shown at the ledger's price.` : ""}
         {family ? ` Family: ${parts.map(x => x.acct).join(" + ")} added together${none.length ? `; no picks yet for ${none.join(", ")}` : ""}.` : ""}
       </div>
+      {hasBk && (
+        <div role="group" aria-label="What to count" data-picks-view={isBk ? "booked" : "portfolio"} style={{ display: "flex", marginBottom: 10, border: `1px solid ${T.border}`, borderRadius: 10, overflow: "hidden" }}>
+          {[["booked", "Booked profit", "sales closed + dividends"], ["portfolio", "Portfolio value", "includes shares still held"]].map(([k, a, b]) => (
+            <button key={k} type="button" onClick={() => { setView(k); setNf("all"); }} aria-pressed={isBk === (k === "booked")}
+              style={{ flex: 1, background: isBk === (k === "booked") ? T.accent : "transparent", color: isBk === (k === "booked") ? "#000" : T.text, border: 0, padding: "7px 6px", fontSize: 12, fontWeight: 800, cursor: "pointer", minHeight: 40 }}>
+              {a}<span style={{ display: "block", fontSize: 9, fontWeight: 400, opacity: 0.8 }}>{b}</span>
+            </button>
+          ))}
+        </div>
+      )}
       <div style={{ display: "flex", gap: 6, overflowX: "auto", scrollbarWidth: "none", paddingBottom: 4, marginBottom: 6 }}>
         {[["all", `All ${all.length}`], ["signal", `📡 Signals ${counts("signal")}`], ["cycles", `🔄 Cycles ${counts("cycles")}`], ["watchlist", `👀 Watchlist ${counts("watchlist")}`], ["manual", `✋ Added ${counts("manual")}`]].map(([id, l]) =>
           <span key={id} onClick={() => setSrc(id)} style={chipStyle(src === id)}>{l}</span>)}
@@ -4793,7 +4845,26 @@ function DashboardPicks({ ledger, livePrices }) {
         </div>
       )}
 
-      {S.n > 0 && (
+      {isBk && S.n > 0 && (
+        <div data-picks-booked={bTone === T.green ? "both" : bTone === T.warn ? "one" : bTone === T.red ? "none" : "na"} style={{ background: bTone ? bTone + "12" : T.card, border: `1px solid ${bTone ? bTone + "44" : T.border}`, borderRadius: 12, padding: 14, marginBottom: 12 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
+            <span style={{ color: T.muted, fontSize: 11 }}>🎯 Booked on dashboard picks</span>
+            <span style={{ fontWeight: 800, fontSize: 18, color: B.pnl > 0 ? T.green : B.pnl < 0 ? T.red : T.muted }}>{sgnRs(B.pnl)}</span>
+          </div>
+          {B.sold > 0 ? <>{bLine("FD 7%", B.fd, T.warn)}{bLine("Nifty 50", B.nifty, "#8B9CFF")}</>
+            : <div style={{ fontSize: 12, padding: "5px 0", borderTop: `1px solid ${T.border}`, color: T.muted }}>No pick here has a booked sale yet, so there is nothing to set against the FD or Nifty.</div>}
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 8, marginTop: 10 }}>
+            <Stat label="Picks booked" value={`${B.sold} of ${S.n}`} sub={`${S.open} still open`} />
+            <Stat label="Beat FD" value={`${B.beatFd} of ${B.cmpFd}`} sub={B.div > 0 ? `div ${rs(Math.round(B.div))} included` : ""} />
+            <Stat label="Beat Nifty" value={`${B.beatN} of ${B.cmpN}`} />
+          </div>
+          <div style={{ color: T.muted, fontSize: 10, marginTop: 8, lineHeight: 1.5 }}>
+            Booked profit: the sales closed inside each pick (after all charges) plus its dividends. Shares still held are not counted, whatever their price. A sale while you keep holding is measured against the shares bought last; a loss sale bought back within 30 days books nothing until those shares are sold, so its loss can show in a later pick than the one it was made in (or in none, if the buy-back is not a pick).
+            FD and Nifty: the money behind each sale, from the day it was bought to the day it was sold, at 7% a year or in Nifty 50 with its dividends. Tax is not deducted.
+          </div>
+        </div>
+      )}
+      {!isBk && S.n > 0 && (
         <div style={{ background: ahead == null ? T.card : (ahead >= 0 ? T.green : T.red) + "12", border: `1px solid ${ahead == null ? T.border : (ahead >= 0 ? T.green : T.red) + "44"}`, borderRadius: 12, padding: 14, marginBottom: 12 }}>
           <div style={{ color: ahead == null ? T.text : ahead >= 0 ? T.green : T.red, fontWeight: 800, fontSize: 14 }}>
             {ahead == null ? "🎯 Dashboard picks" : `${ahead >= 0 ? "✅ Ahead of" : "⚠️ Behind"} Nifty 50 by ${rs(Math.abs(ahead))}`}
