@@ -362,7 +362,7 @@ const RAW_BASE    = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_R
 // instead of requiring a manual file diff to find out. This exists because
 // PWA/service-worker caching has repeatedly made "is this actually deployed
 // yet" the hardest part of diagnosing issues in this app.
-const BUILD_VERSION = "2026-12-23.5";
+const BUILD_VERSION = "2026-12-23.6";
 
 // NSE trading calendar — keep in step with scripts/market_session.py.
 // Special sessions on a weekend (Diwali Muhurat) and weekday holidays.
@@ -5662,7 +5662,9 @@ function ExposureCard({ data, H }) {
   if (!(gross > 0)) return null;
   const opts = open.filter(r => r.kind === "opt").length;
   const top = rows[0], heavy = Math.abs(top.tot) / gross > 0.25;
-  const lk = v => (Math.abs(v) >= 1e5 ? `${v < 0 ? "-" : ""}₹${(Math.abs(v) / 1e5).toFixed(Math.abs(v) >= 1e7 ? 0 : 1)} L` : rs(Math.round(v)));
+  const lk = v => (Math.abs(v) >= 1e7 ? `${v < 0 ? "-" : ""}₹${(Math.abs(v) / 1e7).toFixed(2)} Cr` : Math.abs(v) >= 1e5 ? `${v < 0 ? "-" : ""}₹${(Math.abs(v) / 1e5).toFixed(1)} L` : rs(Math.round(v)));
+  const noNm = noPx.filter(s => !/^INE[A-Z0-9]{9}$/.test(s)), noUn = noPx.length - noNm.length;   // an ISIN is not a name anyone reads: counted, not listed
+  const noTxt = [noNm.slice(0, 4).join(", "), noNm.length > 4 ? `${noNm.length - 4} more` : "", noUn ? `${noUn} unlisted holding${noUn === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ");
   return (
     <div data-exposure style={{ background: T.card, border: `1px solid ${heavy ? T.warn + "66" : T.border}`, borderRadius: 12, padding: 14, marginBottom: 12 }}>
       <div style={{ color: T.muted, fontSize: 11, letterSpacing: 1 }}>⚖️ EXPOSURE · SHARES PLUS FUTURES</div>
@@ -5680,7 +5682,7 @@ function ExposureCard({ data, H }) {
       ))}
       <div style={{ color: T.muted, fontSize: 10, marginTop: 8, lineHeight: 1.5 }}>
         {rows.some(x => x.tot < 0) ? "Total, with shorts added at their size, " : "Total "}{lk(gross)} across {rows.length} stock{rows.length === 1 ? "" : "s"}{rows.length > 8 ? " (largest 8 shown)" : ""}. A future is counted at its full contract value, which is what moves with the price, not at the margin paid; a short future counts as negative.
-        {noPx.length ? ` No price yet for ${noPx.slice(0, 4).join(", ")}${noPx.length > 4 ? ` and ${noPx.length - 4} more` : ""}: those shares are left out, so the percentages here can be off.` : ""}{heavy ? ` ${top.s} is ${(Math.abs(top.tot) / gross * 100).toFixed(0)}% of the total.` : ""}{opts ? ` ${opts} open option position${opts === 1 ? " is" : "s are"} not counted.` : ""}
+        {noPx.length ? ` No price yet for ${noTxt}: those shares are left out, so the percentages here can be off.` : ""}{heavy ? ` ${top.s} is ${(Math.abs(top.tot) / gross * 100).toFixed(0)}% of the total.` : ""}{opts ? ` ${opts} open option position${opts === 1 ? " is" : "s are"} not counted.` : ""}
       </div>
     </div>
   );
@@ -5739,7 +5741,7 @@ function StockProfitCard({ data, H }) {
       </div>
       <div style={{ ...grid, fontSize: 10, color: T.muted, marginTop: 10 }}><span>Stock</span><span style={{ textAlign: "right" }}>Booked</span><span style={{ textAlign: "right" }}>Not booked</span><span style={{ textAlign: "right" }}>Total</span></div>
       {rows.length === 0 && <div style={{ color: T.muted, fontSize: 12, padding: "10px 0" }}>{q.trim() || cyc ? "No stock matches." : scope === "fy" ? "Nothing booked this year yet, and no shares held." : "Nothing booked and no shares held."}</div>}
-      {shown.map(r => { const ac = Object.entries(r.acct).filter(([k]) => k); return (
+      {shown.map(r => { const ac = Object.entries(r.acct).filter(([k]) => k).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])); return (
         <div key={r.s} data-stock-row={r.s} style={{ ...grid, fontSize: 12, padding: "6px 0", borderTop: `1px solid ${T.border}` }}>
           <span style={{ minWidth: 0 }}><b style={{ color: T.text }}>{r.s}</b>
             <span style={{ color: T.muted, fontSize: 10, display: "block", lineHeight: 1.4 }}>{[r.n ? `${r.n} sale${r.n === 1 ? "" : "s"}` : "", r.last ? `last ${lgDm(r.last)}${scope === "all" ? ` ${r.last.slice(0, 4)}` : ""}` : "", r.div ? `div ${rs(Math.round(r.div))}` : "", r.nf ? `F&O ${sg(r.fno)}` : "", r.held ? "held" : ""].filter(Boolean).join(" · ")}</span>
