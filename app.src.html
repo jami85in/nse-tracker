@@ -362,7 +362,7 @@ const RAW_BASE    = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_R
 // instead of requiring a manual file diff to find out. This exists because
 // PWA/service-worker caching has repeatedly made "is this actually deployed
 // yet" the hardest part of diagnosing issues in this app.
-const BUILD_VERSION = "2026-12-23.7";
+const BUILD_VERSION = "2026-12-23.8";
 
 // NSE trading calendar — keep in step with scripts/market_session.py.
 // Special sessions on a weekend (Diwali Muhurat) and weekday holidays.
@@ -5523,12 +5523,29 @@ function ActionsCard({ actions, compact, holdings }) {
 // ── F&O (owner, 23 Dec 2026: "are you also catching the FnO trades?"): the ledger's fno block - open futures and
 // options with what they are worth now, and every closed trade's result after charges. Booked F&O is already inside
 // the year's "booked" figure; it is named apart everywhere because no shares were bought with it.
-function FnoCard({ f }) {
+// A future's price between ledger runs (owner, 23 Dec 2026: "live F&O price"): the ledger's price for the contract,
+// moved by what the share itself has moved since (the ledger keeps the share's price at that moment in "spot", and
+// when, in "spot_at"). An estimate: the gap between the future and the share drifts a little. Only with a share
+// price from today that is newer than the ledger's; options and expired contracts are left as the ledger has them.
+function fnoLive(r, livePrices) {
+  if (!r || r.kind !== "fut" || r.expired || (r.expiry && r.expiry < istToday()) || r.approx || !(r.price > 0) || !(r.spot > 0) || !(r.avg > 0) || typeof r.qty !== "number" || !r.spot_at || !livePrices) return r;
+  const key = livePrices[r.u] != null ? r.u : `${r.u}-SM`, live = Number(livePrices[key]);
+  const at = String(LIVE_PRICE_ASOF[key] || "");
+  if (!(live > 0) || at.slice(0, 10) !== istToday() || at.slice(0, 16) <= String(r.spot_at).slice(0, 16)) return r;
+  if (Math.abs(live / r.spot - 1) > 0.25) return r;   // a split or bonus since the ledger's run, not a price move
+  const est = Math.round((r.price + live - r.spot) * 100) / 100;
+  if (!(est > 0) || Math.abs(est - r.price) < 0.005) return r;
+  const mtm = Math.round((est - r.avg) * r.qty * 100) / 100;
+  return { ...r, ledger_price: r.price, price: est, mtm, mtm_pct: Math.round(mtm / (Math.abs(r.qty) * r.avg) * 10000) / 100, est: true, est_at: at.slice(11, 16) };
+}
+function FnoCard({ f, livePrices }) {
   const [all, setAll] = useState(false);
   if (!f || (!Array.isArray(f.open) && !Array.isArray(f.closed))) return null;
-  const open = (f.open || []).filter(r => r && r.c), closed = (f.closed || []).filter(r => r && r.c).slice().reverse();
+  const open = (f.open || []).filter(r => r && r.c).map(r => fnoLive(r, livePrices)), closed = (f.closed || []).filter(r => r && r.c).slice().reverse();
   if (!open.length && !closed.length) return null;
   const num = v => typeof v === "number";
+  const liveRows = open.filter(r => !r.expired), anyEst = open.some(r => r.est);
+  const openMtm = anyEst && liveRows.every(r => num(r.mtm)) ? Math.round(liveRows.reduce((a, r) => a + r.mtm, 0) * 100) / 100 : f.open_mtm;
   const col = v => (!num(v) || Math.round(v) === 0 ? T.muted : v > 0 ? T.green : T.red);
   const dm = d => (typeof d === "string" && d.length >= 10 ? `${+d.slice(8, 10)} ${CY_MONTHS[+d.slice(5, 7) - 1]}` : "");
   const cell = { background: T.bg, border: `1px solid ${T.border}`, borderRadius: 10, padding: "8px 10px", minWidth: 0 };
@@ -5545,8 +5562,8 @@ function FnoCard({ f }) {
         </div>
         <div style={cell}>
           <div style={{ color: T.muted, fontSize: 10 }}>Open positions</div>
-          <div data-fno-mtm style={{ fontWeight: 800, fontSize: 17, color: col(f.open_mtm) }}>{num(f.open_mtm) ? `${open.some(r => r.approx) ? "≈ " : ""}${sgnRs(f.open_mtm)}` : "—"}</div>
-          <div style={{ color: T.muted, fontSize: 10 }}>{!open.length ? "none" : num(f.open_mtm) ? "not booked, before charges" : "no price for all of them yet"}</div>
+          <div data-fno-mtm style={{ fontWeight: 800, fontSize: 17, color: col(openMtm) }}>{num(openMtm) ? `${open.some(r => r.approx || r.est) ? "≈ " : ""}${sgnRs(openMtm)}` : "—"}</div>
+          <div style={{ color: T.muted, fontSize: 10 }}>{!open.length ? "none" : num(openMtm) ? `not booked, before charges${anyEst ? " · estimated live" : ""}` : "no price for all of them yet"}</div>
         </div>
       </div>
       {open.length > 0 && (
@@ -5558,10 +5575,10 @@ function FnoCard({ f }) {
                 <span style={{ color: T.muted, fontSize: 10, display: "block" }}>{r.side} {Math.abs(r.qty)} @ {rs(r.avg)} · since {dm(r.opened)} · {r.expired ? "expired" : "expires"} {dm(r.expiry)}{r.expiry_exact ? "" : " (expected)"}</span>
                 {r.flag ? <span data-fno-flag style={{ color: T.warn, fontSize: 10, display: "block" }}>⚠ {r.flag}{typeof r.kite_qty === "number" ? ` Kite: ${r.kite_qty}.` : ""}</span> : null}
                 {r.expired ? <span style={{ color: T.warn, fontSize: 10, display: "block" }}>⚠ {r.note || "Expired with no closing trade: check it against Zerodha."}</span>
-                  : num(r.price) ? <span style={{ color: T.muted, fontSize: 10, display: "block" }}>now {rs(r.price)}{r.approx ? " · the share's price, approximate" : ""}{r.price_date ? ` · ${dm(r.price_date)}` : ""}{r.in_session ? " · at the last sync" : ""}</span>
+                  : num(r.price) ? <span style={{ color: T.muted, fontSize: 10, display: "block" }}>{r.est ? `≈ ${rs(r.price)} at ${r.est_at} · the ledger's ${rs(r.ledger_price)} moved by the share's change since` : `now ${rs(r.price)}${r.approx ? " · the share's price, approximate" : ""}${r.price_date ? ` · ${dm(r.price_date)}` : ""}${r.in_session ? " · at the last sync" : ""}`}</span>
                   : <span style={{ color: T.muted, fontSize: 10, display: "block" }}>no price yet</span>}
               </span>
-              <span style={{ whiteSpace: "nowrap", textAlign: "right" }}>{num(r.mtm) ? <b style={{ color: col(r.mtm) }}>{r.approx ? "≈ " : ""}{sgnRs(r.mtm)}</b> : <span style={{ color: T.muted }}>—</span>}
+              <span style={{ whiteSpace: "nowrap", textAlign: "right" }}>{num(r.mtm) ? <b style={{ color: col(r.mtm) }}>{r.approx || r.est ? "≈ " : ""}{sgnRs(r.mtm)}</b> : <span style={{ color: T.muted }}>—</span>}
                 {num(r.mtm_pct) ? <span style={{ color: T.muted, fontSize: 10, display: "block" }}>{pcTxt(r.mtm_pct)} on {rs(Math.round(r.value_at_cost))}</span> : null}</span>
             </div>
           ))}
@@ -5581,7 +5598,7 @@ function FnoCard({ f }) {
         </div>
       )}
       <div style={{ color: T.muted, fontSize: 10, marginTop: 8, lineHeight: 1.5 }}>
-        From the ledger's last run; it does not move with live prices. Each contract is matched first in, first out; charges are worked out from Zerodha's rate card, so they can differ a little from the contract note. Booked F&O is inside the year's booked figure and is left out of the FD / Nifty comparisons.
+        From the ledger's last run. A future marked ≈ is moved by the share's own change since that run (an estimate: the gap between the future and the share drifts); options do not move with live prices. Each contract is matched first in, first out; charges are worked out from Zerodha's rate card, so they can differ a little from the contract note. Booked F&O is inside the year's booked figure and is left out of the FD / Nifty comparisons.
         {(f.notes || []).map((n, i) => <span key={i}> {n}</span>)}
       </div>
     </div>
@@ -5593,9 +5610,33 @@ function FnoCard({ f }) {
 const lgBase = s => String(s || "").split("#")[0];
 const lgNum = v => typeof v === "number" && isFinite(v);
 const lgDm = d => (typeof d === "string" && d.length >= 10 ? `${+d.slice(8, 10)} ${CY_MONTHS[+d.slice(5, 7) - 1]}` : "");
+// What rolling a future to the next month costs in charges (Zerodha's rate card, checked 23 Dec 2026: brokerage the
+// lower of ₹20 and 0.03% an order, STT 0.05% on the sell leg, NSE 0.00183% a leg (BSE nil), SEBI ₹10 a crore, stamp
+// 0.002% on the buy leg, GST 18% on brokerage + exchange + SEBI). One leg closes, one opens: one buy and one sell.
+function fnoRollTxt(r) {
+  if (!r || r.kind !== "fut" || typeof r.qty !== "number") return "";
+  const v = Math.abs(r.qty) * (r.price > 0 ? r.price : r.avg);
+  if (!(v > 0)) return "";
+  const br = 2 * Math.min(20, 0.0003 * v), tx = (r.exchange === "BFO" ? 0 : 0.0000183) * 2 * v, sebi = 0.000001 * 2 * v;
+  const c = br + 0.0005 * v + tx + sebi + 0.00002 * v + 0.18 * (br + tx + sebi);
+  return ` Rolling it to the next month would cost about ${rs(Math.round(c))} in charges, before any gap between the two contracts' prices.`;
+}
 // What needs a look today: Cycles picks at or past their sell month, F&O about to expire or not adding up,
 // and profitable lots about to turn long-term. Corporate actions keep their own card just below.
-function NeedsActionCard({ data, H }) {
+function NeedsActionCard({ data, H, livePrices }) {
+  const acct = useLedgerAccount();
+  const [gt, setGt] = useState(null);
+  useEffect(() => {                                   // the account's active GTTs (the file GttList reads), for "near its trigger"
+    let on = true;
+    setGt(null);
+    const pat = lsGet("ledger_pat", "");
+    if (!pat || acct === "family") return;
+    const repo = lsGet("ledger_repo", "jami85in/nse-tracker-secrets");
+    const load = () => ghGet(repo, pat, acct === "huf" ? "ledger/gtt.json" : `ledger/accounts/${acct}/gtt.json`).then(d => { if (on) setGt(d); }).catch(() => { if (on) setGt(null); });
+    load();
+    const t = setInterval(load, 5 * 60 * 1000);
+    return () => { on = false; clearInterval(t); };
+  }, [acct]);
   const today = istToday(), items = [];
   const mNow = +today.slice(5, 7);
   const picks = ((((data || {}).returns || {}).picks || {}).picks || []).filter(p => p && p.open && p.source === "cycles" && p.signal && lgNum(p.signal.buy_month) && lgNum(p.signal.hold_months));
@@ -5615,10 +5656,29 @@ function NeedsActionCard({ data, H }) {
     if (r.expired || (r.expiry && r.expiry < today)) items.push({ k: `fx-${r.acct || ""}-${r.c}`, tone: T.red, text: `${r.c}${who} expired on ${lgDm(r.expiry)}${r.expiry_exact ? "" : " (expected date)"} with no closing trade on record${r.expired ? "" : " at the ledger's last run"}: check it against Zerodha.` });
     else {
       const days = Math.round((Date.parse(r.expiry) - Date.parse(today)) / 86400000);
-      if (lgNum(days) && days >= 0 && days <= 7) items.push({ k: `fe-${r.acct || ""}-${r.c}`, tone: days <= 2 ? T.red : T.warn, text: `${r.c}${who} expires ${days === 0 ? "today" : days === 1 ? "tomorrow" : `in ${days} days`} (${lgDm(r.expiry)}${r.expiry_exact ? "" : ", expected"}). If still open then, it is settled at expiry (index F&O in cash, stock F&O in shares).` });
+      if (lgNum(days) && days >= 0 && days <= 7) items.push({ k: `fe-${r.acct || ""}-${r.c}`, tone: days <= 2 ? T.red : T.warn, text: `${r.c}${who} expires ${days === 0 ? "today" : days === 1 ? "tomorrow" : `in ${days} days`} (${lgDm(r.expiry)}${r.expiry_exact ? "" : ", expected"}). If still open then, it is settled at expiry (index F&O in cash, stock F&O in shares).${fnoRollTxt(r)}` });
       if (r.flag) items.push({ k: `ff-${r.acct || ""}-${r.c}`, tone: T.warn, text: `${r.c}${who}: Kite shows a different quantity than the fills on record. A fill is missing.` });
     }
   });
+  // A GTT within 2% of its trigger, at a price from today (the list is the account's own; never on the family view)
+  const gDay = gt && typeof gt.date === "string" ? gt.date : "";
+  if (gt && Array.isArray(gt.gtts) && livePrices && !(data && data.account && data.account.family) && gDay >= new Date(Date.parse(today) - 4 * 86400000).toISOString().slice(0, 10)) {
+    gt.gtts.filter(Boolean).forEach(g => {
+      const sym = baseSym(g.symbol), key = livePrices[sym] != null ? sym : `${sym}-SM`, p = Number(livePrices[key]), at = String(LIVE_PRICE_ASOF[key] || "");
+      if (!sym || !(p > 0) || at.slice(0, 10) !== today) return;
+      const trig = (g.triggers || []).map(Number), oco = trig.filter(t => t > 0).length === 2, set = Number(g.set_at_price);
+      trig.forEach((t, i) => {
+        if (!(t > 0)) return;
+        const o = (g.orders || [])[i] || (g.orders || [])[0] || {}, gap = (t / p - 1) * 100;
+        const side = String(o.side || "").toUpperCase() === "BUY" ? "buy" : "sell", k = `gt-${sym}-${side}-${t}`;
+        if (Math.abs(gap) > 2 || items.some(x => x.k === k)) return;   // two GTTs at one trigger: one line
+        // reached: the same rule as the phone alert (scripts/notify.py gtt_alerts)
+        const hit = oco ? (t === Math.min(...trig.filter(x => x > 0)) ? p <= t : p >= t) : set > 0 && ((set < t && t <= p) || (set > t && t >= p));
+        const where = hit ? "has been reached" : Math.abs(gap) < 0.05 ? "is almost at the price" : `is ${Math.abs(gap).toFixed(1)}% ${gap >= 0 ? "above" : "below"} the price`;
+        items.push({ k, tone: T.warn, text: `${sym}: your ${side} GTT at ${rs(t)} ${where} (${rs(p)} at ${at.slice(11, 16)}).${hit ? " Check in Kite whether it went through." : ""}${gDay < today ? ` GTT list as of ${lgDm(gDay)}.` : ""}` });
+      });
+    });
+  }
   const orphans = f ? (f.unexplained || 0) - (f.open || []).filter(r => r && r.flag).length : 0;   // the ledger counts flagged rows in it too
   if (orphans > 0) items.push({ k: "fu", tone: T.warn, text: `${orphans} F&O position(s) in Kite have no fill on record here: see the F&O card.` });
   const in14 = new Date(Date.parse(today) + 14 * 86400000).toISOString().slice(0, 10);
@@ -5640,26 +5700,27 @@ function NeedsActionCard({ data, H }) {
       {items.map(i => (
         <div key={i.k} data-action-item={i.k} style={{ fontSize: 12, color: T.text, padding: "6px 0 6px 8px", marginTop: 6, borderLeft: `3px solid ${i.tone}`, lineHeight: 1.45 }}>{i.text}</div>
       ))}
-      <div style={{ color: T.muted, fontSize: 10, marginTop: 8, lineHeight: 1.5 }}>From the ledger's last run and the Cycles season each pick was bought under. GTTs and corporate actions have their own cards. A reminder, not advice.</div>
+      <div style={{ color: T.muted, fontSize: 10, marginTop: 8, lineHeight: 1.5 }}>From the ledger's last run and the Cycles season each pick was bought under. {data && data.account && data.account.family ? "GTTs near their trigger are listed when one account is open, not here" : "A GTT within 2% of its trigger is listed for the account on screen (the full GTT check is on Monitor)"}; corporate actions have their own card. A reminder, not advice.</div>
     </div>
   );
 }
 // Money riding on each stock once futures are counted (a future moves with the full contract value, not the margin).
 // Shown only while a future is open; shares alone are in "Where the money is" above.
-function ExposureCard({ data, H }) {
+function ExposureCard({ data, H, livePrices }) {
   const f = (data || {}).fno;
-  const open = ((f && f.open) || []).filter(r => r && r.c && !r.expired);
+  const open = ((f && f.open) || []).filter(r => r && r.c && !r.expired).map(r => fnoLive(r, livePrices));
   const today = istToday();   // a future can have expired since the ledger's last run
   const fut = open.filter(r => r.kind === "fut" && lgNum(r.qty) && (r.price > 0 || r.avg > 0) && !(r.expiry && r.expiry < today));
   if (!fut.length) return null;
   const by = {};
   const get = s => by[s] || (by[s] = { s, shares: 0, fut: 0, approx: false });
   (H || []).forEach(h => { if (h && lgNum(h.value)) get(lgBase(h.symbol)).shares += h.value; });
-  fut.forEach(r => { const x = get(r.u || r.c); x.fut += r.qty * (r.price > 0 ? r.price : r.avg); if (r.approx || !(r.price > 0)) x.approx = true; });
+  fut.forEach(r => { const x = get(r.u || r.c); x.fut += r.qty * (r.price > 0 ? r.price : r.avg); if (r.approx || r.est || !(r.price > 0)) x.approx = true; });
   const noPx = [...new Set((H || []).filter(h => h && h.qty > 0 && !lgNum(h.value)).map(h => lgBase(h.symbol)))];
   const rows = Object.values(by).map(x => ({ ...x, tot: x.shares + x.fut })).sort((a, b) => Math.abs(b.tot) - Math.abs(a.tot));
   const gross = rows.reduce((a, x) => a + Math.abs(x.tot), 0);
   if (!(gross > 0)) return null;
+  const inShares = rows.reduce((a, x) => a + x.shares, 0), inFut = rows.reduce((a, x) => a + x.fut, 0);
   const opts = open.filter(r => r.kind === "opt").length;
   const top = rows[0], heavy = Math.abs(top.tot) / gross > 0.25;
   const lk = v => (Math.abs(v) >= 1e7 ? `${v < 0 ? "-" : ""}₹${(Math.abs(v) / 1e7).toFixed(2)} Cr` : Math.abs(v) >= 1e5 ? `${v < 0 ? "-" : ""}₹${(Math.abs(v) / 1e5).toFixed(1)} L` : rs(Math.round(v)));
@@ -5681,7 +5742,7 @@ function ExposureCard({ data, H }) {
         </div>
       ))}
       <div style={{ color: T.muted, fontSize: 10, marginTop: 8, lineHeight: 1.5 }}>
-        {rows.some(x => x.tot < 0) ? "Total, with shorts added at their size, " : "Total "}{lk(gross)} across {rows.length} stock{rows.length === 1 ? "" : "s"}{rows.length > 8 ? " (largest 8 shown)" : ""}. A future is counted at its full contract value, which is what moves with the price, not at the margin paid; a short future counts as negative.
+        {rows.some(x => x.tot < 0) ? "Total, with shorts added at their size, " : "Total "}{lk(gross)} across {rows.length} stock{rows.length === 1 ? "" : "s"}{rows.length > 8 ? " (largest 8 shown)" : ""}. A future is counted at its full contract value, which is what moves with the price, not at the margin paid; a short future counts as negative.{inShares > 0 && !noPx.length && fut.every(r => r.qty > 0) ? ` That is ${(gross / inShares).toFixed(2)} times the ${lk(inShares)} held in shares: the futures add ${lk(inFut)} of exposure with only margin paid, so gains and losses on that part come on top of the shares'.` : ""}
         {noPx.length ? ` No price yet for ${noTxt}: those shares are left out, so the percentages here can be off.` : ""}{heavy ? ` ${top.s} is ${(Math.abs(top.tot) / gross * 100).toFixed(0)}% of the total.` : ""}{opts ? ` ${opts} open option position${opts === 1 ? " is" : "s are"} not counted.` : ""}
       </div>
     </div>
@@ -6422,10 +6483,10 @@ function LedgerPanel({ livePrices }) {
               );
             })()}
           </div>
-          <NeedsActionCard data={data} H={H} />
+          <NeedsActionCard data={data} H={H} livePrices={livePrices} />
           <TodayCard t={data.today} />
-          <FnoCard f={data.fno} />
-          <ExposureCard data={data} H={H} />
+          <FnoCard f={data.fno} livePrices={livePrices} />
+          <ExposureCard data={data} H={H} livePrices={livePrices} />
           <BookedCard rows={data.booked_by_fy} />
           <StockProfitCard data={data} H={H} />
           <ReturnsCard r={data.returns} />
