@@ -362,7 +362,7 @@ const RAW_BASE    = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_R
 // instead of requiring a manual file diff to find out. This exists because
 // PWA/service-worker caching has repeatedly made "is this actually deployed
 // yet" the hardest part of diagnosing issues in this app.
-const BUILD_VERSION = "2026-12-23.6";
+const BUILD_VERSION = "2026-12-23.7";
 
 // NSE trading calendar — keep in step with scripts/market_session.py.
 // Special sessions on a weekend (Diwali Muhurat) and weekday holidays.
@@ -5823,7 +5823,7 @@ function TodayCard({ t }) {
       <div style={{ color: T.muted, fontSize: 10, marginTop: 8, lineHeight: 1.5 }}>
         From the ledger's last run, at that day's prices; it does not move with live prices. Each stock: the shares held from before × (price − the close before); shares bought that day are measured from what they cost. Booked: sales closed that day against their cost.
         {(t.no_prev || []).length ? ` No earlier close for ${t.no_prev.join(", ")}: left out.` : ""}
-        {(t.other_day || []).length ? ` Not priced for this day: ${t.other_day.join(", ")}.` : ""}
+        {(t.other_day || []).length ? (() => { const nm = t.other_day.filter(s => !/^INE[A-Z0-9]{9}$/.test(s)), un = t.other_day.length - nm.length; return ` Not priced for this day: ${[nm.join(", "), un ? `${un} unlisted holding${un === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ")}.`; })() : ""}
         {(t.accounts_without || []).length ? ` No figure yet for ${t.accounts_without.join(", ")}.` : ""}
       </div>
     </div>
