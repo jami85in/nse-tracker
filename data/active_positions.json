@@ -980,7 +980,7 @@
     "promoted_from_watchlist": true,
     "promoted_date": "2026-12-10",
     "confidence": "MEDIUM",
-    "reason": "BB width barely tightened to 4.43%; stoch_k 48 rising toward R1 196"
+    "reason": "BB width slightly wider than 5d ago; stoch_k 48 rising toward d 43."
   },
   "NAGREEKEXP": {
     "symbol": "NAGREEKEXP",
@@ -1909,8 +1909,8 @@
     "status": "BLAST",
     "first_seen": "2026-12-08",
     "blast_triggered_date": "2026-12-08",
-    "confidence": "MEDIUM",
-    "reason": "Up 25.21% over 46 days; stoch_k 92 converging with stoch_d 93"
+    "confidence": "HIGH",
+    "reason": "Up 25.21% over 46 days since squeeze entry; sustained trend intact."
   },
   "RADICO": {
     "symbol": "RADICO",
@@ -2250,7 +2250,7 @@
     "first_seen": "2026-12-10",
     "blast_triggered_date": "2026-12-10",
     "confidence": "HIGH",
-    "reason": "Up 33.54% over 18 days since squeeze entry at 160.73"
+    "reason": "Up 33.54% over 18 days since squeeze entry; stoch at 98.8."
   },
   "PERSISTENT": {
     "symbol": "PERSISTENT",
@@ -5090,7 +5090,7 @@
     "first_seen": "2026-12-15",
     "blast_triggered_date": "2026-12-15",
     "confidence": "HIGH",
-    "reason": "Up 36.5% over 18 days since squeeze entry at 413.45"
+    "reason": "Up 36.5% over 18 days since squeeze entry; stoch near 97."
   },
   "SJVN": {
     "symbol": "SJVN",
@@ -5172,7 +5172,7 @@
     "first_seen": "2026-12-15",
     "blast_triggered_date": "2026-12-15",
     "confidence": "HIGH",
-    "reason": "Up 25.51% over 20 days since squeeze entry at 42.22"
+    "reason": "Up 25.51% over 20 days since squeeze entry; stoch_k at 98.7."
   },
   "SURYALAXMI": {
     "symbol": "SURYALAXMI",
@@ -6324,8 +6324,8 @@
     "status": "BLAST",
     "first_seen": "2026-12-16",
     "blast_triggered_date": "2026-12-16",
-    "confidence": "HIGH",
-    "reason": "Up 24.25% over 35 days since squeeze entry at 577.25"
+    "confidence": "MEDIUM",
+    "reason": "Up 24.25% over 35 days since squeeze entry; stoch_k 79 moderate."
   },
   "ARVIND": {
     "symbol": "ARVIND",
@@ -6614,7 +6614,7 @@
     "first_seen": "2026-12-16",
     "blast_triggered_date": "2026-12-16",
     "confidence": "HIGH",
-    "reason": "Up 27.45% over 27 days since squeeze entry at 4135.00"
+    "reason": "Up 27.45% over 27 days since squeeze entry; stoch_k at 99.1."
   },
   "EICHERMOT": {
     "symbol": "EICHERMOT",
@@ -6738,7 +6738,7 @@
     "status": "SQUEEZE",
     "first_seen": "2026-12-16",
     "confidence": "HIGH",
-    "reason": "BB squeezed from 4.71% to 4.16%; stoch_k 47 sharply above stoch_d 30"
+    "reason": "BB tightened from 4.71% to 4.16%; stoch_k 47 sharply above d 30."
   },
   "GRANDOAK": {
     "symbol": "GRANDOAK",
@@ -7278,7 +7278,7 @@
     "first_seen": "2026-12-16",
     "blast_triggered_date": "2026-12-16",
     "confidence": "HIGH",
-    "reason": "Up 62.65% over 8 days since squeeze entry at 53.15"
+    "reason": "Up 62.65% over 8 days since squeeze entry; momentum extreme."
   },
   "MOTHERSON": {
     "symbol": "MOTHERSON",
@@ -8397,7 +8397,7 @@
     "first_seen": "2026-12-17",
     "blast_triggered_date": "2026-12-17",
     "confidence": "HIGH",
-    "reason": "Up 30.06% over 29 days since squeeze entry at 4147.00"
+    "reason": "Up 30.06% over 29 days since squeeze entry; BB expanding strongly."
   },
   "CGCL": {
     "symbol": "CGCL",
@@ -8645,7 +8645,7 @@
     "first_seen": "2026-12-17",
     "blast_triggered_date": "2026-12-17",
     "confidence": "HIGH",
-    "reason": "Up 26.58% over 8 days since squeeze entry at 28.63"
+    "reason": "Up 26.58% over 8 days since squeeze entry; BB exploded from 10.85%."
   },
   "MARUTI": {
     "symbol": "MARUTI",
@@ -10053,7 +10053,7 @@
     "first_seen": "2026-12-17",
     "blast_triggered_date": "2026-12-17",
     "confidence": "MEDIUM",
-    "reason": "Up 25.26% over 13 days; stoch_k 75 crossing below stoch_d 89"
+    "reason": "Up 25.26% over 13 days since squeeze entry; stoch_k 75 fading."
   },
   "NRL": {
     "symbol": "NRL",
@@ -10503,7 +10503,7 @@
     "status": "SQUEEZE",
     "first_seen": "2026-12-18",
     "confidence": "MEDIUM",
-    "reason": "BB narrowed to 4.32% but price below ema10 3317 and ema30 3330"
+    "reason": "BB narrowed modestly to 4.32%; stoch_k 47 above d 41, EMAs bearish."
   },
   "ALKEM": {
     "symbol": "ALKEM",
@@ -12119,7 +12119,7 @@
     "first_seen": "2026-12-21",
     "blast_triggered_date": "2026-12-21",
     "confidence": "HIGH",
-    "reason": "Up 27.7% over 32 days since squeeze entry at 2120.70"
+    "reason": "Up 27.7% over 32 days since squeeze entry; stoch_k 85 firm."
   },
   "ONGC": {
     "symbol": "ONGC",
@@ -13283,7 +13283,7 @@
     "first_seen": "2026-12-22",
     "blast_triggered_date": "2026-12-22",
     "confidence": "HIGH",
-    "reason": "Up 25.81% over 12 days since squeeze entry at 510.25"
+    "reason": "Up 25.81% over 12 days since squeeze entry; stoch_k 95 strong."
   },
   "STAR": {
     "symbol": "STAR",
