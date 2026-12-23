@@ -362,7 +362,7 @@ const RAW_BASE    = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_R
 // instead of requiring a manual file diff to find out. This exists because
 // PWA/service-worker caching has repeatedly made "is this actually deployed
 // yet" the hardest part of diagnosing issues in this app.
-const BUILD_VERSION = "2026-12-23.1";
+const BUILD_VERSION = "2026-12-23.2";
 
 // NSE trading calendar — keep in step with scripts/market_session.py.
 // Special sessions on a weekend (Diwali Muhurat) and weekday holidays.
@@ -4689,6 +4689,7 @@ function PickCard({ p, added, acct }) {
         <Stat label="vs Nifty" value={edge != null ? sgnRs(edge) : "—"} color={nc || T.muted} sub={`on ${rs(p.capital)} (most in at once)`} />
         </>}
       </div>
+      {p._bk && p._famMove && <div data-pick-moved style={{ color: T.muted, fontSize: 10, marginTop: 6 }}>Shares moved between family accounts are not counted as a sale here.</div>}
       {p._bk && p.open && p.qty_now > 0 && <div data-pick-held style={{ color: T.muted, fontSize: 10, marginTop: 6 }}>Still holding {p.qty_now} sh: not counted here until sold.</div>}
       {!p._bk && <NiftyLots p={p} />}
       {p.dividends > 0 && <div style={{ color: T.muted, fontSize: 10, marginTop: 4 }}>Includes {rs(p.dividends)} dividends (before TDS).</div>}
@@ -4757,7 +4758,21 @@ function DashboardPicks({ ledger, livePrices }) {
     excluded: [...new Set(parts.flatMap(x => x.P.excluded || []))],
     not_counted: parts.flatMap(x => (x.P.not_counted || []).map(n => (x.acct ? { ...n, symbol: `${n.symbol} · ${x.acct}` } : n))),
   };
-  const all0 = parts.flatMap(x => x.run.picks.map(p => (x.acct ? { ...p, _acct: x.acct } : p)));
+  const all00 = parts.flatMap(x => x.run.picks.map(p => (x.acct ? { ...p, _acct: x.acct } : p)));
+  // Family view (23 Dec 2026): shares moved between family accounts are not a sale. The family ledger's pick_moves
+  // say what each such move changes in a pick's booked figures (the move itself comes out; a later sale of the
+  // moved shares is measured from what the giving account paid), as the month and year cards already do.
+  const moves = family && Array.isArray(ledger.pick_moves) ? ledger.pick_moves.filter(m => m && typeof m.d === "string") : [];
+  const all0 = !moves.length ? all00 : all00.map(p => {
+    if (!p.booked || typeof p.booked.pnl !== "number") return p;
+    const ms = moves.filter(m => (m.acct === p._acct || (m.acct_id && acctShort(m.acct_id) === p._acct)) && String(m.s || "").split("#")[0] === p.symbol && p.start <= m.d && m.d <= (p.end || "9999-12-31"));
+    if (!ms.length) return p;
+    const b = { ...p.booked };
+    const add = (k, v) => { b[k] = typeof b[k] === "number" && typeof v === "number" ? Math.round((b[k] + v) * 100) / 100 : null; };
+    ms.forEach(m => { add("pnl", m.d_pnl); add("sales_pnl", m.d_pnl); add("cost", m.d_cost); add("fd", m.d_fd); add("nifty", m.d_nifty); if (m.moved) b.sales = Math.max(0, (b.sales || 0) - 1); });
+    if (typeof b.pnl !== "number") return p;
+    return { ...p, booked: b, _famMove: true };
+  });
   // Booked view (owner, 22 Dec 2026: "do the same on the picks section"): each pick shows only what it has booked -
   // the sales closed inside it (the booked basis used everywhere, after charges) plus its dividends - against the
   // money behind those sales in a 7% FD and in Nifty 50 from each buy to its sale (the ledger's pick.booked).
@@ -5368,6 +5383,69 @@ function ActionsCard({ actions, compact, holdings }) {
 // (all charges in) plus dividends; the same figure as every other booked tile.
 // Only changes when something is sold or a dividend comes in; market prices
 // play no part. % is on the cost of the shares sold that year.
+// ── Today (owner, 23 Dec 2026): what was booked on the latest session and how the shares held moved that day.
+// From the ledger's "today" block: per stock, shares held from before x (price - the close before), shares bought
+// that day x price - what they cost. Stocks with no earlier close are named and left out, never guessed. The
+// family block adds up the accounts priced for the same day and lists the others with their own date.
+function TodayCard({ t }) {
+  const [all, setAll] = useState(false);
+  if (!t || typeof t.date !== "string" || !Array.isArray(t.rows)) return null;
+  const d = new Date(t.date + "T00:00:00");
+  const label = isNaN(d) ? t.date : `${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.getDay()]} ${d.getDate()} ${CY_MONTHS[d.getMonth()]}`;
+  const isToday = t.date === istToday();
+  const num = v => typeof v === "number";
+  const rows = t.rows.filter(r => r && num(r.change)).slice().sort((a, b) => Math.abs(b.change) - Math.abs(a.change));
+  const shown = all ? rows : rows.slice(0, 6);
+  const accts = Array.isArray(t.accounts) ? t.accounts : [];
+  const col = v => (!num(v) || Math.round(v) === 0 ? T.muted : v > 0 ? T.green : T.red);
+  const cell = { background: T.bg, border: `1px solid ${T.border}`, borderRadius: 10, padding: "8px 10px", minWidth: 0 };
+  return (
+    <div data-today={t.date} style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 12, padding: 14, marginBottom: 12 }}>
+      <div style={{ color: T.muted, fontSize: 11, letterSpacing: 1 }}>📆 {isToday ? (t.in_session ? "TODAY SO FAR" : "TODAY") : "LAST SESSION"} · {label.toUpperCase()}{t.in_session ? " · AT THE LAST SYNC" : ""}</div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 8 }}>
+        <div style={cell}>
+          <div style={{ color: T.muted, fontSize: 10 }}>Booked</div>
+          <div data-today-booked style={{ fontWeight: 800, fontSize: 17, color: col(t.booked) }}>{t.sales > 0 ? sgnRs(t.booked) : "—"}</div>
+          <div style={{ color: T.muted, fontSize: 10 }}>{t.sales > 0 ? `${t.sales} sale${t.sales === 1 ? "" : "s"}, after charges` : "nothing sold"}</div>
+        </div>
+        <div style={cell}>
+          <div style={{ color: T.muted, fontSize: 10 }}>Shares held moved</div>
+          <div data-today-change style={{ fontWeight: 800, fontSize: 17, color: col(t.change) }}>{rows.length ? sgnRs(t.change) : "—"}</div>
+          <div style={{ color: T.muted, fontSize: 10 }}>{rows.length && num(t.pct) ? `${pcTxt(t.pct)} on ${rs(Math.round(t.base))}` : "no figure"}</div>
+        </div>
+      </div>
+      {accts.length > 1 && (
+        <div data-today-accounts style={{ marginTop: 8 }}>
+          {accts.map(a => (
+            <div key={a.acct} style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 11.5, padding: "3px 0", borderTop: `1px solid ${T.border}` }}>
+              <span style={{ color: T.text }}>{a.acct}{a.in_total === false ? <span style={{ color: T.warn, fontSize: 9 }}> · as of {a.date}, not in the total</span> : null}</span>
+              <span style={{ textAlign: "right", whiteSpace: "nowrap" }}>{a.sales > 0 ? <span style={{ color: T.muted }}>booked <b style={{ color: col(a.booked) }}>{sgnRs(a.booked)}</b> · </span> : null}<b style={{ color: col(a.change) }}>{num(a.change) ? sgnRs(a.change) : "—"}</b>{num(a.pct) ? <span style={{ color: T.muted, fontSize: 9 }}> {pcTxt(a.pct)}</span> : null}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      {rows.length > 0 && (
+        <div style={{ marginTop: 8 }}>
+          <div style={{ color: T.muted, fontSize: 9, letterSpacing: 0.5, padding: "4px 0 2px" }}>BIGGEST MOVERS</div>
+          {shown.map(r => (
+            <div key={`${r.acct || ""}-${r.s}`} data-today-row={r.s} style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 12, padding: "3px 0", borderTop: `1px solid ${T.border}` }}>
+              <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}><b style={{ color: T.text }}>{r.s}</b>{r.acct ? <span style={{ color: T.muted, fontSize: 9 }}> {r.acct}</span> : null}{r.bought_today ? <span style={{ color: T.muted, fontSize: 9 }}> · bought that day</span> : null}</span>
+              <span style={{ whiteSpace: "nowrap" }}><b style={{ color: col(r.change) }}>{sgnRs(r.change)}</b>{num(r.pct) ? <span style={{ color: T.muted, fontSize: 10 }}> {pcTxt(r.pct)}</span> : null}</span>
+            </div>
+          ))}
+          {rows.length > 6 && <button type="button" onClick={() => setAll(!all)} style={{ background: "transparent", color: T.accent, border: 0, padding: "6px 0", fontSize: 11, cursor: "pointer", minHeight: 32 }}>{all ? "Show fewer" : `Show all ${rows.length}`}</button>}
+        </div>
+      )}
+      <div style={{ color: T.muted, fontSize: 10, marginTop: 8, lineHeight: 1.5 }}>
+        From the ledger's last run, at that day's prices; it does not move with live prices. Each stock: the shares held from before × (price − the close before); shares bought that day are measured from what they cost. Booked: sales closed that day against their cost.
+        {(t.no_prev || []).length ? ` No earlier close for ${t.no_prev.join(", ")}: left out.` : ""}
+        {(t.other_day || []).length ? ` Not priced for this day: ${t.other_day.join(", ")}.` : ""}
+        {(t.accounts_without || []).length ? ` No figure yet for ${t.accounts_without.join(", ")}.` : ""}
+      </div>
+    </div>
+  );
+}
+
 function BookedCard({ rows }) {
   if (!rows || !rows.length) return null;
   const R = [...rows].reverse();
@@ -5958,6 +6036,7 @@ function LedgerPanel({ livePrices }) {
               );
             })()}
           </div>
+          <TodayCard t={data.today} />
           <BookedCard rows={data.booked_by_fy} />
           <ReturnsCard r={data.returns} />
           <MonthlyCard r={data.returns} booked={data.booked_by_month} />
