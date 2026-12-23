@@ -392,6 +392,270 @@ def read_quotes(updated_at, path=None):
     return q["q"]
 
 
+# ── Stoch RSI dip (owner, 23 Dec 2026: "a separate indicator for cycle stocks in season strong and stoch rsi going
+# below 2") ──────────────────────────────────────────────────────────────────
+# The chart pair of scripts/scan.py / the owner's TradingView: RSI 40 (Wilder) -> Stochastic 60 -> K 3 -> D 3, on the
+# cycles.py-adjusted daily closes. Two triggers on a STRONG stock in its season (cycles.py IN_SEASON: the month
+# after the buy month to the month before the sell month):
+#   close  the last session closed with K below the line and the one before did not (told at the next session's
+#          first round: the tested entry is that session's open)
+#   live   K worked out with the live price as today's close is below the line and the last close was not
+# Pure Python (the price loop has no numpy). Tested in research "stoch-dip" (23 Dec 2026): STOCH_NOTE says what it found.
+ST_RSI, ST_LEN, ST_K, ST_D, ST_LINE = 40, 60, 3, 3, 2.0
+ST_WARM = 3 * ST_RSI + ST_LEN + ST_K                  # closes needed before a reading is trusted
+STOCH_NOTE = "In tests (Oct 2024 to Dec 2026, after costs) buying such dips made about +0.5% a trade, no better than other in-season stocks: not proven."
+
+
+def _k1(v):
+    """K for a sentence: one decimal, two where one would read as the line itself (1.97 is not "2.0, below 2")."""
+    t = f"{v:.1f}"
+    return f"{v:.2f}" if t == f"{ST_LINE:.1f}" else t
+
+
+def _rsi_of(ag, al):
+    if al == 0:
+        return 100.0 if ag > 0 else 50.0
+    return 100.0 - 100.0 / (1.0 + ag / al)
+
+
+def _k2(v, n=2):
+    """K rounded for the files and texts, never up onto the line: 1.997 is below it and must not be stored or read as 2."""
+    return min(rnd(v, n), round(ST_LINE - 10 ** -n, n)) if v < ST_LINE else max(rnd(v, n), ST_LINE)
+
+
+def _raw_of(win):
+    lo, hi = min(win), max(win)
+    return 100.0 if hi == lo else (win[-1] - lo) / (hi - lo) * 100.0
+
+
+def stoch_state(closes):
+    """K / D at the last close and what is needed to value a live price as the next close; None if too short."""
+    n = len(closes)
+    if n <= ST_WARM:
+        return None
+    a = 1.0 / ST_RSI
+    ag = al = None
+    rsi = []
+    for i in range(1, n):
+        d = closes[i] - closes[i - 1]
+        g, l = (d if d > 0 else 0.0), (-d if d < 0 else 0.0)
+        if ag is None:
+            ag, al = g, l
+        else:
+            ag, al = ag * (1 - a) + g * a, al * (1 - a) + l * a
+        rsi.append(_rsi_of(ag, al))
+    raw = [_raw_of(rsi[i - ST_LEN + 1:i + 1]) for i in range(len(rsi) - 6, len(rsi))]     # the last 6 raw values
+    ks = [sum(raw[i - ST_K + 1:i + 1]) / ST_K for i in range(2, 6)]                       # the last 4 K values
+    return {"k": ks[-1], "d": sum(ks[-ST_D:]) / ST_D, "k_prev": ks[-2], "ag": ag, "al": al, "last": closes[-1],
+            "rsi_tail": rsi[-(ST_LEN - 1):], "raw_tail": raw[-(ST_K - 1):], "k_tail": ks[-(ST_D - 1):]}
+
+
+def stoch_live(state, price):
+    """(K, D) with `price` as the close of the session after the state's last one."""
+    a = 1.0 / ST_RSI
+    d = price - state["last"]
+    ag = state["ag"] * (1 - a) + (d if d > 0 else 0.0) * a
+    al = state["al"] * (1 - a) + (-d if d < 0 else 0.0) * a
+    raw = _raw_of(state["rsi_tail"] + [_rsi_of(ag, al)])
+    k = (sum(state["raw_tail"]) + raw) / ST_K
+    return k, (sum(state["k_tail"]) + k) / ST_D
+
+
+def stoch_k_series(closes):
+    """K for every close (None until the warm-up is over): the same arithmetic as stoch_state, kept for the history."""
+    n = len(closes)
+    ks = [None] * n
+    if n <= ST_WARM:
+        return ks
+    a = 1.0 / ST_RSI
+    ag = al = None
+    rsi = [None]
+    for i in range(1, n):
+        d = closes[i] - closes[i - 1]
+        g, l = (d if d > 0 else 0.0), (-d if d < 0 else 0.0)
+        if ag is None:
+            ag, al = g, l
+        else:
+            ag, al = ag * (1 - a) + g * a, al * (1 - a) + l * a
+        rsi.append(_rsi_of(ag, al))
+    raw = [None] * n
+    for i in range(ST_LEN, n):                         # a full window of ST_LEN RSI values (the first close has none)
+        raw[i] = _raw_of(rsi[i - ST_LEN + 1:i + 1])
+    for i in range(ST_WARM, n):
+        ks[i] = (raw[i] + raw[i - 1] + raw[i - 2]) / ST_K
+    return ks
+
+
+ST_HIST_DAYS, ST_HIST_COST, ST_HIST_MIN = 10, 0.34, 5      # sessions held; % costs a round trip; events before a label
+
+
+def _wilson_lo(w, n, z=1.2816):
+    """Lower end of an 80% interval for a share w/n: a small sample pulls it down."""
+    if not n:
+        return 0.0
+    p = w / n
+    return (p + z * z / (2 * n) - z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))) / (1 + z * z / n)
+
+
+def stoch_history(bars, row=None):
+    """The stock's own record: every earlier close with K below the line for the first time in a dip, bought at the
+    next session's open and sold at the close ST_HIST_DAYS sessions later, after ST_HIST_COST% costs. Research
+    "stoch-dip" (23 Dec 2026) found this record a WEAK guide to the next dip (see STOCH_NOTE): it is shown as a
+    record, with a score that only says how good and how long the record is."""
+    if not bars or len(bars) <= ST_WARM + ST_HIST_DAYS + 1:
+        return None
+    ks = stoch_k_series([b["c"] for b in bars])
+    ev, busy = [], 0
+    for i in range(ST_WARM + 1, len(bars) - ST_HIST_DAYS):
+        if ks[i] is None or ks[i - 1] is None or not (ks[i] < ST_LINE and ks[i - 1] >= ST_LINE):
+            continue
+        if i < busy or _gap_recent(bars, i):
+            continue                                   # the dip before is still inside its 10 sessions: one event, not two
+        px = bars[i + 1]["o"]
+        if not px or px <= 0:
+            continue
+        busy = i + ST_HIST_DAYS + 1
+        ret = (bars[i + ST_HIST_DAYS]["c"] / px - 1) * 100 - ST_HIST_COST
+        low = (min(b["l"] for b in bars[i + 1:i + ST_HIST_DAYS + 1]) / px - 1) * 100
+        mon = int(bars[i]["date"][5:7])
+        ins = bool(row) and in_season(row, dt.date(2000, mon, 1))
+        ev.append({"date": bars[i]["date"], "ret": round(ret, 2), "low": round(low, 2), "in_season": ins})
+    def stats(L):
+        if not L:
+            return {"n": 0}
+        r = sorted(x["ret"] for x in L)
+        med = lambda v: (v[len(v) // 2] if len(v) % 2 else (v[len(v) // 2 - 1] + v[len(v) // 2]) / 2)
+        up = sum(x > 0 for x in r)
+        return {"n": len(r), "up": up, "median": round(med(r), 2), "mean": round(sum(r) / len(r), 2), "worst": r[0], "best": r[-1],
+                "low_median": round(med(sorted(x["low"] for x in L)), 2), "score": round(100 * _wilson_lo(up, len(r)))}
+    out = stats(ev)
+    out.update({"days": ST_HIST_DAYS, "cost_pct": ST_HIST_COST, "from": bars[0]["date"], "last": ev[-5:],
+                "in_season": stats([x for x in ev if x["in_season"]])})
+    n, up = out["n"], out.get("up", 0)
+    out["label"] = ("too few to judge" if n < ST_HIST_MIN else "good record" if up / n >= 0.7 and out["median"] > 0
+                    else "mixed record" if up / n >= 0.5 and out["median"] > 0 else "poor record")
+    return out
+
+
+def stoch_hist_text(h):
+    """One sentence on the stock's own record, for the alert; "" when there is none."""
+    if not isinstance(h, dict) or not h.get("n"):
+        return ""
+    if h["n"] < ST_HIST_MIN:
+        return f"Its own record: only {h['n']} earlier such close{'s' if h['n'] != 1 else ''}, too few to judge."
+    pct = lambda v: f"{round(v, 1) + 0.0:+.1f}%"                  # no "-0.0%"
+    return (f"Its own record: after {h['n']} earlier closes below {ST_LINE:g}, {h['up']} {'was' if h['up'] == 1 else 'were'} higher "
+            f"{h.get('days', ST_HIST_DAYS)} sessions later (median {pct(h['median'])}, worst {pct(h['worst'])}, after costs). Past dips have not predicted the next one.")
+
+
+def in_season(s, day):
+    """cycles.py IN_SEASON (the dashboard's "IN SEASON" phase): the month after the buy month up to the month before
+    the sell month."""
+    e, hold = s.get("entry"), s.get("hold")
+    if not isinstance(e, int) or isinstance(e, bool) or not 1 <= e <= 12 or not isinstance(hold, int) or hold < 1:
+        return False
+    return 1 <= (day.month - e) % 12 < hold
+
+
+ST_GAP_DAYS, ST_GAP_RATIO = 63, 0.7                   # review L02: a demerger-size gap cycles.py could not adjust
+
+
+def _gap_recent(bars, i=None):
+    """True when one of the ST_GAP_DAYS sessions up to bar i (default the last) closed more than 30% below the close
+    before it on the adjusted bars: an unadjusted demerger or a crash. Either way the reading means nothing for a
+    while, so the indicator stays silent on the stock."""
+    i = len(bars) - 1 if i is None else i
+    return any(bars[j]["c"] < ST_GAP_RATIO * bars[j - 1]["c"] for j in range(max(1, i - ST_GAP_DAYS + 1), i + 1))
+
+
+def stoch_nightly(bars):
+    """The nightly file's stoch block for one stock: K / D at the last close, and since when K has been below the line."""
+    st = stoch_state([b["c"] for b in bars]) if bars and not _gap_recent(bars) else None
+    if not st:
+        return None
+    out = {"k": _k2(st["k"]), "d": rnd(st["d"]), "k_prev": _k2(st["k_prev"]), "date": bars[-1]["date"],
+           "below": st["k"] < ST_LINE, "line": ST_LINE}
+    if out["below"]:                                   # first session of this run below the line (20 back at most)
+        since = bars[-1]["date"]
+        for back in range(1, 21):
+            prev = stoch_state([b["c"] for b in bars[:-back]])
+            if not prev or prev["k"] >= ST_LINE:
+                break
+            since = bars[-back - 1]["date"]
+        out["since"] = since
+    return out
+
+
+def stoch_signals(summary, live, now, bars_fn):
+    """This round's Stoch RSI readings for STRONG stocks in season: ({symbol: {"k","d","k_close","price","at",
+    "signal": "live" | "close" | None}}, counts). Needs the daily history up to the previous session at Kite's previous
+    close, like the levels; nothing once continuous trading has ended."""
+    import market_session as M
+    day = now.date()
+    s_ = M.session(day)
+    st = {"stoch_universe": 0, "stoch_ok": 0, "stoch_below": 0}
+    if not s_ or s_[2] != "regular session":
+        return {}, st
+    prices, prev = live.get("prices") or {}, live.get("prev_close") or {}
+    at = str(live.get("updated_at") or "")[11:16] or now.strftime("%H:%M")
+    traded = set(live["traded_today"]) if isinstance(live.get("traded_today"), list) else None
+    want = _prev_session(day)
+    out = {}
+    for s in strong_rows(summary):
+        sym = s["symbol"]
+        if not in_season(s, day):
+            continue
+        st["stoch_universe"] += 1
+        p, pc = prices.get(sym), prev.get(sym)
+        if not _num(p) or p <= 0 or not _num(pc) or pc <= 0 or not want:
+            continue
+        try:
+            bars = [b for b in bars_fn(sym) if b["date"] < day.isoformat()]
+        except Exception:
+            bars = []
+        if not bars or bars[-1]["date"] < want.isoformat() or abs(bars[-1]["c"] / pc - 1) > PREV_TOL:
+            continue                                   # history not up to the last session (or a split/bonus today)
+        if _gap_recent(bars):
+            continue                                   # an unadjusted demerger-size gap in the last quarter: stay silent
+        state = stoch_state([b["c"] for b in bars])
+        if not state:
+            continue
+        st["stoch_ok"] += 1
+        # no trade yet today: Kite's last_price is yesterday's last trade. Valued as a new close it still rolls the K
+        # window on and can read below the line on its own, so the last close's reading stands until the stock trades.
+        k, d = stoch_live(state, p) if traded is None or sym in traded else (state["k"], state["d"])
+        sig = None
+        if state["k"] < ST_LINE and state["k_prev"] >= ST_LINE:
+            sig = "close"                              # yesterday's close went below the line
+        elif k < ST_LINE and state["k"] >= ST_LINE and now <= M.continuous_end(day, False):
+            sig = "live"
+        if k < ST_LINE or state["k"] < ST_LINE:
+            st["stoch_below"] += 1
+        out[sym] = {"k": _k2(k), "d": rnd(d), "k_close": _k2(state["k"]), "close_date": bars[-1]["date"], "price": p,
+                    "at": at, "signal": sig}
+    return out, st
+
+
+def _stoch_alert(sym, x, label, hist=None):
+    """(key, title, body, priority, tags) for one Stoch RSI dip. No quantity, no cost."""
+    if x["signal"] == "close":
+        title = f"📉 {sym} Stoch RSI closed below {ST_LINE:g} · dip watch"
+        what = (f"{sym} closed on {x['close_date'][8:10]}/{x['close_date'][5:7]} with Stoch RSI K at {_k1(_k2(x['k_close']))}. "
+                f"At {x['at']} it is {rupees(x['price'])} with K {_k1(_k2(x['k']))}, "
+                f"{'still below' if x['k'] < ST_LINE else 'back above'} {ST_LINE:g}.")
+    else:
+        title = f"📉 {sym} Stoch RSI below {ST_LINE:g} now · dip watch"
+        what = (f"{sym} is {rupees(x['price'])} at {x['at']} with Stoch RSI K {_k1(_k2(x['k']))}. "
+                f"It was {_k1(_k2(x['k_close']))} at the last close and can change until the close.")
+    try:                                               # an incomplete record costs its sentence, not the round's alerts
+        rec = stoch_hist_text(hist)
+    except Exception:
+        rec = ""
+    body = (f"{what} Next: check the chart and the news. STRONG, {label}. {rec + ' ' if rec else ''}{STOCH_NOTE} "
+            f"Not a buy signal on its own.")
+    return (f"stk:{sym}:{x['signal']}", title, body, 3, "chart_with_downwards_trend")
+
+
 def live_signals(summary, live, quotes, nightly, now, data_dir=None, bars_fn=None):
     """Detections for this round: ({symbol: [signal dict]}, {symbol: live dict}, status counts).
     Only regular sessions; levels need the daily history up to the previous session at Kite's previous close."""
@@ -535,6 +799,11 @@ def live_alerts(summary, live, nightly, now, quotes=None, data_dir=None, bars_fn
     new ones into a single ping."""
     if quotes is None:
         quotes = read_quotes(str(live.get("updated_at") or ""))
+    _base_fn, _memo = bars_fn or (lambda sym: daily_bars(sym, data_dir)), {}
+    def bars_fn(sym):                                  # one read per stock per round (levels and Stoch RSI share it)
+        if sym not in _memo:
+            _memo[sym] = _base_fn(sym)
+        return _memo[sym]
     found, livemap, st = live_signals(summary, live, quotes, nightly, now, data_dir, bars_fn)
     rows = {s["symbol"]: s for s in strong_rows(summary)}
     nst = (nightly or {}).get("stocks") or {}
@@ -550,6 +819,23 @@ def live_alerts(summary, live, nightly, now, quotes=None, data_dir=None, bars_fn
             INFO[key] = (sym, x, ctx)
             title, body = _alert_texts(sym, [x], ctx)
             out.append((key, title, body, 3, "eyes"))
+    try:                                               # Stoch RSI dips: their own alerts, a fault costs only these
+        sk, st2 = stoch_signals(summary, live, now, bars_fn)
+        st.update(st2)
+        for sym, x in sk.items():
+            livemap.setdefault(sym, {"price": x["price"], "at": x["at"]})["stoch"] = x
+            if x["signal"]:
+                r_ = rows[sym]
+                x_ = r_.get("exit") if isinstance(r_.get("exit"), int) and 1 <= r_.get("exit") <= 12 else (r_["entry"] - 1 + r_["hold"]) % 12 + 1
+                lab_ = f"in season ({MONTHS[r_['entry'] - 1]}–{MONTHS[x_ - 1]})"
+                try:                                   # a bad nightly record costs its sentence, not every stock's alert
+                    a_ = _stoch_alert(sym, x, lab_, ((nst.get(sym) or {}).get("stoch") or {}).get("hist"))
+                except Exception:
+                    a_ = _stoch_alert(sym, x, lab_)
+                out.append(a_)
+    except Exception as e:
+        st["stoch_failed"] = True                      # notify.py counts it like any other check that raised
+        print(f"::warning::Stoch RSI dip check skipped this round ({type(e).__name__})")
     return out, found, livemap, st
 
 
@@ -591,6 +877,14 @@ def _merge_today(old, today, found, livemap, st, now):
                 sigs.append(dict(x, symbol=sym, first_seen=now.strftime("%H:%M")))
                 have.add((sym, x["signal"]))
     doc["signals"] = sigs
+    sk = [x for x in doc.get("stoch") or [] if isinstance(x, dict)]          # Stoch RSI dips: first sighting kept
+    have_k = {(x.get("symbol"), x.get("signal")) for x in sk}
+    for sym, lm in livemap.items():
+        x = lm.get("stoch") if isinstance(lm, dict) else None
+        if isinstance(x, dict) and x.get("signal") and (sym, x["signal"]) not in have_k:
+            sk.append(dict(x, symbol=sym, first_seen=now.strftime("%H:%M")))
+            have_k.add((sym, x["signal"]))
+    doc["stoch"] = sk
     lv = doc.get("live") if isinstance(doc.get("live"), dict) else {}
     lv.update(livemap)
     doc["live"] = lv
@@ -612,9 +906,9 @@ def record_today(priv, found, livemap, st, now):
         loc = {}
     if not isinstance(loc, dict) or loc.get("date") != today:
         loc = {"date": today, "signals": [], "live": {}, "_written": 0}
-    n0 = len(loc.get("signals") or [])
+    n0 = len(loc.get("signals") or []) + len(loc.get("stoch") or [])
     loc = _merge_today(loc, today, found, livemap, st, now)
-    new_sig = len(loc["signals"]) > n0
+    new_sig = len(loc["signals"]) + len(loc.get("stoch") or []) > n0
     due = new_sig or now.timestamp() - float(loc.get("_written") or 0) >= RECORD_EVERY
     wrote = False
     if due and priv is not None and getattr(priv, "ok", False):
@@ -623,9 +917,12 @@ def record_today(priv, found, livemap, st, now):
             doc = _merge_today(old if isinstance(old, dict) else None, today, {}, {}, st, now)
             have = {(x.get("symbol"), x.get("signal")) for x in doc["signals"]}
             doc["signals"] += [x for x in loc["signals"] if (x.get("symbol"), x.get("signal")) not in have]
+            have_k = {(x.get("symbol"), x.get("signal")) for x in doc.get("stoch") or []}
+            doc["stoch"] = (doc.get("stoch") or []) + [x for x in loc.get("stoch") or [] if (x.get("symbol"), x.get("signal")) not in have_k]
             doc["live"].update(loc.get("live") or {})
             priv.put_json(TODAY_PATH, doc, f"cycle signals {today}", sha, retries=1)
             loc["signals"] = doc["signals"]
+            loc["stoch"] = doc["stoch"]
             loc["_written"] = now.timestamp()
             wrote = True
         except Exception as e:
@@ -740,6 +1037,13 @@ def build_stock(sym, row, as_of, public, nifty, minutes, dh, dk, bars, prev, res
     out["levels"] = {k: rnd(v) for k, v in lv.items()}
     out["dist_pct"] = {k: dist_pct(v, close) for k, v in lv.items()}
     out["breaks"] = recent_breaks(bars)
+    try:                                               # Stoch RSI (40/60) at the last close, and whether the stock is in season
+        out["stoch"] = stoch_nightly(bars)
+        if out["stoch"]:
+            out["stoch"]["in_season"] = in_season(row, next_day)
+            out["stoch"]["hist"] = stoch_history(bars, row)
+    except Exception:
+        out["stoch"] = None
     sess = rep.get("sessions") or []
     if sess:
         c = sess[-1].get("context") or {}
@@ -881,6 +1185,113 @@ def research_shas(priv):
             and x.get("name") in ("per_stock.csv", "per_stock.csv.gz", "breakouts.csv")} if isinstance(got, list) else {}
 
 
+# ── alert track record (owner, 23 Dec 2026: "a track record for every alert type") ─────────────────────────────
+# Every phone alert about a cycle stock is already kept by notify.py, one key a day, in the private
+# notify/state-YYYY-MM.json. The nightly run reads those keys back and writes, per alert type, what the stock did
+# next: from the close of the alert's day to the close 5 and 10 sessions later, after REC_COST% costs, beside the
+# average STRONG stock that could get alerts that day (universe(): buy window to sell month). A repeat of the same
+# alert on the same stock inside a counted window is left out: one move, not several. The alert's own time and price are
+# not on record, so the day's close stands in for the entry: a record of what followed, not a tested trading rule.
+REC_PATH = "market/alert_record.json"
+REC_FROM = "2026-11"                                  # the first month notify.py kept its state
+REC_COST = 0.34
+REC_LABEL = {"sig:h20": "Broke its 20-day high", "sig:h55": "Broke its 55-day high", "sig:h52w": "Broke its 52-week high",
+             "sig:res": "Broke tested resistance", "sig:vol": "Volume 3x+ its usual", "sig:combo": "Level break with 2x volume",
+             "dip-early": "Down 3%+ in the day (heads-up)", "dip-close": "Down 3%+ near the close",
+             "dip3-close": "Down 5-12% over 3 days", "stk:live": "Stoch RSI below 2 in the day", "stk:close": "Stoch RSI closed below 2 (sent next session)"}
+
+
+def alert_events(states):
+    """{(day, type, symbol)} from notify.py's monthly state files (each {"YYYY-MM-DD": [alert keys], ...})."""
+    out = set()
+    for doc in states:
+        if not isinstance(doc, dict):
+            continue
+        for day, keys in doc.items():
+            if not (isinstance(day, str) and len(day) == 10 and day[4] == "-" and isinstance(keys, list)):
+                continue
+            for k in keys:
+                p = str(k).split(":")
+                if len(p) < 2 or p[1] == "batch" or not p[1]:
+                    continue
+                if p[0] == "sig" and len(p) >= 3:
+                    for g in p[2].split("+"):
+                        if f"sig:{g}" in REC_LABEL:
+                            out.add((day, f"sig:{g}", p[1]))
+                elif p[0] == "stk" and len(p) >= 3 and f"stk:{p[2]}" in REC_LABEL:
+                    out.add((day, f"stk:{p[2]}", p[1]))
+                elif p[0] in REC_LABEL:
+                    out.add((day, p[0], p[1]))
+    return out
+
+
+def alert_record(states, summary, bars_fn, as_of):
+    """The private market/alert_record.json. Counts and returns only; symbols appear in the last few events of a type."""
+    ev = sorted(alert_events(states))
+    cache = {}
+    def series(sym):
+        if sym not in cache:
+            try:
+                b = [x for x in bars_fn(sym) if x["date"] <= as_of]
+            except Exception:
+                b = []
+            cache[sym] = ({x["date"]: i for i, x in enumerate(b)}, [x["c"] for x in b])
+        return cache[sym]
+    def fwd(sym, day, n):
+        idx, c = series(sym)
+        i = idx.get(day)
+        if i is None or i + n >= len(c) or not c[i] or gap(c, i, n):
+            return None
+        return (c[i + n] / c[i] - 1) * 100
+    def gap(c, i, n):                                  # a demerger-size gap cycles.py could not adjust: not a return
+        return any(c[j] < ST_GAP_RATIO * c[j - 1] for j in range(i + 1, min(i + n + 1, len(c))))
+    def split(mine, n):                                # (alerts that count, repeats left out, alerts without usable prices)
+        keep, rep, bad, busy = [], 0, 0, {}
+        for d, s in mine:
+            idx, c = series(s)
+            i = idx.get(d)
+            if i is None or gap(c, i, n):
+                bad += 1
+            elif i < busy.get(s, 0):
+                rep += 1
+            else:
+                busy[s] = i + n
+                keep.append((d, s))
+        return keep, rep, bad
+    mkt = {}
+    def market(day, n):                                # the average STRONG stock that could get alerts that day
+        if (day, n) not in mkt:
+            v = [x for x in (fwd(s, day, n) for s in universe(summary, dt.date.fromisoformat(day))) if x is not None]
+            mkt[(day, n)] = sum(v) / len(v) if len(v) >= 20 else None
+        return mkt[(day, n)]
+    med = lambda v: (sorted(v)[len(v) // 2] if len(v) % 2 else (sorted(v)[len(v) // 2 - 1] + sorted(v)[len(v) // 2]) / 2)
+    types = []
+    for key, label in REC_LABEL.items():
+        mine = [(d, s) for d, k, s in ev if k == key]
+        if not mine:
+            continue
+        row = {"key": key, "label": label, "n": len(mine), "first": mine[0][0], "latest": mine[-1][0]}
+        for n in (5, 10):
+            keep, rep, bad = split(mine, n)
+            r = [(d, s, fwd(s, d, n)) for d, s in keep]
+            done = [(d, s, x - REC_COST) for d, s, x in r if x is not None]
+            ex = [x + REC_COST - market(d, n) for d, s, x in done if market(d, n) is not None]
+            row[f"s{n}"] = ({"done": len(done), "up": sum(x > 0 for _, _, x in done), "mean": rnd(sum(x for _, _, x in done) / len(done)),
+                             "median": rnd(med([x for _, _, x in done])), "worst": rnd(min(x for _, _, x in done)),
+                             "best": rnd(max(x for _, _, x in done)), "days": len({d for d, _, _ in done}),
+                             "vs_strong": rnd(sum(ex) / len(ex)) if ex else None} if done else {"done": 0})
+            row[f"s{n}"].update({"repeats": rep, "no_price": bad})
+            if n == 5:
+                row["last"] = [{"d": d, "s": s, "r": rnd(x)} for d, s, x in done[-6:]]
+        types.append(row)
+    return {"as_of": as_of, "generated_at": dt.datetime.now(IST).strftime("%Y-%m-%d %H:%M IST"), "from": ev[0][0] if ev else None,
+            "cost_pct": REC_COST, "events": len(ev), "types": types,
+            "note": ("From the close of the alert's day to the close 5 and 10 sessions later, after costs; vs_strong is the "
+                     "gap to the average STRONG stock in its buy window, season or sell month that day (today's STRONG list; "
+                     "before costs on both sides). A repeat on the same stock inside a counted window is left out. The alert's "
+                     "own time and price are not on record. A record of what followed, not a tested rule.")}
+
+
 def main():
     import stock_snapshot as SS
     import intraday_study as isd
@@ -932,6 +1343,7 @@ def main():
         # built for this session with its 1-minute data and the same research-04 files is kept (CS_FORCE=1 rebuilds).
         if (os.environ.get("CS_FORCE") != "1" and prev and prev.get("as_of") == as_of and prev.get("minute_as_of_ok")
                 and prev.get("nifty_as_of_ok")
+                and any(isinstance(x, dict) and "stoch" in x for x in (prev.get("stocks") or {}).values())   # built before the Stoch RSI block: rebuild
                 and (prev.get("research_shas") or {}) == rsh):
             print(f"Already built for the {as_of} session with its 1-minute data - nothing to do.")
             return 0
@@ -940,6 +1352,18 @@ def main():
         doc["research_shas"] = rsh
         rel.priv.put_bytes(OUT_PATH, isd.to_json(doc), f"cycle signals: {as_of}")
         print("Written: 1 file to the private repo.")
+        try:                                           # alert track record: an add-on, never fails the build
+            y, m = int(REC_FROM[:4]), int(REC_FROM[5:7])
+            states = []
+            while f"{y:04d}-{m:02d}" <= as_of[:7]:
+                # a month that is missing reads as None; one that can't be read raises: yesterday's record stays
+                states.append(rel.priv.get_json(f"notify/state-{y:04d}-{m:02d}.json", None)[0])
+                y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+            rec = alert_record(states, summary_doc.get("stocks") or [], lambda sym: daily_bars(sym, data_dir), as_of)
+            rel.priv.put_bytes(REC_PATH, isd.to_json(rec), f"alert record: {as_of}")
+            print(f"Alert record: {rec['events']} alerts in {len(rec['types'])} types.")
+        except Exception as e:
+            print(f"::warning::alert record not written ({type(e).__name__})")
     st = doc["stocks"].values()
     print(f"STRONG stocks: {len(doc['stocks'])}; failed: {failed}; with profile: {sum(1 for x in st if x.get('profile'))}; "
           f"with indicators: {sum(1 for x in st if x.get('ind'))}; breaks (10 sessions): "

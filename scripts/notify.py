@@ -1143,6 +1143,8 @@ def main():
             a_s, f_s, l_s, st_s = CS.live_alerts(summ_, live, CS.nightly_doc(priv, now), now)
             alerts += a_s
             sig_rec = (f_s, l_s, st_s)
+            if st_s.get("stoch_failed"):
+                SKIPPED.append("stoch")   # 3 rounds in a row -> the loop's own notice, like the other checks
             if st_s.get("priced") and 2 * st_s.get("levels_stale", 0) > st_s["priced"] and now.time() >= dt.time(9, 45):
                 alerts.append(("sys:levels-stale", "⚠️ Level WATCH alerts are off",
                                f"{st_s['levels_stale']} of {st_s['priced']} cycle stocks have no daily history up to the previous "
@@ -1251,6 +1253,8 @@ def main():
                             " at the day-10 close. All ✓ held in latest test. * = buy month: misses avg about −7%, 1 in 11–22"
                             " lost over 10%."),
              "dip-early": ("👀", "STRONG cycle stocks down 3%+ today (heads-up)", ""),
+             "stk": ("📉", "in-season STRONG cycle stocks: Stoch RSI went below 2 (dip watch)",
+                     " Below 2 at the last close or at today's price; some may be back above it. Each stock's reading is on the Cycles tab. Not buy signals on their own."),
              "swing-t": ("🎯", "swing targets reached", ""), "swing-s": ("🛑", "swing exit levels reached", ""),
              "gtt-fired": ("✅", "GTTs triggered", " Check the orders in Kite."),
              "gtt-hit": ("⚡", "stocks at their GTT trigger", " Check the orders in Kite."),
