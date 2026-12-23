@@ -362,7 +362,7 @@ const RAW_BASE    = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_R
 // instead of requiring a manual file diff to find out. This exists because
 // PWA/service-worker caching has repeatedly made "is this actually deployed
 // yet" the hardest part of diagnosing issues in this app.
-const BUILD_VERSION = "2026-12-22.3";
+const BUILD_VERSION = "2026-12-23.1";
 
 // NSE trading calendar — keep in step with scripts/market_session.py.
 // Special sessions on a weekend (Diwali Muhurat) and weekday holidays.
@@ -4784,6 +4784,23 @@ function DashboardPicks({ ledger, livePrices }) {
     .sort((a, b) => (b.open - a.open) || b.start.localeCompare(a.start) || String(a._acct || "").localeCompare(String(b._acct || "")));
   const nBeat = shown.filter(p => nk(p) === "beat").length, nBehind = shown.filter(p => nk(p) === "behind").length;
   const list = shown.filter(p => nf === "all" || nk(p) === nf);
+  // Biggest winners and losers (owner, 23 Dec 2026): the few picks that decide the total. Booked view: picks with
+  // a booked sale, by booked profit. Portfolio view: every pick shown, by its profit or loss at today's prices.
+  const ranked = (isBk ? shown.filter(p => p._bkSales > 0) : shown).filter(p => typeof p.pnl === "number" && Math.round(p.pnl) !== 0);
+  const TOPN = 3;
+  const winners = ranked.filter(p => p.pnl > 0).sort((a, b) => b.pnl - a.pnl).slice(0, TOPN);
+  const losers = ranked.filter(p => p.pnl < 0).sort((a, b) => a.pnl - b.pnl).slice(0, TOPN);
+  const restPnl = ranked.reduce((a, p) => a + p.pnl, 0) - winners.concat(losers).reduce((a, p) => a + p.pnl, 0);
+  const topRow = p => {
+    const e = typeof p.nifty_pnl === "number" ? p.pnl - p.nifty_pnl : null;
+    return (
+      <div key={`${p._acct || ""}-${p.symbol}-${p.start}`} data-top-pick={p.symbol} style={{ display: "flex", justifyContent: "space-between", gap: 6, fontSize: 11.5, padding: "3px 0" }}>
+        <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}><b style={{ color: T.text }}>{p.symbol}</b>{p._acct ? <span style={{ color: T.muted, fontSize: 9 }}> {p._acct}</span> : null}{p.open ? <span style={{ color: T.muted, fontSize: 9 }}> · open</span> : null}</span>
+        <span style={{ textAlign: "right", whiteSpace: "nowrap" }}><b style={{ color: p.pnl >= 0 ? T.green : T.red }}>{sgnRs(p.pnl)}</b>
+          {e != null && <span style={{ color: T.muted, fontSize: 9, display: "block" }}>{Math.round(e) === 0 ? "level with Nifty" : `${e > 0 ? "▲" : "▼"} ${rsW(e)} vs Nifty`}</span>}</span>
+      </div>
+    );
+  };
   const S = picksSummary(shown, asOf);
   const ahead = S.npnl != null ? S.pnl - S.npnl : null;
   // booked totals: FD / Nifty only when every pick with a sale has the figure (never a part sum)
@@ -4887,6 +4904,16 @@ function DashboardPicks({ ledger, livePrices }) {
         </div>
       )}
 
+      {ranked.length > 2 * TOPN && (winners.length > 0 || losers.length > 0) && (
+        <div data-top-picks={isBk ? "booked" : "portfolio"} style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 12, padding: 12, marginBottom: 12 }}>
+          <div style={{ color: T.muted, fontSize: 11, letterSpacing: 0.5, marginBottom: 6 }}>🏆 BIGGEST WINNERS AND LOSERS · {isBk ? "BOOKED" : "AT TODAY'S PRICES"}</div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
+            <div style={{ minWidth: 0 }}><div style={{ color: T.green, fontSize: 10, fontWeight: 800 }}>WINNERS {sgnRs(winners.reduce((a, p) => a + p.pnl, 0))}</div>{winners.length ? winners.map(topRow) : <div style={{ color: T.muted, fontSize: 11 }}>none</div>}</div>
+            <div style={{ minWidth: 0 }}><div style={{ color: T.red, fontSize: 10, fontWeight: 800 }}>LOSERS {sgnRs(losers.reduce((a, p) => a + p.pnl, 0))}</div>{losers.length ? losers.map(topRow) : <div style={{ color: T.muted, fontSize: 11 }}>none</div>}</div>
+          </div>
+          <div style={{ color: T.muted, fontSize: 10, marginTop: 6, lineHeight: 1.5 }}>The other {ranked.length - winners.length - losers.length} pick{ranked.length - winners.length - losers.length === 1 ? "" : "s"} add up to {sgnRs(restPnl)}. Follows the filters above{isBk ? "; dividends are in each pick's figure" : ""}.</div>
+        </div>
+      )}
       {nf !== "all" && list.length > 0 && <div data-nifty-note style={{ color: T.muted, fontSize: 11, marginBottom: 8 }}>Showing the {list.length} pick{list.length === 1 ? "" : "s"} {nf === "beat" ? "beating" : "behind"} Nifty 50; the box above counts all {shown.length}.</div>}
       {list.map(p => <PickCard key={`${p._acct || ""}-${p.symbol}-${p.start}`} p={p} added={isAdded(p)} acct={p._acct} />)}
       {list.length === 0 && <div style={{ color: T.muted, textAlign: "center", padding: 30, fontSize: 12 }}>No picks match.</div>}
