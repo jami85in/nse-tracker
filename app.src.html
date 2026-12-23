@@ -362,7 +362,7 @@ const RAW_BASE    = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_R
 // instead of requiring a manual file diff to find out. This exists because
 // PWA/service-worker caching has repeatedly made "is this actually deployed
 // yet" the hardest part of diagnosing issues in this app.
-const BUILD_VERSION = "2026-12-23.8";
+const BUILD_VERSION = "2026-12-23.9";
 
 // NSE trading calendar — keep in step with scripts/market_session.py.
 // Special sessions on a weekend (Diwali Muhurat) and weekday holidays.
@@ -3475,7 +3475,7 @@ function csResearch(st, sigKey) {
 // at the last close in the nightly file (stocks[sym].stoch) and, for STRONG stocks in season, the live one in the
 // today file (live[sym].stoch, with stoch[] = the first time today's signal was seen). Display only.
 const CS_ST_LINE = 2;
-const CS_STOCH_SCORE = false;   // the owner asked for a confidence score; three reviews found a stock's own record does not predict its next dip (a score would read as a forecast). Off until he decides; true shows "past record: mixed (score 43 of 100)".
+const CS_STOCH_SCORE = true;    // the owner asked for a confidence score and, told that a stock's own record does not predict its next dip, chose to show it beside the record (23 Dec 2026): "past record: mixed (score 43 of 100)". It rates the record, not the chance of a gain.
 const CS_STOCH_NOTE = "Dip watch, not a buy signal. K is the fast line of your Stoch RSI chart (40, 60, 3, 3). Tested on Oct 2024 to Dec 2026 with each season fitted only on earlier prices, after costs: buying in-season STRONG dips at the next open made about +0.5% a trade when sold once K was back above 50 (70 trades, 53% won, likely range -3% to +4%) and +0.4% when sold 10 sessions later, no better than other in-season stocks on the same days. Not proven. With MODERATE stocks added (734 trades) the average was +1.1%, about 4 in 10 trades first fell 10% or more, and the typical wait was 26 sessions. A stock's own record has not usefully predicted its next dip: read it as history, not as the chance of a gain. Delisted stocks are missing from the test, which flatters these figures.";
 const csStK = v => { const t = v.toFixed(1); return t === CS_ST_LINE.toFixed(1) ? v.toFixed(2) : t; };   // 1.97 must not read "2.0, below 2"
 const csStDay = d => cyDate(d).replace(/ \d\d$/, "");
