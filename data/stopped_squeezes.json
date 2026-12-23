@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-22 17:09 IST",
+ "updated": "2026-12-23 17:18 IST",
  "note": "Squeezes that traded at or under their stop (entry less 7%, daily low). Each is a closed, losing signal.",
  "stopped": [
   {
@@ -254,6 +254,17 @@
    "stopped_price": 512.38,
    "result_pct": -7.0,
    "recorded": "2026-12-22"
+  },
+  {
+   "symbol": "DRREDDY",
+   "list": "countertrend",
+   "entry_date": "2026-12-03",
+   "entry_price": 1405.0,
+   "stop": 1306.65,
+   "stopped_date": "2026-12-23",
+   "stopped_price": 1306.65,
+   "result_pct": -7.0,
+   "recorded": "2026-12-23"
   }
  ]
 }
