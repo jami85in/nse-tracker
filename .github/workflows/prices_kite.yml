@@ -87,9 +87,11 @@ jobs:
           python-version: "3.11"
 
       - name: Install dependencies
-        run: pip install kiteconnect
+        timeout-minutes: 10      # a hung download fails the run (and is reported) instead of holding the alerts
+        run: pip install kiteconnect==5.2.2
 
       - name: Sync Zerodha holdings first
+        timeout-minutes: 5       # optional step: if it hangs, the price loop and alerts still start
         continue-on-error: true
         env:
           KITE_API_KEY: ${{ secrets.KITE_API_KEY }}
@@ -160,6 +162,11 @@ jobs:
           # pushes a waiting Kite job out of the kite-historical queue (review 27 Nov 2026).
           echo "LOOP_BEFORE_CLOSE=1" >> "$GITHUB_ENV"
 
+          # 15:00-15:30 IST, around the buy-at-close alerts (review 24 Dec 2026): alerts go out right after the
+          # price fetch, before the push and trade sync; the holdings sync and backfill check wait.
+          C1=$(TZ=Asia/Kolkata date -d "today 15:00" +%s); C2=$(TZ=Asia/Kolkata date -d "today 15:30" +%s)
+          BAD_LIST="$RUNNER_TEMP/alert_scripts_failed"; rm -f "$BAD_LIST"   # read by the last step of this job
+
           token_fresh() {
             python - <<'PY'
           import sys
@@ -188,6 +195,7 @@ jobs:
             if "$@"; then FAILS[$name]=0; return 0; fi
             n=$(( ${FAILS[$name]:-0} + 1 )); FAILS[$name]=$n
             echo "::warning::$name failed at $(ist) ($n round(s) in a row)"
+            if [ "$n" = "3" ]; then echo "$name" >> "$BAD_LIST"; echo "::error::$name failed 3 rounds in a row at $(ist)"; fi
             if [ -n "$NTFY_TOPIC" ] && [ "$n" -ge 3 ] && { [ $(( ROUND - LAST_NOTICE )) -ge 90 ] || [ "${NAMED#* $name }" = "$NAMED" ]; }; then
               for k in "${!FAILS[@]}"; do [ "${FAILS[$k]}" -ge 3 ] && bad="$bad scripts/$k.py"; done
               LAST_NOTICE=$ROUND; NAMED=" ${bad//scripts\//} "; NAMED=${NAMED//.py/}
@@ -201,7 +209,8 @@ jobs:
           waited=0; fetched=0
           while [ "$(now)" -lt "$END" ]; do
             ROUND=$((ROUND+1))
-            RSTART=$(now)
+            RSTART=$(now); CLOSING=0; TOLD=0
+            if [ "$RSTART" -ge "$C1" ] && [ "$RSTART" -lt "$C2" ]; then CLOSING=1; fi
             # pick up script fixes pushed during the session (notify.py, trade_watch.py)
             # (bash -e: every fallback must succeed, or one network blip would end the loop for the day)
             git pull -q --rebase --autostash origin main || { git rebase --abort 2>/dev/null || true; git reset -q --hard origin/main || true; }
@@ -210,14 +219,15 @@ jobs:
               # first step's sync found no fresh token and the login's own run only waits in the queue (cancelled at
               # the hand-over). Sync on the first logged-in round and then hourly (today's delivery buys come in
               # from positions), so new holdings get live prices and swing alerts the same day (review 28 Nov 2026).
-              if [ "$(( $(now) - ${HOLD_AT:-0} ))" -ge 3600 ]; then
+              if [ "$CLOSING" = "0" ] && [ "$(( $(now) - ${HOLD_AT:-0} ))" -ge 3600 ]; then
                 HOLD_AT=$(now)
                 timeout 120 python scripts/fetch_zerodha_holdings.py > /dev/null || { echo "::warning::holdings sync failed at $(ist)"; HOLD_AT=$(( $(now) - 3000 )); }
                 timeout 120 python scripts/fetch_family_holdings.py > /dev/null || echo "::warning::family holdings sync failed at $(ist)"
                 git add data/zerodha_holdings.json data/family_holdings.json 2>/dev/null || true   # bash -e: never end the loop
               fi
               # a stalled fetch must not hang the loop (the worker can't restart a run that looks alive)
-              timeout 300 python scripts/prices_kite.py || echo "::warning::price fetch failed at $(ist) — will retry"
+              timeout $(( CLOSING ? 120 : 300 )) python scripts/prices_kite.py || echo "::warning::price fetch failed at $(ist) — will retry"
+              if [ "$CLOSING" = "1" ]; then guard notify timeout 240 python scripts/notify.py; TOLD=1; fi
               git add data/prices_live.json
               if ! git diff --staged --quiet; then
                 git commit -q -m "prices(kite): $(date -u +'%H:%M UTC')"
@@ -266,7 +276,7 @@ jobs:
             # HUF login, for wife/mother. Prints nothing about trades.
             guard trade_watch timeout 240 python scripts/trade_watch.py
             # Phone alerts (ntfy): swing levels, GTT triggers, STRONG cycle dips.
-            guard notify timeout 240 python scripts/notify.py
+            [ "$TOLD" = "1" ] || guard notify timeout 240 python scripts/notify.py
             # Once a day from 08:45 IST: one summary before the open (login, scan, ledger, watchdog,
             # 1-minute backfill) - scripts/watchdog.py --morning; replaces a laptop-bound check
             guard watchdog timeout 240 python scripts/watchdog.py --morning
@@ -275,7 +285,7 @@ jobs:
             # 08:43 login until a manual start at 12:20). Checked at most every 30 minutes; a queued
             # Minute-candles run is never pushed out (one concurrency group: a newer pending run
             # cancels an older one), and nothing starts once every month is downloaded.
-            if [ "$(( $(now) - ${BF_CHECKED:-0} ))" -ge 1800 ] && token_fresh >/dev/null 2>&1; then
+            if [ "$CLOSING" = "0" ] && [ "$(( $(now) - ${BF_CHECKED:-0} ))" -ge 1800 ] && token_fresh >/dev/null 2>&1; then
               BF_CHECKED=$(now)
               LEFT=$(python - 2>/dev/null <<'PY' || true
           import sys
@@ -448,3 +458,13 @@ jobs:
               -d "The price-loop run failed at $(TZ=Asia/Kolkata date +'%H:%M IST'). The login worker's 15-minute check starts a new one; if it doesn't within 15 minutes, start 'NSE Live Price Update (Kite Connect)' in GitHub Actions." \
               "https://ntfy.sh/$NTFY_TOPIC" > /dev/null || true
           fi
+
+      # The loop carries on when an alert script fails, so the run stayed green (review 24 Dec 2026). Must stay
+      # the last step: a red mark set earlier would make the phone step above report a stopped loop.
+      - name: Mark the run red if alert scripts kept failing
+        if: ${{ !cancelled() }}
+        run: |
+          BAD_LIST="$RUNNER_TEMP/alert_scripts_failed"
+          [ -s "$BAD_LIST" ] || { echo "No alert script failed 3 rounds in a row."; exit 0; }
+          echo "::error::Failed 3 or more rounds in a row today: $(sort -u "$BAD_LIST" | paste -sd' '). Some phone alerts or trade syncs may be missing. See the price loop log above."
+          exit 1
