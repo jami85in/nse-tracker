@@ -1274,8 +1274,9 @@ def as_of_date(summary_doc, data_dir, end=None):
 def research_shas(priv):
     """{file name: blob sha} of the research-04 outputs in the private repo ({} if none / unreadable)."""
     import urllib.error, urllib.request
-    try:
-        with urllib.request.urlopen(urllib.request.Request(priv.base + R04_DIR, headers=priv.hdr), timeout=60) as r:
+    from private_repo import PrivateRepo
+    try:   # _req: the key never follows a redirect to another address
+        with urllib.request.urlopen(PrivateRepo._req(priv.base + R04_DIR, priv.hdr), timeout=60) as r:
             got = json.load(r)
     except (urllib.error.URLError, ValueError, OSError):
         return {}

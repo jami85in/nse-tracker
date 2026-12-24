@@ -264,7 +264,8 @@ class Rel:
         self.repo, self.hdr = self.priv.repo, dict(self.priv.hdr)
 
     def _json(self, url, method="GET", data=None, headers=None):
-        req = urllib.request.Request(url, data=data, headers=dict(self.hdr, **(headers or {})), method=method)
+        # _req: the key never follows a redirect
+        req = self.priv._req(url, dict(self.hdr, **(headers or {})), data=data, method=method)
         with urllib.request.urlopen(req, timeout=900) as r:
             b = r.read()
             return json.loads(b) if b else None

@@ -150,7 +150,8 @@ def watch(name, token_path, api_key, daily_dir, gh):
 def main():
     repo, pat = os.environ.get("SECRETS_REPO", ""), os.environ.get("SECRETS_REPO_PAT", "")
     if not (repo and pat):
-        return 0
+        print("::error::no trade sync: SECRETS_REPO / SECRETS_REPO_PAT not set")
+        return 3
     gh = GitHub(repo, pat)
     failed = 0
     for name, token_path, key_env, daily_dir in ACCOUNTS:
@@ -167,6 +168,7 @@ def main():
             if type(e).__name__ != "TokenException":
                 failed += 1
     if failed:
+        print(f"::error::trade sync incomplete this round: {failed} account(s) failed")
         return 3
     return 0
 
@@ -175,5 +177,5 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except Exception as e:                    # never print the payload — only what kind of failure
-        print(f"::warning::trade sync skipped this round ({type(e).__name__})")
+        print(f"::error::trade sync skipped this round ({type(e).__name__})")
         sys.exit(3)   # the price loop counts failed rounds and alerts after 3 in a row (review 27 Nov 2026)

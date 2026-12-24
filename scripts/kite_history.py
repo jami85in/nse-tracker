@@ -17,7 +17,7 @@ Incremental: after the first run only the last few weeks are re-fetched.
 
 Uses today's Kite login token (kite_token_reader). With no usable token it
 changes nothing and exits 0, so the ranges job still runs on what it has.
-Only symbols, dates and counts are printed — no quantities or prices.
+Only counts and error types are printed: the symbols are mostly holdings and the log is public.
 """
 import datetime as dt
 import json
@@ -143,7 +143,7 @@ def main():
             for r in kite.instruments(e):
                 index[(e, str(r.get("tradingsymbol") or "").upper())] = r
     except Exception as ex:
-        print(f"kite_history: couldn't read Kite's instrument list ({type(ex).__name__}: {ex}) — "
+        print(f"kite_history: couldn't read Kite's instrument list ({type(ex).__name__}) — "
               "the login token has probably expired; keeping the existing files.")
         return 0
 
@@ -151,11 +151,11 @@ def main():
     now = dt.datetime.now(IST)
     # Before the close, today's candle is still forming — stop at yesterday.
     today = now.date() if (now.hour, now.minute) >= (15, 40) else now.date() - dt.timedelta(days=1)
-    done = 0
+    done = not_found = failed = empty = 0
     for b, ts, exch in todo:
         ins = find_instrument(index, b, ts, exch)
         if not ins:
-            print(f"  {b}: not found on Kite (NSE/BSE) — skipped")
+            not_found += 1
             continue
         path = os.path.join(OUT_DIR, f"{b}.json")
         old = load_json(path, []) or []
@@ -165,14 +165,15 @@ def main():
         try:
             new = candles(kite, ins["instrument_token"], start, today)
         except Exception as ex:
-            print(f"  {b}: history request failed ({type(ex).__name__}: {ex}) — kept what was there")
+            failed += 1
+            print(f"  one history request failed ({type(ex).__name__}): kept what was there")
             continue
         by_date = {x["date"]: x for x in old}
         for x in new:
             by_date[x["date"]] = x
         bars = [by_date[d] for d in sorted(by_date)]
         if not bars:
-            print(f"  {b}: Kite returned no candles — skipped")
+            empty += 1
             continue
         save_json(path, bars)
         meta[b] = {"tradingsymbol": ins["tradingsymbol"], "exchange": ins.get("exchange") or exch,
@@ -180,10 +181,8 @@ def main():
                    "first_date": bars[0]["date"], "last_date": bars[-1]["date"], "bars": len(bars),
                    "updated_at": dt.datetime.now(IST).strftime("%Y-%m-%d %H:%M IST")}
         done += 1
-        print(f"  {b}: {ins['exchange']}:{ins['tradingsymbol']} · {len(bars)} sessions "
-              f"{bars[0]['date']} → {bars[-1]['date']} · lot {meta[b]['lot_size']}")
     save_json(META, meta)
-    print(f"kite_history: updated {done} of {len(todo)}")
+    print(f"kite_history: updated {done} of {len(todo)}; not found on Kite {not_found}, request failed {failed}, no candles {empty}")
     return 0
 
 

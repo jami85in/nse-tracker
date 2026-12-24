@@ -119,7 +119,8 @@ HEADERS = {
 
 MIN_PREDICTED_RETURN = 0.0  # No hard ATR floor — BB width + Stoch is the entry signal.
 
-# Backtest-validated GTT levels (STRONG conviction + weekly-EMA-aligned,
+# GTT levels: NOT PROVEN (review D1, 24 Dec 2026). The figures below come from a backtest that no script in this
+# repo reproduces. Original note (STRONG conviction + weekly-EMA-aligned,
 # 730-bar max hold, real ETF-excluded universe since 2020).
 #
 # TARGET is scaled to each stock's OWN volatility rather than a flat
@@ -1077,13 +1078,13 @@ class Candidate:
     # the "how much could this make me" answer at the moment of entry.
     target_price: float = None
     target_return_pct: float = None
-    # Backtest-validated GTT levels. The existing target_price is ATR-based
+    # GTT levels, not proven (review D1, 24 Dec 2026). The existing target_price is ATR-based
     # and the frontend's old stop used pivot S1, which can sit within a
     # fraction of a percent of entry (real case: KKCL entry 496.00 with an
     # S1 stop of 495.77 — a 0.05% stop, unusable as a real GTT). These two
     # fields are the fixed +25% / -7% levels that were actually backtested
     # (839 trades since 2020, ~11-18% CAGR depending on position count),
-    # so what you place as a GTT matches what was validated.
+    # a result no script in this repo reproduces.
     gtt_target: float = None
     gtt_stop: float = None
     gtt_target_pct: float = None
@@ -1616,7 +1617,7 @@ def classify(symbol: str, df: pd.DataFrame, scan_date: str = None):
                             f"(+{gtt_target_pct(price, atr14)*100:.0f}%, sized to this stock's own "
                             f"volatility) and still looks strong, consider replacing the target with a "
                             f"{GTT_TRAIL_GAP_PCT*100:.0f}% trailing stop below the running high instead "
-                            f"of selling — backtested as roughly CAGR-neutral but captures big winners."),
+                            f"of selling. Not proven."),
         )
 
     if is_watchlist:
@@ -2006,7 +2007,7 @@ def _audit_frozen_scale(sym: str, e: dict, cache: dict, repaired: list, flagged:
             e["gtt_trail_note"] = (f"If it reaches ₹{tgt} (+{pct:.0f}%, sized to this stock's own volatility) and "
                                    f"still looks strong, consider replacing the target with a "
                                    f"{GTT_TRAIL_GAP_PCT*100:.0f}% trailing stop below the running high instead of "
-                                   f"selling — backtested as roughly CAGR-neutral but captures big winners.")
+                                   f"selling. Not proven.")
             repaired.append(f"{sym} [SQUEEZE]: GTT stop/target re-based on the frozen entry")
 
 

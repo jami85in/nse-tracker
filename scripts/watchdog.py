@@ -446,8 +446,8 @@ def morning(priv, topic, now):
         try:
             send(topic, title, "\n".join(lines), 4 if title != "Ready for the open" else 2)
         except Exception as e:
-            print(f"::warning::ntfy send failed ({type(e).__name__})")
-            return 0
+            print(f"::error::morning summary not sent ({type(e).__name__}) - will try again next round")
+            return 1
     try:
         with open(MORNING_DONE, "w") as f:
             f.write(key)
@@ -467,8 +467,8 @@ def main():
     topic = os.environ.get("NTFY_TOPIC", "").strip()
     priv = PrivateRepo()
     if not priv.ok:
-        print("::warning::SECRETS_REPO / SECRETS_REPO_PAT not set - nothing checked")
-        return 0
+        print("::error::SECRETS_REPO / SECRETS_REPO_PAT not set - nothing checked")
+        return 1
     now = dt.datetime.now(IST)
     if "--morning" in sys.argv:
         return morning(priv, topic, now)
@@ -575,6 +575,9 @@ def main():
         fresh.update(sent=sent, minute=state.get("minute", {}), checked_at=state["checked_at"])
     save_state(priv, state, sha, "watchdog: state", redo)
     print(f"watchdog: {len(found)} open, {len(new)} new, {n_ok} alert(s) sent")
+    if topic and n_ok < len(msgs):
+        print(f"::error::watchdog: {len(msgs) - n_ok} alert(s) not sent")
+        return 1
     return 0
 
 

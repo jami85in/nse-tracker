@@ -221,7 +221,7 @@ class Releases:
 
     def _call(self, method, url, data=None, headers=None):
         h = dict(self.hdr, **(headers or {}))
-        req = urllib.request.Request(url, data=data, headers=h, method=method)
+        req = PrivateRepo._req(url, h, data=data, method=method)   # the key never follows a redirect
         with urllib.request.urlopen(req, timeout=900) as r:
             body = r.read()
             return json.loads(body) if body else None

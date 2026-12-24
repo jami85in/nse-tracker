@@ -723,7 +723,7 @@ def main():
             if r and extra:
                 add_kite_details(r, raw, meta.get(s) or {})
         except Exception as e:                      # one bad file must not stop the rest
-            print(f"  {s}: skipped ({type(e).__name__}: {e})")
+            print(f"  one stock skipped ({type(e).__name__})")   # public log: no name, it may be a holding
             continue
         if r:
             r["why"] = why.get(s, [])
