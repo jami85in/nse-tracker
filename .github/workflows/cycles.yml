@@ -36,7 +36,7 @@ jobs:
 
       - name: Install yfinance
         if: ${{ github.event.inputs.skip_mcap != 'true' }}
-        run: pip install --quiet yfinance
+        run: pip install --quiet yfinance==1.9.0 pandas==3.1.2 numpy==2.4.6
 
       - name: Refresh market caps
         if: ${{ github.event.inputs.skip_mcap != 'true' }}

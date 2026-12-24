@@ -47,7 +47,7 @@ jobs:
       # its own step: an installer (a package's setup code) must not run with the Kite key and the private-repo key in its environment (review-40 L18)
       - name: Install kiteconnect
         continue-on-error: true
-        run: pip install -q kiteconnect
+        run: pip install -q kiteconnect==5.2.2
 
       - name: Price history from Kite for SME holdings
         continue-on-error: true

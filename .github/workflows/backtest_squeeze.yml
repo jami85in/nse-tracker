@@ -29,7 +29,7 @@ jobs:
           python-version: "3.11"
 
       - name: Install dependencies
-        run: pip install pandas numpy requests   # scan.py (imported for its ETF test) needs requests; without it 24 ETFs stay in
+        run: pip install pandas==3.1.2 numpy==2.4.6 requests==2.34.2   # scan.py (imported for its ETF test) needs requests; without it 24 ETFs stay in
 
       - name: Run squeeze backtest
         run: python scripts/backtest_squeeze.py

@@ -55,7 +55,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
-      - run: pip install --quiet pyarrow pandas numpy
+      - run: pip install --quiet pyarrow==27.0.0 pandas==3.1.2 numpy==2.4.6
       - name: Fetch the pinned universe commit
         env:
           SUMMARY_COMMIT: ${{ github.event.inputs.summary_commit || 'd84ca297f1f303cc6745781cdde7fd3d330abf13' }}

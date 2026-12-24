@@ -47,7 +47,7 @@ jobs:
           python-version: "3.11"
 
       - name: Install kiteconnect
-        run: pip install kiteconnect
+        run: pip install kiteconnect==5.2.2
 
       - name: Generate token (or print login link)
         env:

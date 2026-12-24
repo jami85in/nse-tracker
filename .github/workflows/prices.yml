@@ -48,7 +48,7 @@ jobs:
           python-version: "3.11"
 
       - name: Install dependencies
-        run: pip install requests
+        run: pip install requests==2.34.2
 
       - name: Fetch live prices from NSE (fallback source)
         # Retired: www.nseindia.com/api is off limits, and its output has no prev_close/circuits, which would

@@ -56,7 +56,7 @@ jobs:
         with:
           python-version: "3.11"
       - run: |
-          pip install --quiet yfinance pandas numpy xlrd
+          pip install --quiet yfinance==1.9.0 pandas==3.1.2 numpy==2.4.6 xlrd==2.0.2
           pip freeze | grep -iE '^(yfinance|pandas|numpy|xlrd|curl.cffi|requests)==' || true   # versions only, to pin after the first good run
       - name: Run the study
         env:
