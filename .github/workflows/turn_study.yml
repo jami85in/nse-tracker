@@ -1,0 +1,34 @@
+name: Turning-point study (research-06, daily bars with turnover)
+
+# Which price / volume conditions mark the day a falling stock turns up (scripts/turn_study.py): every liquid stock in
+# the private daily history (Feb 2015 on), patterns picked on signals to 2022 and judged on 2023 onward, after costs.
+# Reads the private release "daily-history" only; writes results to the PRIVATE repo (analysis/research-06/).
+# Logs print counts and timings only. Run by hand; about 20-30 minutes.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: turn-study
+  cancel-in-progress: false
+
+jobs:
+  study:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - run: pip install --quiet pyarrow pandas numpy
+      - name: Run the study
+        env:
+          SECRETS_REPO_PAT: ${{ secrets.SECRETS_REPO_PAT }}
+          SECRETS_REPO: ${{ secrets.SECRETS_REPO }}
+        run: python -u scripts/turn_study.py
