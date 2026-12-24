@@ -356,9 +356,9 @@ const GITHUB_USER = "jami85in";
 const GITHUB_REPO = "nse-tracker";
 const GITHUB_API = `https://api.github.com/repos/${GITHUB_USER}/${GITHUB_REPO}/contents/data`;
 const RAW_BASE = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_REPO}/main/data`;
-const BUILD_VERSION = "2026-12-24.2";
+const BUILD_VERSION = "2026-12-24.3";
 const NSE_SPECIAL_SESSIONS = { "2026-11-08": [14 * 60 + 20, 15 * 60 + 30, "Muhurat trading"] };
-const NSE_HOLIDAYS = { "2026-11-10": "Diwali Balipratipada", "2026-11-24": "Guru Nanak Jayanti", "2026-12-25": "Christmas", "2027-01-26": "Republic Day" };
+const NSE_HOLIDAYS = { "2026-11-10": "Diwali Balipratipada", "2026-11-24": "Guru Nanak Jayanti", "2026-12-25": "Christmas", "2027-01-26": "Republic Day", "2027-03-10": "Id-Ul-Fitr (Ramadan Eid)", "2027-03-22": "Holi", "2027-03-26": "Good Friday", "2027-04-14": "Dr. Baba Saheb Ambedkar Jayanti", "2027-04-15": "Shri Ram Navami", "2027-04-19": "Shri Mahavir Jayanti", "2027-05-17": "Bakri Id", "2027-06-16": "Muharram", "2027-10-29": "Diwali Laxmi Pujan" };
 function nseMarketOpenNow() {
   const now = /* @__PURE__ */ new Date();
   const ist = new Date(now.getTime() + now.getTimezoneOffset() * 6e4 + 5.5 * 36e5);
