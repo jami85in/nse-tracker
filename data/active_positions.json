@@ -1274,7 +1274,7 @@
     "status": "SQUEEZE",
     "first_seen": "2026-12-04",
     "confidence": "MEDIUM",
-    "reason": "BB widening to 4.1% from 3.4%; stoch turning up at 32"
+    "reason": "BB widening to 4.1% from 3.4%; stoch turning up at 32."
   },
   "LALPATHLAB": {
     "symbol": "LALPATHLAB",
@@ -2948,7 +2948,7 @@
     "status": "SQUEEZE",
     "first_seen": "2026-12-15",
     "confidence": "MEDIUM",
-    "reason": "BB tight at 3.1% but only marginally down from 2.75% prior"
+    "reason": "BB tight at 3.1% but widening from 2.8%; stoch modest at 35."
   },
   "CARBORUNIV": {
     "symbol": "CARBORUNIV",
@@ -3361,7 +3361,7 @@
     "promoted_from_watchlist": true,
     "promoted_date": "2026-12-23",
     "confidence": "HIGH",
-    "reason": "BB tightened to 4.2% from 5.1%; stoch surging 25 to 39"
+    "reason": "BB tightened to 4.2% from 5.1%; stoch surging 39 vs D at 25."
   },
   "JUSTDIAL": {
     "symbol": "JUSTDIAL",
@@ -4760,7 +4760,7 @@
     "first_seen": "2026-12-15",
     "blast_triggered_date": "2026-12-15",
     "confidence": "HIGH",
-    "reason": "Up 35.75% over 19 days since squeeze entry; stoch overbought at 94"
+    "reason": "Up 35.75% over 19 days since squeeze entry; stoch overbought 94."
   },
   "SJVN": {
     "symbol": "SJVN",
@@ -4842,7 +4842,7 @@
     "first_seen": "2026-12-15",
     "blast_triggered_date": "2026-12-15",
     "confidence": "HIGH",
-    "reason": "Up 28.97% over 21 days since squeeze entry; stoch maxed at 99"
+    "reason": "Up 28.97% over 21 days since squeeze entry; stoch maxed at 99."
   },
   "SURYALAXMI": {
     "symbol": "SURYALAXMI",
@@ -5870,7 +5870,7 @@
     "first_seen": "2026-12-16",
     "blast_triggered_date": "2026-12-16",
     "confidence": "MEDIUM",
-    "reason": "Up 29.74% over 36 days since squeeze entry; momentum still holding"
+    "reason": "Up 29.74% over 36 days since squeeze entry; momentum moderating."
   },
   "ARVIND": {
     "symbol": "ARVIND",
@@ -6075,7 +6075,7 @@
     "first_seen": "2026-12-16",
     "blast_triggered_date": "2026-12-16",
     "confidence": "MEDIUM",
-    "reason": "Up 26.18% over 28 days since squeeze entry; stoch slightly cooling 96"
+    "reason": "Up 26.18% over 28 days since squeeze entry; stoch softening slightly."
   },
   "GLAND": {
     "symbol": "GLAND",
@@ -6445,7 +6445,7 @@
     "first_seen": "2026-12-16",
     "blast_triggered_date": "2026-12-16",
     "confidence": "HIGH",
-    "reason": "Up 54.58% over 9 days since squeeze entry; momentum accelerating strongly"
+    "reason": "Up 54.58% over 9 days since squeeze entry; momentum extreme."
   },
   "MOTHERSON": {
     "symbol": "MOTHERSON",
@@ -7270,7 +7270,7 @@
     "first_seen": "2026-12-17",
     "blast_triggered_date": "2026-12-17",
     "confidence": "HIGH",
-    "reason": "Up 31.32% over 30 days since squeeze entry; stoch pinned at 95"
+    "reason": "Up 31.32% over 30 days since squeeze entry; trend firmly intact."
   },
   "CGCL": {
     "symbol": "CGCL",
@@ -7562,7 +7562,7 @@
     "promoted_from_watchlist": true,
     "promoted_date": "2026-12-23",
     "confidence": "HIGH",
-    "reason": "BB compressed to 3.8% from 9.1%; stoch rising from 37 to 43"
+    "reason": "BB collapsed to 3.8% from 9.1%; stoch rising from 37 base."
   },
   "MAXESTATES": {
     "symbol": "MAXESTATES",
@@ -9378,7 +9378,7 @@
     "status": "SQUEEZE",
     "first_seen": "2026-12-18",
     "confidence": "MEDIUM",
-    "reason": "BB narrowing to 4.1% from 4.5%; stoch neutral mid-range at 49"
+    "reason": "BB narrowing to 4.1% from 4.5%; stoch neutral mid-range at 49."
   },
   "ALKEM": {
     "symbol": "ALKEM",
@@ -10994,7 +10994,7 @@
     "first_seen": "2026-12-21",
     "blast_triggered_date": "2026-12-21",
     "confidence": "HIGH",
-    "reason": "Up 28.62% over 33 days since squeeze entry; stoch strong at 91"
+    "reason": "Up 28.62% over 33 days since squeeze entry; EMA spread widening."
   },
   "ONGC": {
     "symbol": "ONGC",
@@ -12158,7 +12158,7 @@
     "first_seen": "2026-12-22",
     "blast_triggered_date": "2026-12-22",
     "confidence": "HIGH",
-    "reason": "Up 28.75% over 13 days since squeeze entry; stoch at perfect 100"
+    "reason": "Up 28.75% over 13 days since squeeze entry; stoch pinned at 100."
   },
   "STAR": {
     "symbol": "STAR",
@@ -12575,7 +12575,7 @@
     "status": "SQUEEZE",
     "first_seen": "2026-12-23",
     "confidence": "HIGH",
-    "reason": "BB squeezed to 4.0% from 6.3%; stoch near oversold at 7"
+    "reason": "BB squeezed to 4.0% from 6.3%; stoch near oversold at 7."
   },
   "ETHOSLTD": {
     "symbol": "ETHOSLTD",
@@ -12699,7 +12699,7 @@
     "status": "SQUEEZE",
     "first_seen": "2026-12-23",
     "confidence": "HIGH",
-    "reason": "Tightest BB at 3.3% down from 9.3%; stoch oversold turn at 10"
+    "reason": "BB crushed to 3.3% from 9.3%; stoch turning at deep oversold 10."
   },
   "HINDUNILVR": {
     "symbol": "HINDUNILVR",
