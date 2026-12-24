@@ -15,10 +15,10 @@ doesn't repeat it). Checks:
   3. Cycle dips (1-day rule): a STRONG seasonal-cycle stock that is in its
      up-season, is down 3% or more today (2% until 24 Nov 2026), and still has
      at least 12% to go to its seasonal target (the Cycles tab's median
-     seasonal gain on top of this cycle's entry-month close): a priority-4
-     heads-up during the day, and the priority-5 "buy at the close" alert from
-     15:10 IST (the backtest buys at the close, so the paper record keeps the
-     price of the first round from 15:10 that met the rule). Plan: +2% after charges within 5 trading
+     seasonal gain on top of this cycle's entry-month close): a
+     heads-up during the day, and one note from 15:10 IST. Both priority 3, no order button,
+     and both say "not proven" (review D, 24 Dec 2026). The paper record keeps the
+     price of the first round from 15:10 that met the rule. Plan: +2% after charges within 5 trading
      days, else exit at the day-5 close. Backtest (Sep 2020 - Nov 2026, daily
      bars, one position per stock): today's STRONG list and medians
      (in-sample) 81.3% hit, misses avg -4.9%, +0.70% a trade (3,492 trades,
@@ -31,7 +31,8 @@ doesn't repeat it). Checks:
   4. Cycle dips (3-day rule, added 24 Nov 2026): down 5-12% over the last 3
      trading days (today's price vs the close 3 sessions ago), after already
      falling 5%+ over the 20 sessions before those 3, with the same 12% room:
-     a priority-5 "buy at the close" alert from 15:10 IST. Plan: +4% after
+     an alert from 15:10 IST: in season priority 5 with an order button and "not proven, small
+     sample"; buy month priority 3, no button, "not proven" (review D, 24 Dec 2026). Plan: +4% after
      charges within 10 trading days, else exit at the day-10 close. Groups
      (backtest: full history | medians from earlier years | 2026 refit):
        STRONG in season      83.6% hit, +2.61% a trade (641) | 81.9%, +2.29% | 81.4%, +2.20%
@@ -74,7 +75,7 @@ PRIVACY: this runs in the PUBLIC repo, so it prints nothing about alerts,
 holdings or orders, only failures by type. Notification text travels via
 ntfy.sh under the private topic name.
 """
-import datetime as dt, json, os, secrets, sys, urllib.error, urllib.request
+import datetime as dt, json, os, secrets, sys, time, urllib.error, urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from private_repo import PrivateRepo
@@ -85,14 +86,17 @@ DIP_PCT = -3.0             # 1-day rule: today's fall (was -2.0 until 24 Nov 202
 DIP3_FALL = (5.0, 12.0)    # 3-day rule: fall over the last 3 sessions, % (min, max)
 DIP3_PRIOR_PCT = -5.0      # ... after falling at least this much over the 20 sessions before them
 DIP3_TARGET_PCT, DIP3_DAYS = 4.0, 10   # plan: +4% after charges within 10 sessions, else exit at the day-10 close
-DIP3_GROUPS = {   # (grade, phase) -> backtest line for the alert (full history .. 2026 test; the thresholds were
-                  # chosen with 2026 in view, so only the stock list is truly out-of-sample - review 24 Nov 2026)
-    # figures for the stocks that held their latest walk-forward test (DIP_REQUIRE_HELD; 2026 uses the test as
-    # it read at the end of 2025)
-    ("STRONG", "IN_SEASON"): "80–85% reached +4% within 10 days, +2.2–2.7% a trade; misses avg about −5% (−4.6 to −5.4%)",
-    ("STRONG", "BUY_WINDOW"): "76–91% reached +4% within 10 days, +1.4–2.5% a trade; misses avg about −7% "
-                              "(2026: 2 misses, avg −13%) and 1 trade in 11–22 lost over 10%",
+DIP3_GROUPS = {   # (grade, phase) -> evidence line for the alert: 2026 only, seasons fitted to Dec 2025, stocks that
+                  # held their latest test, after charges, beside the same group's stocks on the same days. The rule's
+                  # thresholds were chosen with 2026 in view, so this is not a clean test (review D, 24 Dec 2026)
+    ("STRONG", "IN_SEASON"): "Not proven, small sample: in a 2026 check 44 such trades made about +2.9% each after charges, "
+                             "1.7 points better than other in-season STRONG stocks on the same days.",
+    ("STRONG", "BUY_WINDOW"): "Not proven: in a 2026 check 22 such trades made about +0.4% each after charges, "
+                              "0.4 points worse than other buy-month STRONG stocks on the same days.",
 }
+DIP1_EVIDENCE = ("Not proven: in 2026 tests such dips made about +0.21% a trade after charges, against +0.20% for any "
+                 "in-season day of the same stocks.")
+NO_BUTTON = " For your information only: kept as a paper record, so there is no order button."
 DIP_GRADES = ("STRONG",)
 # Cycle-dip alerts (heads-ups and buys, both rules) only for stocks whose Cycles card shows "✓ held in latest test"
 # (summary wf_worked is True); "✗ failed latest test" and untested stocks get none (user's choice, 24 Nov 2026).
@@ -104,11 +108,30 @@ DIP_REQUIRE_HELD = True
 DIP_MIN_ROOM_PCT = 12.0    # cycle dips: the seasonal target must be at least this far above the price
 GTT_NEAR_PCT = 1.0
 COST_PCT = 0.23
+# Near the close (from 15:05) the dip and swing alerts matter most and everything is sent at the end of the round, which
+# the price loop stops after 240 s: once a slow Kite or GitHub has used this many seconds, the remaining GTT, order,
+# login and WATCH checks wait for the next round (review B7, 24 Dec 2026).
+CLOSE_FROM, CLOSE_BUDGET_S = dt.time(15, 5), 90
+START = time.monotonic()
 ACCOUNTS = [  # (id, label, token file, API-key env var)
     ("huf", "HUF", "kite_token.json", "KITE_API_KEY"),
     ("wife", "Wife", "tokens/wife.json", "KITE_API_KEY_WIFE"),
     ("mother", "Mother", "tokens/mother.json", "KITE_API_KEY_MOTHER"),
 ]
+
+
+def _near_close(now):
+    return CLOSE_FROM <= now.time() < MARKET_CLOSE
+
+
+def _late(name, now=None):
+    """True when this check must wait for the next round (see CLOSE_BUDGET_S); counted as a skipped check."""
+    if not _near_close(now or dt.datetime.now(IST)) or time.monotonic() - START <= CLOSE_BUDGET_S:
+        return False
+    if name not in SKIPPED:
+        print("::warning::a check left for the next round: slow answers near the close")
+        SKIPPED.append(name)
+    return True
 
 
 def rupees(v):
@@ -283,6 +306,8 @@ def gtt_alerts(priv, prices, today):
     out, huf = [], None
     live = _live()
     for aid, label, tok_path, key_env in ACCOUNTS:
+        if _late("gtt"):
+            break
         try:
             kite = _kite(priv, tok_path, os.environ.get(key_env, ""))
             if kite is None:
@@ -343,7 +368,7 @@ def gtt_alerts(priv, prices, today):
                         out.append((f"gtt-near:{aid}:{g['id']}:{i}", f"👀 {g['symbol']} near its GTT ({label})",
                                     f"Now {rupees(p)}, {abs(gap):.1f}% from the trigger ({what}).", 4, "eyes"))
         except Exception as e:                   # one account failing mustn't stop the others
-            print(f"::warning::GTT check skipped for one account ({type(e).__name__})")
+            print(f"::{'warning' if type(e).__name__ == 'TokenException' else 'error'}::GTT check skipped for one account ({type(e).__name__})")
             if type(e).__name__ == "TokenException":
                 REFUSED[aid] = TOKMADE.get(tok_path, "")
     return out
@@ -365,6 +390,8 @@ def order_alerts(priv, prices, today):
     out = []
     live = _live()
     for aid, label, tok_path, key_env in ACCOUNTS:
+        if _late("orders"):
+            break
         try:
             kite = _kite(priv, tok_path, os.environ.get(key_env, ""))
             if kite is None:
@@ -400,7 +427,7 @@ def order_alerts(priv, prices, today):
                         out.append((f"ord-near:{aid}:{o['id']}", f"👀 {o['symbol']} near its {side} order ({label})",
                                     f"Now {rupees(p)}, {abs(p / lvl - 1) * 100:.1f}% from the order's {what}.", 4, "eyes"))
         except Exception as e:
-            print(f"::warning::order check skipped for one account ({type(e).__name__})")
+            print(f"::{'warning' if type(e).__name__ == 'TokenException' else 'error'}::order check skipped for one account ({type(e).__name__})")
             if type(e).__name__ == "TokenException":
                 REFUSED[aid] = TOKMADE.get(tok_path, "")
     return out
@@ -481,12 +508,15 @@ def dip_alerts(cycles, prices, prev, month, now, buy=None, closes=None):
         if closing:
             papers.append({"symbol": sym, "change_pct": round(chg, 2), "price": p, "prev_close": pc, "target": round(tgt, 2),
                            "cycle_target": round(ct[0], 2), "room_pct": round(ct[1], 1),
-                           "plan": "+2% after charges within 5 sessions, else day-5 close"})
-            out.append((f"dip-close:{sym}", f"📉 {sym} −{abs(chg):.1f}% near the close · STRONG cycle in season",
-                        f"Now {rupees(p)} (prev close {rupees(pc)}). {season} Plan: buy before the close, sell at {rupees(tgt)} (+2% after charges; 2.23% above your actual buy price) within 5 trading days, else at the day-5 close. Backtest (✓ held stocks): 76–81% reached +2% within 5 days, but only +0.2–0.7% a trade and +0.2% in 2026, a thin edge at best. Paper-test first; misses avg about −5%.{_no_buy_note(buy, p)}", 5, "chart_with_downwards_trend", _buy_spec(buy, sym, p)))
+                           "plan": "+2% after charges within 5 sessions, else day-5 close",
+                           "plan_not_sent": True})   # the note shows no plan: a buy keeps its normal swing alerts
+            # no order button and priority 3: no edge found (review D3, 24 Dec 2026)
+            out.append((f"dip-close:{sym}", f"📉 {sym} −{abs(chg):.1f}% near the close · 1-day dip, not proven",
+                        f"Now {rupees(p)} (previous close {rupees(pc)}). STRONG cycle in season. {season} {DIP1_EVIDENCE}{NO_BUTTON}",
+                        3, "chart_with_downwards_trend", None))
         else:
             out.append((f"dip-early:{sym}", f"👀 {sym} −{abs(chg):.1f}% · STRONG cycle in season",
-                        f"Now {rupees(p)}. {season} Heads-up only: the tested rule buys at the close if it's still down 3%+; you'll get a buzz after 3:10 pm if so.", 4, "eyes"))
+                        f"Now {rupees(p)}. {season} Heads-up only. {DIP1_EVIDENCE} You will get one more note after 3:10 pm if it is still down 3% or more.", 3, "eyes"))
     return out, papers
 
 
@@ -545,7 +575,7 @@ def dip3_alerts(cycles, prices, prev, month, now, buy=None, closes=_daily_closes
     """3-day rule: a cycle stock in one of DIP3_GROUPS (STRONG in season or in its
     buy month) down 5-12% over the last 3 sessions after a 5%+ fall
     over the 20 sessions before them, with its seasonal target still 12%+ above the price.
-    Buy-at-close alerts only (from 15:10 IST)."""
+    Closing-window alerts only (from 15:10 IST); a buy-month dip gets no order button (review D2, 24 Dec 2026)."""
     out, papers = [], []
     if not CLOSE_ROUND <= now.time() < MARKET_CLOSE:
         return out, papers
@@ -607,21 +637,23 @@ def dip3_alerts(cycles, prices, prev, month, now, buy=None, closes=_daily_closes
         if any(abs(r_ / f - 1) <= 0.015 and (ct[0] * f / p - 1) * 100 < DIP_MIN_ROOM_PCT for f in (5 / 6, 10 / 11)):
             continue
         tgt = p * (1 + (DIP3_TARGET_PCT + COST_PCT) / 100)
-        label = f"{s['grade']} cycle" + (" · buy month" if phase == "BUY_WINDOW" else " in season")
+        label = f"{s['grade']} cycle" + (" · buy month" if phase == "BUY_WINDOW" else " in season") + ", not proven"
         papers.append({"symbol": sym, "fall_3d_pct": round(fall, 2), "prior_20d_pct": round(prior, 2), "price": p,
                        "close_3_sessions_ago": round(c3, 2), "prev_close": pc, "target": round(tgt, 2),
                        "cycle_target": round(ct[0], 2), "room_pct": round(ct[1], 1), "grade": s["grade"], "phase": phase,
                        **({"history_filled_from_kite": want} if filled else {}),
+                       **({"plan_not_sent": True} if phase == "BUY_WINDOW" else {}),
                        "plan": "+4% after charges within 10 sessions, else day-10 close"})
         out.append((f"dip3-close:{sym}", f"📉 {sym} −{abs(fall):.1f}% over 3 days · {label}",
                     f"Now {rupees(p)} ({rupees(c3)} three sessions ago; it had already fallen {abs(prior):.0f}% over the 20 sessions before). "
                     + (f"Seasonal target ≈ {rupees(ct[0])} (+{ct[1]:.0f}% from here: last weekly close + the median seasonal gain; "
                        f"the Cycles tab shows a target once the season starts). " if phase == "BUY_WINDOW" else
                        f"Median seasonal target {rupees(ct[0])} (+{ct[1]:.0f}% from here). ")
-                    + f"Plan: buy before the close, sell at {rupees(tgt)} "
-                    f"(+4% after charges; 4.23% above your actual buy price) within 10 trading days, else at the day-10 close. Backtest ({label}): {group}."
-                    f"{_no_buy_note(buy, p)}",
-                    5, "chart_with_downwards_trend", _buy_spec(buy, sym, p)))
+                    + (group + NO_BUTTON if phase == "BUY_WINDOW" else
+                       f"{group} The rule tested: buy before the close, sell at {rupees(tgt)} (+4% after charges, 4.23% above the "
+                       f"buy price) within 10 trading days, else at the day 10 close. Paper test it first.{_no_buy_note(buy, p)}"),
+                    3 if phase == "BUY_WINDOW" else 5, "chart_with_downwards_trend",
+                    None if phase == "BUY_WINDOW" else _buy_spec(buy, sym, p)))
     if missing:
         print(f"::notice::3-day rule: {missing} eligible stock(s) skipped - price history not up to the previous session")
         if not checked:   # nothing could be checked: keep the last paper record instead of wiping it
@@ -629,10 +661,11 @@ def dip3_alerts(cycles, prices, prev, month, now, buy=None, closes=_daily_closes
     return out, papers
 
 
-def open_plans(priv, day):
+def open_plans(priv, day, sent_only=False):
     """Stocks still inside an earlier paper-record plan: ({sym: day} for the 1-day rule (last 5
     sessions), {sym: day} for the 3-day rule (last 10 sessions)). Plans that hit their target
-    early still count until the window ends (no prices needed; errs towards fewer buy buttons)."""
+    early still count until the window ends (no prices needed; errs towards fewer buy buttons).
+    sent_only: only plans the alert spelled out (swing alerts pause for those, not for information notes)."""
     days = [d.isoformat() for d in _recent_sessions(day, 10)]
     recs = {"dips": {}, "dips3": {}}
     for m in sorted({d[:7] for d in days}):
@@ -640,7 +673,8 @@ def open_plans(priv, day):
         for k in recs:
             recs[k].update((st or {}).get(k) or {})
     o1, o3 = {}, {}
-    new_ = lambda r: not (isinstance(r, dict) and r.get("repeat_of"))   # a repeat was not a new position
+    new_ = lambda r: not (isinstance(r, dict) and (r.get("repeat_of")   # a repeat was not a new position
+                                                   or (sent_only and r.get("plan_not_sent"))))
     for i, d in enumerate(days):                 # newest first, so the earliest day wins
         for sym, r in (recs["dips"].get(d) or {}).items():
             if i < 5 and new_(r):
@@ -673,10 +707,11 @@ def mark_repeats(a1, papers1, a3, papers3, o1, o3):
                 since, other = o1.get(sym) or o3.get(sym), None
             if k == kind and since:
                 which = "the 3-day plan" if kind == "dip-close" and not o1.get(sym) else "the plan"
-                a = (a[0], a[1], a[2] + f" Repeat: still inside {which} from its {_dmy(since)} alert; the tested rule holds one "
-                                        f"position per stock, so this is not a new buy and there is no order button.",
-                     4, a[4], None)
-            elif k == kind and other:
+                a = (a[0], a[1], a[2] + f" Repeat: still inside {which} from its {_dmy(since)} alert. The tested rule holds one "
+                                        f"position per stock, so this is not a new one"
+                     + ("." if NO_BUTTON in a[2] else " and there is no order button."),
+                     min(a[3], 4), a[4], None)
+            elif k == kind and other and "buy month" not in a[1]:   # a buy-month dip has no order button to skip
                 a = (a[0], a[1], a[2] + f" A 1-day plan from its {_dmy(other)} alert is open on paper: if you bought that one, "
                                         f"skip this to avoid doubling up.") + tuple(a[3:])
             out.append(a)
@@ -698,8 +733,8 @@ def merge_dips(a1, a3):
         b = one.pop(a[0].split(":", 1)[1], None)
         if b:
             pct = b[1].split("−", 1)[1].split("%", 1)[0] if "−" in b[1] else "3+"
-            a = (a[0], a[1], a[2] + f" It is also down {pct}% today, so it meets the 1-day rule too. One buy covers both: "
-                                   f"the plan above is the 3-day one (the paper record tracks each rule).") + tuple(a[3:])
+            a = (a[0], a[1], a[2] + f" It is also down {pct}% today, so it meets the 1-day rule too "
+                                   f"(not proven either; the paper record tracks each rule).") + tuple(a[3:])
         out3.append(a)
     return [a for a in a1 if not a[0].startswith("dip-close:") or a[0].split(":", 1)[1] in one] + out3
 
@@ -929,7 +964,7 @@ def private_repo_reachable(priv, topic, now):
     else can work: say so once a day by ntfy (which needs no GitHub) and stop."""
     import urllib.error, urllib.request
     try:
-        with urllib.request.urlopen(urllib.request.Request(f"https://api.github.com/repos/{priv.repo}", headers=priv.hdr),
+        with urllib.request.urlopen(PrivateRepo._req(f"https://api.github.com/repos/{priv.repo}", priv.hdr),
                                     timeout=30) as r_:
             exp_ = str(r_.headers.get("GitHub-Authentication-Token-Expiration") or "")[:10]
         try:   # a fine-grained PAT carries its expiry date: warn from 14 days ahead, once a morning (review R20-2)
@@ -948,7 +983,7 @@ def private_repo_reachable(priv, topic, now):
     except urllib.error.HTTPError as e:
         if e.code == 403 and (e.headers.get("X-RateLimit-Remaining") == "0" or e.headers.get("Retry-After")):
             # the account's API quota is used up (e.g. many hits on the public worker): not a broken token
-            print("::warning::GitHub API rate limit reached for the private-repo token - skipping this round")
+            print("::error::GitHub API rate limit reached for the private-repo token - skipping this round")
             day_ = now.date().isoformat()
             hits = sum(1 for k_ in _local_sent(day_) if k_.startswith("_rl:")) + 1
             _local_sent(day_, [f"_rl:{now:%H:%M}"])
@@ -963,8 +998,8 @@ def private_repo_reachable(priv, topic, now):
                 except Exception as e3:
                     print(f"::warning::couldn't send the rate-limit notice ({type(e3).__name__})")
             return False
-        if e.code not in (401, 403, 404):
-            return True                           # GitHub hiccup: let the round try as usual
+        if e.code not in (401, 403, 404) or (e.code == 404 and (e.geturl() or "") != f"https://api.github.com/repos/{priv.repo}"):
+            return True                           # GitHub hiccup, or a 404 after a redirect (the key doesn't follow it): let the round try as usual
         code = e.code
     except Exception:
         return True
@@ -1008,6 +1043,21 @@ def login_reminders(priv, now):
     return out
 
 
+def holidays_short(year, holidays, specials):
+    """How many weekday closures of `year` are listed when that is too few for a finished list, else None. NSE closes on
+    roughly 9 to 16 weekdays a year (2027 is a low year: many of its holidays fall on a weekend), so a finished list has
+    at least 8. A weekday Muhurat day counts (it is kept in SPECIAL_SESSIONS only); weekend dates don't. 2026's list was
+    started in November, so for it any date will do (review B5, 24 Dec 2026)."""
+    n = 0
+    for k in set(holidays) | set(specials):
+        try:
+            d = dt.date.fromisoformat(k)
+        except ValueError:
+            continue
+        n += d.year == year and d.weekday() < 5
+    return n if n < (8 if year >= 2027 else 1) else None
+
+
 SKIPPED = []   # checks that raised this round: main() then exits 3, so the price loop's guard alerts after 3 rounds
 
 
@@ -1015,7 +1065,8 @@ def main():
     topic = os.environ.get("NTFY_TOPIC", "").strip()
     priv = PrivateRepo()
     if not priv.ok:
-        return 0
+        print("::error::no alerts: SECRETS_REPO / SECRETS_REPO_PAT not set")
+        return 3
     now = dt.datetime.now(IST)
     today = now.date().isoformat()
     if not private_repo_reachable(priv, topic, now):
@@ -1046,7 +1097,7 @@ def main():
         checks.append(("login", lambda: login_reminders(priv, now)))
         if fresh:
             try:
-                plans_ = open_plans(priv, now.date())
+                plans_ = open_plans(priv, now.date(), sent_only=True)
             except Exception as e:
                 plans_ = ({}, {})
                 print(f"::warning::open plans not read for swing alerts ({type(e).__name__})")
@@ -1060,7 +1111,8 @@ def main():
             print(f"::warning::{name} check skipped this round ({type(e).__name__})")
             SKIPPED.append(name)
     if not topic:
-        return 0                                  # nowhere to send alerts (NTFY_TOPIC not set)
+        print("::error::no alerts: NTFY_TOPIC not set")
+        return 3                                  # nowhere to send alerts
     for aid_, made_ in REFUSED.items():           # today's login file is in, but Kite refuses it (logged out,
         label_ = next(x[1] for x in ACCOUNTS if x[0] == aid_)   # or a newer login elsewhere) - review E8
         alerts.append((f"login:refused:{aid_}:{made_}", f"🔑 Kite refused today's {label_} login",
@@ -1136,7 +1188,7 @@ def main():
     # Level / volume WATCH alerts (scripts/cycle_signals.py): on live prices from the last PRICE_MAX_AGE seconds of a
     # weekday session; a failure costs only these alerts.
     sig_rec = None
-    if fresh and age is not None and age <= PRICE_MAX_AGE and now.date().weekday() < 5:
+    if fresh and age is not None and age <= PRICE_MAX_AGE and now.date().weekday() < 5 and not _late("watch", now):
         try:
             import cycle_signals as CS
             summ_ = (json.load(open("data/cycles/summary.json")) or {}).get("stocks") or []
@@ -1180,9 +1232,10 @@ def main():
     try:   # the holiday calendar must cover this year (and next year from mid-December); daytime only:
         import market_session as M   # late scheduled loops can run after midnight (review E3)
         for y in [] if now.time() < dt.time(8, 45) else [now.year] + ([now.year + 1] if (now.month, now.day) >= (12, 15) else []):
-            if not any(k.startswith(str(y)) for k in M.HOLIDAYS):
-                alerts.append((f"sys:calendar-{y}", f"⚠️ NSE {y} holidays missing",
-                               f"scripts/market_session.py has no {y} holidays: without them the price loop runs on exchange "
+            n_ = holidays_short(y, M.HOLIDAYS, M.SPECIAL_SESSIONS)
+            if n_ is not None:
+                alerts.append((f"sys:calendar-{y}", f"⚠️ NSE {y} holiday list not complete",
+                               f"scripts/market_session.py lists {n_} weekday holiday(s) for {y}, a full year has 8 or more: without them the price loop runs on exchange "
                                f"holidays and the dip rules count sessions wrongly. Add NSE's {y} list there, to NSE_HOLIDAYS in "
                                f"app.src.html (the dashboard) and HOLIDAYS in agents.html (the Agents page); the login "
                                f"worker reads market_session.py itself.", 3, "warning"))
@@ -1229,13 +1282,11 @@ def main():
         # a fresh runner, and until now only this log line said so (review-40 L16)
         state_ok, state, sha, levels, lsha = False, {}, None, {}, None
         sent_today, sticky = set(_local_sent(today)), set()
-    # One buy alert per stock per day across both dip rules: a stock already alerted by one
-    # rule (or by the merged alert) earlier today gets no second order button from the other.
-    def _buy_sym(k):
-        kind, _, sym_ = k.partition(":")
-        return sym_ if kind in ("dip-close", "dip3-close") else None
-    bought = {_buy_sym(k) for k in sent_today} - {None}
-    new = [a for a in alerts if a[0] not in sent_today and a[0] not in sticky and _buy_sym(a[0]) not in bought]
+    # A stock already alerted by the 3-day rule today gets no 1-day note on top. The other way round the 3-day alert
+    # still goes out: the 1-day note carries no order button since 24 Dec 2026, so there is no second one.
+    told3 = {k.partition(":")[2] for k in sent_today if k.startswith("dip3-close:")}
+    new = [a for a in alerts if a[0] not in sent_today and a[0] not in sticky
+           and not (a[0].startswith("dip-close:") and a[0].partition(":")[2] in told3)]
     if not state_ok and "_state_read" not in sent_today:
         # a runner that has never read today's record (the 14:40 successor, a restarted run) would re-send
         # the whole day: only closing-window buys, notices and login prompts go now, the rest waits (review E8)
@@ -1245,16 +1296,15 @@ def main():
         new = [a for a in new if a not in held]
     # More than 4 new alerts of one kind in a round (e.g. the first round after a
     # login finds the day's fills): one summary per kind instead of a burst.
-    BATCH = {"dip-close": ("📉", "STRONG cycle stocks down 3%+ near the close — buy-at-close candidates",
-                           " Plan for each: sell at +2.23% over your buy price (+2% after charges) within 5 trading days, else at"
-                           " the day-5 close. Backtest (✓ held stocks) +0.2–0.7% a trade, +0.2% in 2026: paper-test first."),
-             "dip3-close": ("📉", "STRONG cycle stocks down 5–12% over 3 days — buy-at-close candidates",
-                            " Plan for each: sell at +4.23% over your buy price (+4% after charges) within 10 trading days, else"
-                            " at the day-10 close. All ✓ held in latest test. * = buy month: misses avg about −7%, 1 in 11–22"
-                            " lost over 10%."),
-             "dip-early": ("👀", "STRONG cycle stocks down 3%+ today (heads-up)", ""),
+    BATCH = {"dip-close": ("📉", "STRONG cycle stocks down 3%+ near the close (1-day dips, not proven)",
+                           f" {DIP1_EVIDENCE}{NO_BUTTON}"),
+             "dip3-close": ("📉", "STRONG cycle stocks down 5–12% over 3 days (not proven)",
+                            f" {DIP3_GROUPS[('STRONG', 'IN_SEASON')]} The rule tested: sell at +4.23% over the buy price (+4% after"
+                            f" charges) within 10 trading days, else at the day 10 close. * = buy month, no order button."
+                            f" {DIP3_GROUPS[('STRONG', 'BUY_WINDOW')]}"),
+             "dip-early": ("👀", "STRONG cycle stocks down 3%+ today (heads-up, not proven)", f" {DIP1_EVIDENCE}"),
              "stk": ("📉", "in-season STRONG cycle stocks: Stoch RSI went below 2 (dip watch)",
-                     " Below 2 at the last close or at today's price; some may be back above it. Each stock's reading is on the Cycles tab. Not buy signals on their own."),
+                     " Below 2 at the last close or at today's price; some may be back above it. Each stock's reading is on the Cycles tab. Not proven, and not buy signals on their own."),
              "swing-t": ("🎯", "swing targets reached", ""), "swing-s": ("🛑", "swing exit levels reached", ""),
              "gtt-fired": ("✅", "GTTs triggered", " Check the orders in Kite."),
              "gtt-hit": ("⚡", "stocks at their GTT trigger", " Check the orders in Kite."),
@@ -1292,11 +1342,13 @@ def main():
             short = ""                # say when the basket holds fewer stocks than the alert lists
             reps = sum(1 for a in group if "Repeat:" in a[2])
             nb = len(basket["orders"]) if basket else 0
-            if kind in ("dip-close", "dip3-close") and nb < len(group):
+            bm = sum(1 for a in group if "buy month" in a[1] and "Repeat:" not in a[2])
+            if kind == "dip3-close" and nb < len(group):
                 why = ((["Kite takes 10 at a time"] if len(orders_) > 10 else [])
                        + ([f"{reps} repeat{'s' if reps > 1 else ''}, still inside an earlier plan"] if reps else [])
+                       + ([f"{bm} in the buy month"] if bm else [])
                        + ((["order links are off or their settings couldn't be read"] if not buy_cfg else
-                           ["one share costs more than the buy amount"]) if len(specs) + reps < len(group) else []))
+                           ["one share costs more than the buy amount"]) if len(specs) + reps + bm < len(group) else []))
                 short = f" Order button: {nb} of {len(group)}" + (f" ({'; '.join(why)})." if why else ".")
             new = [a for a in new if a[0].split(":", 1)[0] != kind] + [(
                 f"{kind}:batch", f"{icon} {len(group)} {words}", ", ".join(syms) + "." + tail + short,
@@ -1307,9 +1359,9 @@ def main():
                and len(a) > 5 and a[5]]
     if len(singles) >= 2 and len({a[5]["account"] for a in singles}) == 1:
         syms_ = sorted(a[5]["orders"][0]["tradingsymbol"] for a in singles)
-        new.append((f"dip-basket:{'+'.join(syms_)}", f"🧺 Buy-at-close basket: {len(singles)} stocks",
-                    f"{', '.join(syms_)}. One tap opens Kite with all {len(singles)} filled in - use this or the single buttons, "
-                    "not both. Check quantities and prices in Kite, then place.",
+        new.append((f"dip-basket:{'+'.join(syms_)}", f"🧺 {len(singles)} dip stocks in one basket (not proven)",
+                    f"{', '.join(syms_)}. Not proven, small sample. One tap opens Kite with all {len(singles)} filled in. Use this or "
+                    "the single buttons, not both. Check quantities and prices in Kite. Nothing is placed until you confirm there.",
                     5, "shopping_cart", dict(singles[0][5], label=f"Buy at the close: {', '.join(syms_)}",
                                              orders=[a[5]["orders"][0] for a in singles][:10])))
         # a delivered basket counts for its stocks too: a single alert that failed to send is not
@@ -1317,6 +1369,8 @@ def main():
         batch_keys[f"dip-basket:{'+'.join(syms_)}"] = [a[0] for a in singles]
     links = _save_links(priv, today, now, new) if links_on else {}
     new = [a for a in new if not a[0].startswith("dip-basket:") or a[0] in links]   # its only point is the button
+    if _near_close(now):   # the most urgent first: ntfy may be slow (review B7)
+        new.sort(key=lambda a: -a[3])
     delivered, unsure, send_fail = [], {}, 0
     for a_ in new:
         key, title, body, prio, tags = a_[:5]
@@ -1404,6 +1458,8 @@ def main():
             CS.record_today(priv, *sig_rec, now)
         except Exception as e:
             print(f"::warning::cycle signals record skipped ({type(e).__name__})")
+    if SKIPPED or send_fail > 0:
+        print(f"::error::alerts incomplete this round: {len(SKIPPED)} check(s) skipped, {send_fail} alert(s) not sent")
     return 3 if (SKIPPED or send_fail > 0) else 0   # a check that raised, or a failed send: the loop's guard counts it: 3 rounds in a row -> its own notice
 
 
@@ -1411,5 +1467,5 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except Exception as e:
-        print(f"::warning::notifications skipped this round ({type(e).__name__})")
+        print(f"::error::notifications skipped this round ({type(e).__name__})")
         sys.exit(3)   # the price loop counts failed rounds and alerts after 3 in a row (review 27 Nov 2026)
