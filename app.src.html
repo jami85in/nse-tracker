@@ -13,11 +13,12 @@
   html, body { margin: 0; padding: 0; background: #0A0E1A; }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+  .lg [style*="font-size: 8px"], .lg [style*="font-size: 9px"], .lg [style*="font-size: 10px"], .lg [style*="font-size: 10.5px"], .lg [style*="font-size: 11px"], .lg [style*="font-size: 11.5px"] { font-size: 12px !important; }
 </style>
 <script>
 window.onerror = function(msg, src, line, col, err) {
   var root = document.getElementById("root");
-  if (root) { var box = document.createElement("div"); box.setAttribute("style", "background:#1a0000;color:#ff6666;padding:20px;font-family:monospace;font-size:13px;white-space:pre-wrap;min-height:100vh;"); box.textContent = '⚠️ ERROR: ' + msg + '\n\nLine: ' + line + ', Col: ' + col + (err && err.stack ? '\n\n' + err.stack : ''); root.textContent = ""; root.appendChild(box); }
+  if (root && !root.firstChild) { var box = document.createElement("div"); box.setAttribute("style", "background:#1a0000;color:#ff6666;padding:20px;font-family:monospace;font-size:13px;white-space:pre-wrap;min-height:100vh;"); box.textContent = '⚠️ The page could not start. Close it and open it again. If it stays like this, send a screenshot of the lines below.\n\n' + msg + '\n\nLine: ' + line + ', Col: ' + col + (err && err.stack ? '\n\n' + err.stack : ''); root.textContent = ""; root.appendChild(box); }
 };
 </script>
 <script>
@@ -362,7 +363,7 @@ const RAW_BASE    = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_R
 // instead of requiring a manual file diff to find out. This exists because
 // PWA/service-worker caching has repeatedly made "is this actually deployed
 // yet" the hardest part of diagnosing issues in this app.
-const BUILD_VERSION = "2026-12-24.1";
+const BUILD_VERSION = "2026-12-24.2";
 
 // NSE trading calendar — keep in step with scripts/market_session.py.
 // Special sessions on a weekend (Diwali Muhurat) and weekday holidays.
@@ -437,7 +438,15 @@ async function fetchFile(filename) {
   return JSON.parse(text);
 }
 
-async function fetchScanData() { return fetchFile("scan_latest.json"); }
+async function fetchScanData() {
+  const d = await fetchFile("scan_latest.json");
+  // one empty or broken row or field must not take a tab down (review 24 Dec 2026)
+  for (const k of Object.keys(d)) if (/_stocks$|^stopped_squeezes$/.test(k)) d[k] = Array.isArray(d[k]) ? d[k].filter(s => s && typeof s.symbol === "string") : [];
+  if (typeof d.market_mood !== "string") d.market_mood = "";
+  const g = d.market_regime;
+  if (g && !(Number.isFinite(g.pct_vs_ema50) && typeof g.above_ema50 === "boolean")) d.market_regime = null;
+  return d;
+}
 async function fetchHistoricalScan(dateStr) {
   // dateStr must be "YYYY-MM-DD", matching how data/history/scan_*.json is named.
   try { return await fetchFile(`history/scan_${dateStr}.json`); }
@@ -569,6 +578,8 @@ async function fetchZerodhaHoldings() {
 // workflow (prices.yml) that runs every 15 min during NSE market hours using
 // yfinance. This avoids all browser CORS/cookie issues with Yahoo Finance.
 let LIVE_PRICE_ASOF = {};      // symbol -> "YYYY-MM-DD HH:MM" IST that its live price is from (set by fetchLivePrices)
+// true when this stock's own price is from today: one fresh feed must not make yesterday's close look live
+const pxToday = sym => String(LIVE_PRICE_ASOF[sym] || LIVE_PRICE_ASOF[`${sym}-SM`] || "").slice(0, 10) === istToday();
 async function fetchLivePrices() {
   // VALUE SELECTION is pure "latest timestamp wins", full stop — whichever
   // of prices_live.json (Kite) or prices_scan_baseline.json (scan EOD) has
@@ -602,7 +613,9 @@ async function fetchLivePrices() {
       if (!res.ok) return null;
       const text = await res.text();
       if (!text || text[0] !== '{') return null;
-      return JSON.parse(text);
+      const f = JSON.parse(text);
+      f.prices = Object.fromEntries(Object.entries(f.prices || {}).filter(([, v]) => typeof v === "number" && v > 0));   // 0 or empty = no price
+      return f;
     } catch { return null; }
   }
   function isRealMarketHoursNow() {
@@ -687,7 +700,14 @@ async function fetchLivePrices() {
     // (loop not started / no login): then the evening baseline wins the comparison above.
     const istN = new Date(Date.now() + 5.5 * 3600000), spN = NSE_SPECIAL_SESSIONS[istN.toISOString().slice(0, 10)];
     const sinceOpen = istN.getUTCHours() * 60 + istN.getUTCMinutes() - (spN ? spN[0] : 9 * 60 + 15);
-    const kiteDelayed = isRealMarketHoursNow() && (primaryIsKite ? kiteAge > KITE_REFRESH_TOLERANCE_MINUTES : sinceOpen > 10);
+    let kiteDelayed = isRealMarketHoursNow() && (primaryIsKite ? kiteAge > KITE_REFRESH_TOLERANCE_MINUTES : sinceOpen > 10);
+    // After the close: the newest price is from long before that day's close, or none came in today. Shown until closing prices arrive.
+    const nowS = istNowStamp(), today = nowS.slice(0, 10), last = String(primary.updated_at || "").slice(0, 16), day = last.slice(0, 10);
+    const closeOf = d => (NSE_SPECIAL_SESSIONS[d] ? NSE_SPECIAL_SESSIONS[d][1] : 15 * 60 + 30), minsOf = s => Number(s.slice(11, 13)) * 60 + Number(s.slice(14, 16));
+    const closed = d => nowS.slice(0, 10) > d || minsOf(nowS) > closeOf(d);
+    const session = NSE_SPECIAL_SESSIONS[today] || !(istN.getUTCDay() % 6 === 0 || NSE_HOLIDAYS[today]);
+    if (primaryIsKite && day && closed(day) && minsOf(last) < closeOf(day) - 5) kiteDelayed = `Prices stopped at ${last.slice(11)} on ${dayMon(day)}, well before the close. Values, profit and distances may use those prices until the evening update brings the closing prices.`;
+    else if (session && closed(today) && (primaryIsKite ? day : dataDate(primary) || day) < today) kiteDelayed = `No prices from today came in. Values and profit use older prices (${dayMon(primaryIsKite ? day : dataDate(primary) || day)}) until the evening update.`;
 
     return {
       prices,
@@ -769,8 +789,8 @@ async function fetchBrowserPrices(symbols) {
 }
 
 // ── Utility ───────────────────────────────────────────────────────────────────
-const fmt = (n, d = 2) => (typeof n === "number" ? n.toFixed(d) : "—");
-const pct = n => (n >= 0 ? "+" : "") + fmt(n) + "%";
+const fmt = (n, d = 2) => (Number.isFinite(n) ? n.toFixed(d) : "—");
+const pct = n => !Number.isFinite(n) ? "—" : (n >= 0 ? "+" : "") + fmt(n) + "%";
 const curr = n => "₹" + (n >= 1000 ? n.toLocaleString("en-IN", { maximumFractionDigits: 2 }) : fmt(n));
 const nowStr = () => new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata", hour12: false });
 
@@ -1084,6 +1104,7 @@ function rankLive(list, priceOf, scanData) {
 }
 
 function SqueezeCard({ stock, onInvest, rank, livePrice, zoneStats, relStrength, stale, scanDate, scanData }) {
+  stale = stale || !pxToday(stock.symbol);
   const [expanded, setExpanded] = useState(false);
   const price = livePrice || stock.price;
   const cushion = emaCushion(stock, price);
@@ -1105,7 +1126,7 @@ function SqueezeCard({ stock, onInvest, rank, livePrice, zoneStats, relStrength,
                 how much weight the other badges deserve. */}
             {(() => {
               const q = signalQuality(stock, scanData);
-              return <Pill label={q.qualifies ? "✅ VALIDATED" : "⚠️ UNVALIDATED"} color={q.qualifies ? T.green : T.warn} />;
+              return <Pill label={q.qualifies ? "Matches the squeeze rule, not proven" : "Matches part of the rule"} color={q.qualifies ? T.text : T.muted} />;
             })()}
             <Pill label={stock.confidence} />
             {stock.conviction_score && (
@@ -1148,7 +1169,7 @@ function SqueezeCard({ stock, onInvest, rank, livePrice, zoneStats, relStrength,
       )}
       {plan.status === "target" && (
         <div style={{ background: T.green + "1C", border: `1px solid ${T.green}66`, borderRadius: 8, padding: "7px 10px", marginTop: 8, fontSize: 11, fontWeight: 700, color: T.green }}>
-          🏁 GTT TARGET REACHED ({curr(plan.target)}) — book profit, or switch to a 10% trailing stop.
+          🏁 {stale ? "At or above the rule's target at the last close" : "The rule's target is reached"} ({curr(plan.target)}).
         </div>
       )}
       {plan.status === "active" && price && (price - plan.stop) / price * 100 < 2 && (
@@ -1168,13 +1189,13 @@ function SqueezeCard({ stock, onInvest, rank, livePrice, zoneStats, relStrength,
       })()}
       {plan.status !== "stopped" && nearEntry?.isNearEntry && (
         <div style={{ background: T.green + "1C", border: `1px solid ${T.green}66`, borderRadius: 8, padding: "7px 10px", marginTop: 8, fontSize: 11, fontWeight: 700, color: T.green }}>
-          🎯 STILL NEAR ENTRY — {nearEntry.pctFromEntry >= 0 ? "+" : ""}{fmt(nearEntry.pctFromEntry)}% from where it fired
-          <span style={{ fontWeight: 400, opacity: 0.9 }}> · ~{fmt(nearEntry.remainingUpsidePct)}% to the GTT target</span>
+          Still near the entry price: {nearEntry.pctFromEntry >= 0 ? "+" : ""}{fmt(nearEntry.pctFromEntry)}% from where it fired
+          <span style={{ fontWeight: 400, opacity: 0.9 }}> · the rule's target is {fmt(nearEntry.remainingUpsidePct)}% away (a distance, not a forecast)</span>
         </div>
       )}
       {scanData?.market_regime && scanData.market_regime.above_ema50 === false && (
         <div style={{ background: T.red + "14", border: `1px solid ${T.red}44`, borderRadius: 8, padding: "6px 10px", marginTop: 8, fontSize: 11, color: T.red }}>
-          🚫 Market headwind — Nifty below its EMA50. Backtest says skip new entries in this environment.
+          Nifty is below its 50-day average. Context only: not proven to matter for new entries.
         </div>
       )}
       {stock.target_price && stock.target_price < stock.entry_price && (
@@ -1244,10 +1265,7 @@ function SqueezeCard({ stock, onInvest, rank, livePrice, zoneStats, relStrength,
             <b style={{ color: T.green }}>GTT plan (from the entry price):</b> target <b style={{ color: T.green }}>{plan.target != null ? curr(plan.target) : "—"}</b> (+{fmt(plan.tPct, 1)}%, sized to this stock's own volatility),
             stop <b style={{ color: T.red }}>{plan.stop != null ? curr(plan.stop) : "—"}</b> (−7%).
             <br/>
-            <b style={{ color: T.text }}>Don't want to cap at 25%?</b> If it reaches target and momentum still looks strong,
-            replacing the sell with a <b>10% trailing stop below the running high</b> tested slightly BETTER per trade
-            (+5.5% vs +4.9% avg) and captured outliers up to +275%, at essentially the same CAGR. Trailing earlier
-            (from +15%) tested clearly worse — so wait for the target before switching.
+            The rule is not proven. In a replay of 678 past trades, 67% hit the stop, and the average result was no better than buying any stock that day.
           </div>
           {(() => {
             const tq = trendQuality(stock.symbol, scanData);
@@ -1311,9 +1329,9 @@ function SqueezeCard({ stock, onInvest, rank, livePrice, zoneStats, relStrength,
             style={{ display: "block", textAlign: "center", background: T.surface, border: `1px solid ${T.border}`, borderRadius: 8, padding: "10px 0", fontSize: 12, fontWeight: 700, color: T.text, textDecoration: "none", marginBottom: 8 }}>
             🔍 Deep Check — recent earnings & news for {stock.symbol}
           </a>
-          {ledgerShared ? (
+          {ledgerShared || lsGet("ledger_pat", "") ? (
             <div style={{ color: T.muted, fontSize: 11, textAlign: "center", lineHeight: 1.5, padding: "4px 0" }}>
-              Buy in Kite as usual — it appears in 💼 Portfolio automatically after the evening sync.
+              Any trade you make in Kite appears in 💼 Portfolio automatically after the evening sync.
             </div>
           ) : (
             <button onClick={e => { e.stopPropagation(); onInvest(stock); }}
@@ -1360,6 +1378,7 @@ function WatchlistCard({ stock, rank }) {
 }
 
 function BlastCard({ stock, rank, livePrice, stale }) {
+  stale = stale || !pxToday(stock.symbol);
   const price = livePrice || stock.price;
   const hasEntry = stock.blast_entry_price != null && stock.return_since_entry != null;
   const liveReturn = (stock.blast_entry_price && price) ? ((price - stock.blast_entry_price) / stock.blast_entry_price) * 100 : stock.return_since_entry;
@@ -1412,7 +1431,7 @@ function BlastCard({ stock, rank, livePrice, stale }) {
             color: liveReturn >= 0 ? T.green : T.red, fontSize: 16, fontWeight: 800,
             background: (liveReturn >= 0 ? T.green : T.red) + "22", borderRadius: 6, padding: "4px 14px",
           }}>
-            {pct(liveReturn)} total since entry
+            {pct(liveReturn)} move so far <span style={{ fontSize: 10, fontWeight: 400 }}>(measured from the tightest day, picked afterwards; not an earned return)</span>
           </div>
         </div>
       )}
@@ -1459,8 +1478,8 @@ function signalQuality(stock, scanData) {
   //
   // A signal is validated only if it matches the exact population the
   // backtest was run on: an In-Play SQUEEZE (not a forming watchlist entry),
-  // STRONG conviction, and weekly-timeframe trend alignment. Those three
-  // together produced the ~14.4% CAGR figure. Anything else is outside the
+  // STRONG conviction, and weekly-timeframe trend alignment. NOT proven: a replay
+  // (24 Dec 2026) found it no better than any stock bought that day. Anything else is outside the
   // tested set and its numbers say nothing about it.
   //
   // This exists because of a real case: DAVANGERE produced ZERO qualifying
@@ -1516,13 +1535,13 @@ function InvestModal({ stock, onClose, onConfirm, scanData }) {
             the decision, not to caption it afterwards. */}
         {(() => {
           const q = signalQuality(stock, scanData);
-          const col = q.qualifies ? T.green : T.warn;
+          const col = q.qualifies ? T.muted : T.warn;
           return (
             <div style={{ background: col + "14", border: `1px solid ${col}55`, borderRadius: 10, padding: "10px 12px", marginBottom: 16 }}>
               <div style={{ color: col, fontWeight: 800, fontSize: 12, marginBottom: 6 }}>
                 {q.qualifies
-                  ? "✅ Backtest-validated signal"
-                  : "⚠️ NOT a backtest-validated signal"}
+                  ? "Matches the squeeze rule (not proven)"
+                  : "⚠️ Does not match the whole squeeze rule"}
               </div>
               {q.checks.map((c, i) => (
                 <div key={i} style={{ display: "flex", gap: 6, fontSize: 11, color: c.ok ? T.muted : T.warn, marginBottom: 2 }}>
@@ -1532,9 +1551,7 @@ function InvestModal({ stock, onClose, onConfirm, scanData }) {
               ))}
               {!q.qualifies && (
                 <div style={{ color: T.warn, fontSize: 10, marginTop: 7, lineHeight: 1.5 }}>
-                  The ~14.4% CAGR from backtesting was measured on signals meeting <b>all three</b> criteria.
-                  This one doesn't, so those numbers don't describe it. You can still take the trade —
-                  it will be tagged as unvalidated so it doesn't distort your strategy stats.
+                  The rule needs all three. A trade recorded here is tagged apart from the ones that match.
                 </div>
               )}
             </div>
@@ -1562,10 +1579,7 @@ function InvestModal({ stock, onClose, onConfirm, scanData }) {
               </div>
               <div style={{ color: T.muted, fontSize: 10, marginTop: 8, lineHeight: 1.5 }}>
                 Target is sized to this stock's own volatility (ATR-based), not a flat percentage —
-                a quiet stock gets a reachable target instead of one that never triggers. Stop is a
-                fixed −7%. If it reaches target and still looks strong, consider switching to a 10%
-                trailing stop below the running high rather than selling — tested as roughly
-                CAGR-neutral but keeps the big winners.
+                so it differs from stock to stock. Stop is a fixed −7%. Neither level is proven.
               </div>
             </div>
           </div>
@@ -1875,7 +1889,7 @@ function LongTermRow({ holding, onDelete, scanData, livePrices, pricesStale }) {
   let signalBadge = null;
   if (blastSignal) signalBadge = { label: "EXIT SIGNAL", color: T.blast, note: `blast is exhausting (${blastSignal.return_since_entry >= 0 ? "+" : ""}${fmt(blastSignal.return_since_entry)}% move since its squeeze fired) — scanner says exit` };
   else if (squeezeSignal && !isLiveSignal(squeezeSignal, currentPrice || squeezeSignal.price)) signalBadge = { label: "FAILED SQUEEZE", color: T.red, note: `squeeze from ${curr(squeezeSignal.entry_price)} is already below its −7% stop — not an add-on point` };
-  else if (squeezeSignal) signalBadge = { label: "RE-ENTRY", color: T.accent, note: "Squeeze detected — good add-on point" };
+  else if (squeezeSignal) signalBadge = { label: "RE-ENTRY", color: T.accent, note: "Squeeze detected. Not proven to be a good time to add" };
   else if (stoppedSignal) signalBadge = { label: "STOP HIT", color: T.red, note: `squeeze of ${dayMon(stoppedSignal.entry_date)} (entry ${curr(stoppedSignal.entry_price)}) touched its −7% stop ${curr(stoppedSignal.stop)} on ${dayMon(stoppedSignal.stopped_date)} — it is off the In Play / Countertrend lists; check whether your stop order sold` };
   else if (watchSignal) signalBadge = { label: "FORMING", color: T.warn, note: `BB ${fmt(watchSignal.bb_width)}% — tightening` };
 
@@ -1893,7 +1907,7 @@ function LongTermRow({ holding, onDelete, scanData, livePrices, pricesStale }) {
             {holding.source === "ledger"
               ? <>{holding.qty} shares · FIFO rate ₹{fmt(holding.avgPrice)}{holding.avgPrice === 0 ? " (bonus shares: nil cost for tax)" : ""}{holding.firstBuy ? ` · since ${holding.firstBuy}` : ""}</>
               : <>{holding.qty} shares · avg ₹{fmt(holding.avgPrice)}
-                  {holding.addedDate ? ` · since ${holding.addedDate}` : holding.source === "zerodha" ? " · synced from Zerodha" : ""}</>}
+                  {holding.addedDate ? ` · since ${holding.addedDate}` : holding.source === "zerodha" ? " · synced from Zerodha" : ""}{lsGet("ledger_pat", "") ? " · from this phone's own list, not your ledger" : ""}</>}
           </div>
           {ledgerRow && holding.source !== "ledger" && (
             <div style={{ color: T.muted, fontSize: 11, marginTop: 1 }}>
@@ -2432,7 +2446,29 @@ function isMarketOpenNow() {
   return nseMarketOpenNow();     // weekday hours, weekday holidays and special sessions such as Muhurat trading
 }
 
-function MonitorPage({ scanData, positions, holdings, livePrices, priceUpdated, pricesStale, kiteDelayed }) {
+// Outside MonitorPage on purpose: made inside it, they were new on every redraw, which restarted the GTT list and read GitHub again (review 24 Dec 2026).
+const Section = ({ title, count, color, children }) => (
+  <div style={{ marginBottom: 22 }}>
+    <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
+      <span style={{ fontWeight: 800, fontSize: 15, color: color || T.text }}>{title}</span>
+      {count != null && <span style={{ color: T.muted, fontSize: 12 }}>({count})</span>}
+    </div>
+    {children}
+  </div>
+);
+
+const MiniRow = ({ sym, cols, borderColor }) => (
+  <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", background: T.card, borderLeft: `3px solid ${borderColor || T.border}`, borderRadius: 6, marginBottom: 6 }}>
+    <span style={{ fontFamily: "monospace", fontWeight: 700, fontSize: 13, color: T.text, minWidth: 90 }}>{sym}</span>
+    <div style={{ display: "flex", gap: 10, flexWrap: "wrap", flex: 1, justifyContent: "flex-end" }}>
+      {cols.map((c, i) => (
+        <span key={i} style={{ fontSize: 12, color: c.color || T.muted, fontWeight: c.bold ? 700 : 400 }}>{c.text}</span>
+      ))}
+    </div>
+  </div>
+);
+
+function MonitorPage({ scanData, positions, holdings, livePrices, priceUpdated, pricesStale, kiteDelayed, oldRows, onClearOld }) {
   const ledger = useSharedLedger();
   if (!scanData) {
     return <div style={{ textAlign: "center", padding: 50, color: T.muted }}>Loading monitor data…</div>;
@@ -2454,23 +2490,24 @@ function MonitorPage({ scanData, positions, holdings, livePrices, priceUpdated, 
   // ── Stop-loss & target alerts across open positions ──
   // Only fire price-based alerts when prices are LIVE (market open). Stale
   // weekend/overnight prices would trigger false stop-loss alarms.
-  const alerts = [];
+  const alerts = [], onPhone = lsGet("ledger_pat", "") ? " · saved on this phone only, not from your ledger" : "";
   if (!pricesStale) {
     openPos.forEach(p => {
       const price = px(p.symbol);
-      if (!price) return;
+      if (!price || !pxToday(p.symbol)) { if (p.stopLoss || p.targetPrice) alerts.push({ type: "unchecked", symbol: p.symbol, msg: `no price from today, so its stop and target are not being checked${onPhone}`, color: T.warn }); return; }
       if (p.stopLoss && price < p.stopLoss) {
-        alerts.push({ type: "stop", symbol: p.symbol, msg: `below stop ₹${fmt(p.stopLoss)} (now ₹${fmt(price)})`, color: T.red });
+        alerts.push({ type: "stop", symbol: p.symbol, msg: `below stop ₹${fmt(p.stopLoss)} (now ₹${fmt(price)})${onPhone}`, color: T.red });
       } else if (p.targetPrice && price >= p.targetPrice) {
-        alerts.push({ type: "target", symbol: p.symbol, msg: `hit target ₹${fmt(p.targetPrice)} (now ₹${fmt(price)})`, color: T.green });
+        alerts.push({ type: "target", symbol: p.symbol, msg: `hit target ₹${fmt(p.targetPrice)} (now ₹${fmt(price)})${onPhone}`, color: T.green });
       }
     });
     // Swing target / exit levels on recent buys (from the trade ledger)
     if (ledger && !(ledger.account && ledger.account.family)) (ledger.holdings || []).forEach(h => {
       const sw = h.swing, price = sw ? ledgerPrice(h, livePrices, ledger) : null;
-      if (!sw || price == null || suspState(h, livePrices) === "frozen") return;
+      if (!sw || suspState(h, livePrices) === "frozen") return;
+      if (price == null || !pxToday(h.symbol)) { alerts.push({ type: "unchecked", symbol: h.symbol, msg: `no price from today, so its swing levels are not being checked${price != null && sw.stop && price <= sw.stop ? `. The last close ₹${fmt(price)} was already at or below the exit level ₹${fmt(sw.stop)}` : ""}`, color: T.warn }); return; }
       if (price >= sw.target) alerts.push({ type: "target", symbol: h.symbol, msg: `swing target ₹${fmt(sw.target)} reached (now ₹${fmt(price)}) — about +${sw.target_pct}% after charges`, color: T.green });
-      else if (sw.stop && price <= sw.stop) alerts.push({ type: "stop", symbol: h.symbol, msg: `at swing exit level ₹${fmt(sw.stop)} (now ₹${fmt(price)})`, color: T.red });
+      else if (sw.stop && price <= sw.stop) alerts.push({ type: "stop", symbol: h.symbol, msg: `at swing exit level ₹${fmt(sw.stop)} (now ₹${fmt(price)})${sw.custom ? "" : ". A 1.5% fall is often ordinary movement"}`, color: T.red });
     });
   }
   // Seasonal exit reminders for cycle trades — calendar-based, never price-dependent
@@ -2478,6 +2515,8 @@ function MonitorPage({ scanData, positions, holdings, livePrices, priceUpdated, 
     const info = cycleExitInfo(n.cycle);
     if (info && info.due) alerts.push({ type: "exit", symbol: n.symbol, msg: info.overdue ? `cycle trade past its seasonal exit (${info.short})` : `cycle trade in its exit month — ${info.short}`, color: T.blast });
   });
+  if (onPhone) alerts.forEach(x => { if (x.type === "exit") x.msg += onPhone; });   // only cycle trades saved on this phone so far
+  const nBefore = alerts.length;
   // Signal-based alerts (from scan data) are always valid — not price-dependent
   (holdings || []).forEach(h => {
     const inBlast = !!scanLookup(scanData.blast_stocks, h.symbol);
@@ -2486,7 +2525,7 @@ function MonitorPage({ scanData, positions, holdings, livePrices, priceUpdated, 
     if (inBlast) alerts.push({ type: "exit", symbol: h.symbol, msg: "showing BLAST exit signal", color: T.blast });
     else if (inSqueeze) {
       const sq = scanLookup(scanData.squeeze_stocks, h.symbol);
-      if (isLiveSignal(sq, px(h.symbol) || sq.price)) alerts.push({ type: "reentry", symbol: h.symbol, msg: "showing SQUEEZE re-entry signal", color: T.accent });
+      if (isLiveSignal(sq, px(h.symbol) || sq.price)) alerts.push({ type: "reentry", symbol: h.symbol, msg: "in a squeeze again (not proven, not a buy signal)", color: T.accent });
       else alerts.push({ type: "failed", symbol: h.symbol, msg: "squeeze signal already below its −7% stop — not a re-entry", color: T.red });
     }
     else if (inCountertrend) alerts.push({ type: "reentry", symbol: h.symbol, msg: "countertrend squeeze (below both EMAs) — lower conviction", color: T.red });
@@ -2495,6 +2534,7 @@ function MonitorPage({ scanData, positions, holdings, livePrices, priceUpdated, 
       if (st) alerts.push({ type: "stop", symbol: h.symbol, msg: `squeeze stop ₹${fmt(st.stop)} touched on ${dayMon(st.stopped_date)} — off the lists; check whether your stop order sold`, color: T.red });
     }
   });
+  if (onPhone && !ledger) alerts.slice(nBefore).forEach(x => { x.msg += onPhone; });   // the ledger is not in: these come from the phone's own list
 
   const ALERT_ORDER = { stop: 0, exit: 1, failed: 2, target: 3, reentry: 4 };
   alerts.sort((a, b) => (ALERT_ORDER[a.type] ?? 5) - (ALERT_ORDER[b.type] ?? 5));
@@ -2504,27 +2544,6 @@ function MonitorPage({ scanData, positions, holdings, livePrices, priceUpdated, 
   const countertrend = scanData.countertrend_stocks || [];
   const blast = scanData.blast_stocks || [];
   const watchlist = scanData.watchlist_stocks || [];
-
-  const Section = ({ title, count, color, children }) => (
-    <div style={{ marginBottom: 22 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
-        <span style={{ fontWeight: 800, fontSize: 15, color: color || T.text }}>{title}</span>
-        {count != null && <span style={{ color: T.muted, fontSize: 12 }}>({count})</span>}
-      </div>
-      {children}
-    </div>
-  );
-
-  const MiniRow = ({ sym, cols, borderColor }) => (
-    <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", background: T.card, borderLeft: `3px solid ${borderColor || T.border}`, borderRadius: 6, marginBottom: 6 }}>
-      <span style={{ fontFamily: "monospace", fontWeight: 700, fontSize: 13, color: T.text, minWidth: 90 }}>{sym}</span>
-      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", flex: 1, justifyContent: "flex-end" }}>
-        {cols.map((c, i) => (
-          <span key={i} style={{ fontSize: 12, color: c.color || T.muted, fontWeight: c.bold ? 700 : 400 }}>{c.text}</span>
-        ))}
-      </div>
-    </div>
-  );
 
   return (
     <div style={{ paddingBottom: 20 }}>
@@ -2599,13 +2618,13 @@ function MonitorPage({ scanData, positions, holdings, livePrices, priceUpdated, 
         const fyR = (ledger.realized_by_fy || {})[currentFY()] || {};
         const movers = H.map(x => ({ sym: x.h.symbol, r: pctOf(x.p, heldPs(x.h)) })).filter(m => m.r != null).sort((a, b) => a.r - b.r);
         return (
-          <Section title={ledger.account && ledger.account.family ? "👪 Family holdings" : ledger.account && ledger.account.id !== "huf" ? `📒 ${acctShort(ledger.account.id)}'s holdings` : "📒 Your holdings"} count={(ledger.holdings || []).length} color={T.accent}>
+          <Section title={`${ledger.account && ledger.account.family ? "👪 Family holdings" : ledger.account && ledger.account.id !== "huf" ? `📒 ${acctShort(ledger.account.id)}'s holdings` : "📒 Your holdings"}${_lh.err ? " · may be out of date" : ""}`} count={(ledger.holdings || []).length} color={T.accent}>
             <AccountBar />
             <AccountsTable ledger={ledger} />
             <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, padding: 14 }}>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(2,1fr)", gap: 12 }}>
                 <Stat label="Value" value={rs(value)} sub={H.length < (ledger.holdings || []).length ? `${(ledger.holdings || []).length - H.length} without a price left out` : null} />
-                <Stat label="P&L on shares held" value={sgnRs(value - eff)} color={value - eff >= 0 ? T.green : T.red} sub={eff ? `${value - eff >= 0 ? "+" : ""}${((value / eff - 1) * 100).toFixed(1)}% vs FIFO rate` : null} />
+                <Stat label="P&L on shares held (FIFO cost)" value={sgnRs(value - eff)} color={value - eff >= 0 ? T.green : T.red} sub={eff ? `${value - eff >= 0 ? "+" : ""}${((value / eff - 1) * 100).toFixed(1)}% vs FIFO rate` : null} />
               </div>
               <ProfitStrip ledger={ledger} />
               <SwingLevels ledger={ledger} livePrices={livePrices} pricesStale={pricesStale} />
@@ -2635,8 +2654,8 @@ function MonitorPage({ scanData, positions, holdings, livePrices, priceUpdated, 
       })()}
 
       {/* Portfolio P&L summary — manually tracked swing trades */}
-      {(openPos.length > 0 || closedPos.length > 0 || !ledger) && (
-      <Section title="💼 Swing trades (tracked here)" color={T.accent}>
+      {(openPos.length > 0 || closedPos.length > 0 || !lsGet("ledger_pat", "")) && (
+      <Section title={onPhone ? "💼 Swing trades saved on this phone (not from your ledger)" : "💼 Swing trades (tracked here)"} color={T.accent}>
         <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, padding: 14 }}>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(2,1fr)", gap: 12 }}>
             <Stat label="Invested" value={curr(totalInvested)} />
@@ -2679,18 +2698,29 @@ function MonitorPage({ scanData, positions, holdings, livePrices, priceUpdated, 
       </Section>
       )}
 
+      {oldRows && oldRows.length > 0 && (
+        <Section title="📱 Entries saved on this phone only" count={oldRows.length}>
+          <div data-old-entries style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, padding: 12, color: T.muted, fontSize: 12, lineHeight: 1.5 }}>
+            {[...new Set(oldRows.map(r => r && r.symbol).filter(Boolean))].join(", ")}<br />
+            These are not from your ledger. A stop or target saved with an open trade here still shows an alert on this page. If the ledger cannot be read, holdings saved here are shown in its place.
+            <button onClick={() => { if (confirm("Delete all entries saved on this phone, including any stops, targets and cycle trades? Their alerts will stop. This cannot be undone. Your ledger is not touched.")) onClearOld(); }}
+              style={{ display: "block", marginTop: 8, background: "none", border: `1px solid ${T.border}`, color: T.text, borderRadius: 8, padding: "8px 12px", fontSize: 12, cursor: "pointer" }}>Delete them from this phone</button>
+          </div>
+        </Section>
+      )}
+
       {/* In Play */}
       <Section title="🟢 In Play — Post-Squeeze" count={squeezeLive.length} color={T.accent}>
         {squeezeStopped.length > 0 && (
           <div style={{ color: T.muted, fontSize: 10, margin: "-2px 0 8px" }}>
-            Best setups first (validated, strong, not near the stop) · {squeezeStopped.length} more already below their −7% stop (shown last, in red).
+            Ordered by how well each fits the rule, which is not proven to do better · {squeezeStopped.length} more already below their −7% stop (shown last, in red).
           </div>
         )}
         {squeeze.length === 0 ? (
           <div style={{ color: T.muted, fontSize: 12, padding: "8px 0" }}>No open squeeze positions.</div>
         ) : [...squeezeLive, ...squeezeStopped].map((s, i) => {
           const price = px(s.symbol) || s.price;
-          const ret = s.entry_price ? ((price - s.entry_price) / s.entry_price) * 100 : null;
+          const ret = s.entry_price && price ? ((price - s.entry_price) / s.entry_price) * 100 : null;
           const belowStop = tradePlan(s, price).status === "stopped";
           return (
             <MiniRow key={s.symbol} sym={`${i + 1}. ${s.symbol}`} borderColor={belowStop ? T.red : T.accent}
@@ -2710,7 +2740,7 @@ function MonitorPage({ scanData, positions, holdings, livePrices, priceUpdated, 
       <Section title="🔴 End of Blast" count={blast.length} color={T.blast}>
         {blast.slice(0, 15).map((s, i) => {
           const price = px(s.symbol) || s.price;
-          const ret = s.blast_entry_price ? ((price - s.blast_entry_price) / s.blast_entry_price) * 100 : s.return_since_entry;
+          const ret = s.blast_entry_price && price ? ((price - s.blast_entry_price) / s.blast_entry_price) * 100 : s.return_since_entry;
           return (
             <MiniRow key={s.symbol} sym={`${i + 1}. ${s.symbol}`} borderColor={T.blast}
               cols={[
@@ -2748,6 +2778,7 @@ function MonitorPage({ scanData, positions, holdings, livePrices, priceUpdated, 
 // and SHORT_BREAKDOWN (active downside move). Purely for monitoring — mirrors
 // the long scanner logic in reverse. Read-only.
 function ShortsPage({ scanData, livePrices, pricesStale, backtestReport, relativeStrength }) {
+  const [showBd, setShowBd] = useState(false);
   if (!scanData) {
     return <div style={{ textAlign: "center", padding: 50, color: T.muted }}>Loading…</div>;
   }
@@ -2769,7 +2800,7 @@ function ShortsPage({ scanData, livePrices, pricesStale, backtestReport, relativ
     const zoneStats = backtestReport?.report?.[s.symbol]?.zone_forward_return_10d;
     const relStrength = relativeStrength?.results?.[s.symbol];
     const price = px(s.symbol) || s.price;
-    const drop = s.entry_price ? ((s.entry_price - price) / s.entry_price) * 100 : null; // profit for a short = price falling
+    const drop = s.entry_price && price ? ((s.entry_price - price) / s.entry_price) * 100 : null; // profit for a short = price falling
     const shortStopped = s.stop_price && price >= s.stop_price;
     const toCover = s.cover_target && price ? ((price - s.cover_target) / price) * 100 : null;
     return (
@@ -2793,7 +2824,7 @@ function ShortsPage({ scanData, livePrices, pricesStale, backtestReport, relativ
             </div>
           </div>
           <div style={{ textAlign: "right", flexShrink: 0 }}>
-            <div style={{ color: T.white, fontWeight: 700, fontSize: 16 }}>{curr(price)}{px(s.symbol) && !pricesStale && <span style={{ color: T.red, fontSize: 9, marginLeft: 3 }}>●live</span>}</div>
+            <div style={{ color: T.white, fontWeight: 700, fontSize: 16 }}>{curr(price)}{px(s.symbol) && !pricesStale && pxToday(s.symbol) && <span style={{ color: T.red, fontSize: 9, marginLeft: 3 }}>●live</span>}</div>
             {drop != null && !pricesStale && (
               <div style={{ color: drop >= 0 ? T.green : T.red, fontSize: 12, fontWeight: 700 }}>
                 {drop >= 0 ? "▼" : "▲"} {fmt(Math.abs(drop))}% {drop >= 0 ? "in favor" : "against"}
@@ -2930,7 +2961,7 @@ function ShortsPage({ scanData, livePrices, pricesStale, backtestReport, relativ
           🔻 Short Entries — Bearish Squeeze ({shortSqueeze.length})
         </div>
         <div style={{ color: T.muted, fontSize: 11, marginBottom: 10 }}>
-          Tight bands rolling over below trend — likely downside break
+          Tight bands rolling over below trend. Not proven to fall
         </div>
         {shortSqueeze.length === 0 ? (
           <div style={{ color: T.muted, textAlign: "center", padding: 24, background: T.card, borderRadius: 10, fontSize: 13 }}>
@@ -2941,9 +2972,11 @@ function ShortsPage({ scanData, livePrices, pricesStale, backtestReport, relativ
       </div>
 
       <div style={{ marginBottom: 22 }}>
-        <div style={{ fontWeight: 800, fontSize: 15, color: T.blast, marginBottom: 10 }}>
-          📉 Breaking Down — Active Downside ({shortBreakdown.length})
+        <div onClick={() => setShowBd(v => !v)} style={{ fontWeight: 800, fontSize: 15, color: T.blast, marginBottom: 10, cursor: "pointer" }}>
+          📉 Breaking Down ({shortBreakdown.length}) {showBd ? "▾" : "▸ tap to show"}
+          <div style={{ color: T.warn, fontSize: 12, fontWeight: 400, marginTop: 2 }}>Not proven: since 2023, stocks like these rose 0.7% on average over the next 10 sessions, so shorting them lost money.</div>
         </div>
+        {showBd && <>
         <div style={{ color: T.muted, fontSize: 11, marginBottom: 10 }}>
           Bands expanding, deeply oversold, price below EMA10 — move underway. Cover target ≈ where the fall exhausts and the next long squeeze may form. Ranked by fall left to the cover level{shortBreakdownFailed.length ? ` · ${shortBreakdownFailed.length} already back above their stop are hidden` : ""}.
         </div>
@@ -2954,7 +2987,7 @@ function ShortsPage({ scanData, livePrices, pricesStale, backtestReport, relativ
         ) : shortBreakdown.slice(0, 20).map((s, i) => <ShortCard key={s.symbol} s={s} rank={i + 1} isEntry={false} />)}
         {shortBreakdown.length > 20 && (
           <div style={{ color: T.muted, fontSize: 11, textAlign: "center" }}>+{shortBreakdown.length - 20} more</div>
-        )}
+        )}</>}
       </div>
 
       <div style={{ color: T.muted, fontSize: 10, textAlign: "center" }}>
@@ -3725,11 +3758,28 @@ const ledgerPathFor = id => id === "family" ? "ledger/family_ledger.json"
 let _acct = lsGet("ledger_acct", "huf") || "huf";
 const _acctSubs = new Set();
 let _accounts = null, _accountsPromise = null;
+// Did the last ledger read work? Shown on every tab when it did not (review 24 Dec 2026: a rejected key went unnoticed).
+const _lh = { err: null, ok: {} }, _lhSubs = new Set();
+function ledgerHealth(err) {
+  if (!err) _lh.ok[_acct] = Date.now();
+  if (err && err === _lh.err) return;   // same fault as before: no redraw
+  _lh.err = err; _lhSubs.forEach(f => { try { f({}); } catch {} });
+}
+function LedgerWarn({ onOpen }) {
+  const ok = _lh.ok[_acct], at = ok ? new Date(ok + 5.5 * 3600000).toISOString().slice(0, 16).replace("T", " ") : "";
+  const btn = { background: "none", border: `1px solid ${T.warn}`, color: T.warn, borderRadius: 8, padding: "6px 10px", fontSize: 12, fontWeight: 700, marginRight: 8, cursor: "pointer" };
+  return (
+    <div data-ledger-warn style={{ background: T.warn + "18", borderBottom: `1px solid ${T.warn}66`, padding: "8px 16px", fontSize: 12, color: T.warn, lineHeight: 1.5 }}>
+      <b>⚠ {at ? `Your trades were last read at ${at.slice(0, 10) === istToday() ? at.slice(11) : at}. The latest try failed.` : "Your trades could not be read."}</b> {at ? "Holdings, quantities, profit and the GTT check may be out of date." : "Holdings and the GTT check are missing. This does not mean all is fine."} {/failed to fetch|networkerror|load failed/i.test(_lh.err) ? "GitHub could not be reached." : _lh.err}
+      <div style={{ marginTop: 6 }}><button onClick={onOpen} style={btn}>Open 📒 Ledger</button><button onClick={() => loadLedgerShared(true).catch(() => {})} style={btn}>Try again</button></div>
+    </div>
+  );
+}
 async function ghGet(repo, pat, path) {
   const res = await fetch(`https://api.github.com/repos/${repo}/contents/${path}?t=${Date.now()}`, {
     headers: { Authorization: `Bearer ${pat}`, Accept: "application/vnd.github.raw+json" },
   });
-  if (res.status === 401) throw new Error("The saved key was rejected — it may have expired. Paste a new one.");
+  if (res.status === 401) { const m = "The saved key was rejected. It may have expired. Paste a new one in 📒 Ledger."; ledgerHealth(m); throw new Error(m); }
   if (res.status === 403) throw new Error("GitHub refused this key (403) — check it has Contents: Read-only on the private repo, or try again in a few minutes (rate limit).");
   if (res.status === 404) { const e = new Error("not found"); e.notFound = true; throw e; }
   if (!res.ok) throw new Error(`Couldn't load the ledger (${res.status}).`);
@@ -3737,7 +3787,16 @@ async function ghGet(repo, pat, path) {
 }
 async function fetchLedger(repo, pat, acct = _acct) {
   try {
-    return await ghGet(repo, pat, ledgerPathFor(acct));
+    const d = await readLedger(repo, pat, acct);
+    if (acct === _acct) ledgerHealth(null);
+    return d;
+  } catch (e) { if (acct === _acct) ledgerHealth(String(e.message || e)); throw e; }
+}
+async function readLedger(repo, pat, acct) {
+  try {
+    const d = await ghGet(repo, pat, ledgerPathFor(acct));
+    for (const k of ["holdings", "sales", "dividends"]) if (Array.isArray(d[k])) { const n = d[k].length; d[k] = d[k].filter(x => x && (k !== "holdings" || typeof x.symbol === "string")); if (d[k].length < n) d._skipped = (d._skipped || 0) + n - d[k].length; }
+    return d;
   } catch (e) {
     if (!e.notFound) throw e;
     throw new Error(acct === "huf"
@@ -3935,7 +3994,7 @@ const SuspBadge = ({ h, livePrices, small }) => {
 const ledgerPrice = (h, livePrices, ledger) => {
   const key = livePrices[h.symbol] != null ? h.symbol : `${h.symbol}-SM`;
   const live = livePrices[key];
-  if (live == null) return h.last_price ?? null;
+  if (!(live > 0)) return h.last_price > 0 ? h.last_price : null;
   const liveAsOf = LIVE_PRICE_ASOF[key];
   const snap = ledger && ledger.sources && ledger.sources.holdings_snapshot;
   // a snapshot captured during its day (ledger.py SNAP_INTRADAY) holds the previous close, not today's (review E4)
@@ -3944,11 +4003,11 @@ const ledgerPrice = (h, livePrices, ledger) => {
   // closes (not in Kite's holdings yet) carries the previous session's close until the day's bar
   // is out, and price_date says so — then the live price is the better one
   const priorClose = h.price_date && snap && h.price_date < snap;
-  if (h.last_price != null && !priorClose && snapClose && liveAsOf && liveAsOf < snapClose && istNowStamp() >= snapClose) return h.last_price;
+  if (h.last_price > 0 && !priorClose && snapClose && liveAsOf && liveAsOf < snapClose && istNowStamp() >= snapClose) return h.last_price;
   return live;
 };
-const rs = v => (typeof v === "number" ? (v < 0 ? "-" : "") + "₹" + Math.abs(v).toLocaleString("en-IN", { maximumFractionDigits: Math.abs(v) >= 1000 ? 0 : 2 }) : "—");
-const sgnRs = v => (typeof v === "number" ? (v >= 0 ? "+" : "-") + "₹" + Math.abs(v).toLocaleString("en-IN", { maximumFractionDigits: 0 }) : "—");
+const rs = v => (Number.isFinite(v) ? (v < 0 ? "-" : "") + "₹" + Math.abs(v).toLocaleString("en-IN", { maximumFractionDigits: Math.abs(v) >= 1000 ? 0 : 2 }) : "—");
+const sgnRs = v => (Number.isFinite(v) ? (v >= 0 ? "+" : "-") + "₹" + Math.abs(v).toLocaleString("en-IN", { maximumFractionDigits: 0 }) : "—");
 // Short amount for small spaces (monthly bars): 850 · 4.2K · 38K · 404K · 12.5L; "" for zero
 const kAmt = v => {
   if (typeof v !== "number" || !isFinite(v) || Math.round(v) === 0) return "";
@@ -4061,12 +4120,13 @@ function SwingLevels({ ledger, livePrices, pricesStale }) {
     <div style={{ marginTop: 12, paddingTop: 10, borderTop: `1px solid ${T.border}` }}>
       <div style={{ color: T.muted, fontSize: 11, letterSpacing: 1, marginBottom: 8 }}>SWING LEVELS · RECENT BUYS</div>
       {rows.map(({ h, sw, p, toT, toS }) => {
-        const hitT = p != null && p >= sw.target, hitS = p != null && sw.stop && p <= sw.stop;
+        const old = nseMarketOpenNow() && !pxToday(h.symbol);   // the market is open but this price is an earlier close
+        const hitT = !old && p != null && p >= sw.target, hitS = !old && p != null && sw.stop && p <= sw.stop;
         return (
           <div key={h.symbol} style={{ padding: "7px 0", borderBottom: `1px solid ${T.border}55` }}>
             <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "baseline" }}>
               <span style={{ fontFamily: "monospace", fontWeight: 700, fontSize: 13, color: T.text }}>{h.symbol}</span>
-              <span style={{ color: T.muted, fontSize: 10 }}>{sw.qty} sh since {sw.since} · cost {rs(sw.entry)}{p != null ? ` · now ${rs(p)}` : ""}</span>
+              <span style={{ color: T.muted, fontSize: 10 }}>{sw.qty} sh since {sw.since} · cost {rs(sw.entry)}{p != null ? ` · ${old ? "last close" : "now"} ${rs(p)}` : ""}</span>
             </div>
             <div style={{ display: "flex", gap: 14, marginTop: 3, fontSize: 11, flexWrap: "wrap" }}>
               <span style={{ color: hitT ? T.green : T.text, fontWeight: hitT ? 700 : 400 }}>
@@ -4081,7 +4141,7 @@ function SwingLevels({ ledger, livePrices, pricesStale }) {
         );
       })}
       <div style={{ color: T.muted, fontSize: 10, marginTop: 6, lineHeight: 1.5 }}>
-        🎯 = +1.5% after selling charges, before tax · 🛑 = 1.5% under your cost, unless marked "your levels" (swing.csv). For shares bought in the last 30 days{pricesStale ? " · prices from the last close" : ""}. Reminders only — nothing is sold automatically.
+        🎯 = +1.5% after selling charges, before tax · 🛑 = 1.5% under your cost, unless marked "your levels" (swing.csv). For shares bought in the last 30 days{pricesStale ? " · prices from the last close" : ""}. Reminders only: nothing is sold automatically. The 1.5% levels are not proven: in a test, 72% of random buys fell 1.5% within five sessions, so touching 🛑 is often ordinary movement.
       </div>
     </div>
   );
@@ -4092,8 +4152,10 @@ function SwingLevels({ ledger, livePrices, pricesStale }) {
 // ledger/accounts/<id>/gtt.json.
 // Compare the account's active sell GTTs with what the ledger says it holds. Pure: no
 // network, no state. Runs only in the browser on private data, so nothing here is public.
-function gttCheck(holdings, gtts, priceOf, tradedToday) {
-  const held = new Map();
+function gttCheck(holdings, gtts, priceOf, tradedToday, fno) {
+  const held = new Map(), fut = new Map(), isF = g => /^(NFO|BFO)$/i.test(g.exchange || "") || fut.has(g.symbol);   // F&O contracts are matched to open F&O, never to shares
+  (fno || []).forEach(r => { if (r && r.c && !r.expired && !(r.expiry && r.expiry < istToday())) fut.set(r.c, (fut.get(r.c) || 0) + (Number(r.qty) || 0)); });
+  const fnoSyms = new Set();
   holdings = (holdings || []).filter(Boolean); gtts = (gtts || []).filter(Boolean);
   holdings.forEach(h => { const q = Number(h.qty) || 0; if (q > 0) held.set(baseSym(h.symbol), (held.get(baseSym(h.symbol)) || 0) + q); });
   const frozen = new Set((holdings || []).filter(h => h.suspended).map(h => baseSym(h.symbol)));
@@ -4104,7 +4166,8 @@ function gttCheck(holdings, gtts, priceOf, tradedToday) {
     trig.forEach((t, i) => {
       const o = ords[i] || ords[0] || {};
       if (String(o.side || "").toUpperCase() !== "SELL") return;
-      const sym = baseSym(g.symbol);
+      const sym = isF(g) ? String(g.symbol) : baseSym(g.symbol);
+      if (isF(g)) fnoSyms.add(sym);
       if (!bySym.has(sym)) bySym.set(sym, []);
       bySym.get(sym).push({ t, qty: Number(o.qty) || 0, set: Number(g.set_at_price) || null, pair: hi != null ? (t === hi ? "up" : "down") : null });
     });
@@ -4112,14 +4175,15 @@ function gttCheck(holdings, gtts, priceOf, tradedToday) {
   const issues = [];
   let ok = 0;
   [...bySym.keys()].sort().forEach(sym => {
-    const legs = bySym.get(sym), have = held.get(sym) || 0, p = priceOf(sym);
+    const isFno = fnoSyms.has(sym), legs = bySym.get(sym), have = isFno ? Math.max(0, fut.get(sym) || 0) : held.get(sym) || 0, p = priceOf(sym);
     let up = 0, down = 0, loose = 0;          // loose: a single GTT with no price to say which side it is on
     legs.forEach(l => { const ref = p != null ? p : l.set; const side = l.pair || (ref != null ? (l.t > ref ? "up" : "down") : null); if (side === "up") up += l.qty; else if (side === "down") down += l.qty; else loose = Math.max(loose, l.qty); });
     const most = Math.max(up, down, loose), later = tradedToday && tradedToday.has(sym) ? " · traded today, so re-check after tonight's ledger run" : "";
     let bad = true;
-    if (!have) issues.push({ sym, sev: 2, text: `GTT would sell ${most}, but the ledger holds none${later}` });
+    if (isFno && !have) issues.push({ sym, sev: 1, text: `futures or options GTT would sell ${most}. The ledger's last run shows no open bought position in this contract. If you opened it since then this clears after the next run. If not, check it in Kite: a leftover sell GTT could open a new short position` });
+    else if (!have) issues.push({ sym, sev: 2, text: `GTT would sell ${most}, but the ledger holds none${later}` });
     else if (most > have) issues.push({ sym, sev: 2, text: `GTT would sell ${most}, you hold ${have}${later}` });
-    else if (most < have) issues.push({ sym, sev: 1, text: `GTT covers ${most} of ${have} held${later}` });
+    else if (most < have) issues.push({ sym, sev: 1, text: `GTT covers ${most} of ${have} ${isFno ? "in the open position" : "held"}${later}` });
     else bad = false;
     if (!bad) ok++;
   });
@@ -4129,38 +4193,56 @@ function gttCheck(holdings, gtts, priceOf, tradedToday) {
   return { issues, noGtt, ok, symbols: bySym.size, buys };
 }
 
+// The account's GTT file. If a read fails, the last copy stays and err says so: "couldn't check" must not look like "all fine".
+function useGtts(acct, ms) {
+  const [st, setSt] = useState({ g: null, err: false });
+  useEffect(() => {
+    let on = true;
+    setSt({ g: null, err: false });
+    const pat = lsGet("ledger_pat", "");
+    if (!pat || acct === "family") return;
+    const load = () => ghGet(lsGet("ledger_repo", "jami85in/nse-tracker-secrets"), pat, acct === "huf" ? "ledger/gtt.json" : `ledger/accounts/${acct}/gtt.json`)
+      .then(g => { if (on) setSt({ g, err: false }); }, e => { if (on) setSt(s => (e.notFound ? { g: null, err: false } : { g: s.g, err: true })); });
+    load();
+    const t = setInterval(load, ms);
+    return () => { on = false; clearInterval(t); };
+  }, [acct]);
+  return st;
+}
 function GttList({ ledger, livePrices }) {
   const acct = useLedgerAccount();
-  const [g, setG] = useState(null);
+  const { g: g0, err: gErr } = useGtts(acct, 2 * 60 * 1000);   // the price loop refreshes it every 2 min
   const [ord, setOrd] = useState(null);
   useEffect(() => {
     let on = true;
     const pat = lsGet("ledger_pat", "");
-    if (!pat || acct === "family") { setG(null); return; }
+    if (!pat || acct === "family") return;
     const repo = lsGet("ledger_repo", "jami85in/nse-tracker-secrets");
-    const load = () => ghGet(repo, pat, acct === "huf" ? "ledger/gtt.json" : `ledger/accounts/${acct}/gtt.json`)
-      .then(d => { if (on) setG(d); }).catch(() => { if (on) setG(null); })
-      .then(() => ghGet(repo, pat, acct === "huf" ? "ledger/orders.json" : `ledger/accounts/${acct}/orders.json`))
+    const load = () => ghGet(repo, pat, acct === "huf" ? "ledger/orders.json" : `ledger/accounts/${acct}/orders.json`)
       .then(d => { if (on) setOrd(d); }).catch(() => { if (on) setOrd(null); });
     load();
-    const t = setInterval(load, 2 * 60 * 1000);       // the price loop refreshes it every 2 min
+    const t = setInterval(load, 2 * 60 * 1000);
     return () => { on = false; clearInterval(t); };
   }, [acct]);
-  if (!g || !ledger || (ledger.account && ledger.account.family)) return null;
+  if ((!g0 && !gErr) || !ledger || (ledger.account && ledger.account.family)) return null;
+  const g = g0 || {}, fnoRow = s => { const x = ((ledger.fno || {}).open || []).find(q => q && q.c === s && !q.expired); return x ? fnoLive(x, livePrices) : null; };
   const today = istToday();
   const traded = new Set(((ord && ord.date === today && ord.orders) || []).filter(o => o.status === "COMPLETE").map(o => baseSym(o.symbol)));
-  const chk = gttCheck(ledger.holdings, g.gtts, s => { const v = Number(livePrices[s] ?? livePrices[`${s}-SM`]); return v > 0 ? v : null; }, traded);
+  const chk = gttCheck(ledger.holdings, g.gtts, s => { const v = Number(livePrices[s] ?? livePrices[`${s}-SM`]); if (v > 0) return v; const f = fnoRow(s); return f && f.price > 0 ? f.price : null; }, traded, (ledger.fno || {}).open);
   const old = g.date && g.date < today;
-  if (!(g.gtts || []).length && !chk.noGtt.length) return null;
+  if (g0 && !gErr && !(g.gtts || []).length && !chk.noGtt.length) return null;
+  const failed = <div data-gtt-failed style={{ fontSize: 12, color: T.warn, padding: "3px 0", lineHeight: 1.5 }}>⚠ Your GTT list could not be read just now. {g0 ? `Below is the copy from ${g.updated_at || g.date}.` : "So nothing was checked. Look at your GTTs in Kite."}</div>;
+  if (!g0) return <div style={{ marginTop: 12, paddingTop: 10, borderTop: `1px solid ${T.border}` }}><div style={{ color: T.muted, fontSize: 11, letterSpacing: 1 }}>GTT CHECK</div>{failed}</div>;
   return (
     <div style={{ marginTop: 12, paddingTop: 10, borderTop: `1px solid ${T.border}` }}>
       <div style={{ color: T.muted, fontSize: 11, letterSpacing: 1, marginBottom: 8 }}>GTT CHECK · AGAINST THE LEDGER</div>
+      {gErr && failed}
       {chk.issues.map((x, i) => (
         <div key={i} style={{ fontSize: 11, color: x.sev === 2 ? T.red : T.warn, padding: "3px 0" }}>
           {x.sev === 2 ? "⛔" : "⚠"} <b style={{ fontFamily: "monospace", fontSize: 12 }}>{x.sym}</b> {x.text}
         </div>
       ))}
-      {!chk.issues.length && chk.symbols > 0 && <div style={{ fontSize: 11, color: T.green, padding: "3px 0" }}>✓ Every sell GTT matches the shares held ({chk.symbols} stock{chk.symbols > 1 ? "s" : ""}).</div>}
+      {!chk.issues.length && chk.symbols > 0 && <div style={{ fontSize: 11, color: T.green, padding: "3px 0" }}>✓ Every sell GTT matches what is held ({chk.symbols} checked).</div>}
       {chk.noGtt.length > 0 && <div style={{ fontSize: 11, color: T.text, padding: "3px 0", lineHeight: 1.5 }}>
         <span style={{ color: T.muted }}>No sell GTT ({chk.noGtt.length}):</span> <span style={{ fontFamily: "monospace" }}>{chk.noGtt.map(s => traded.has(s) ? `${s} (traded today)` : s).join(", ")}</span>
       </div>}
@@ -4170,12 +4252,12 @@ function GttList({ ledger, livePrices }) {
       </div>
       {(g.gtts || []).length > 0 && <div style={{ color: T.muted, fontSize: 11, letterSpacing: 1, marginBottom: 8 }}>GTT ORDERS IN KITE · {g.updated_at || g.date}</div>}
       {(g.gtts || []).map(o => {
-        const p = livePrices[o.symbol] ?? livePrices[`${o.symbol}-SM`];
+        const fr = fnoRow(o.symbol), p = livePrices[o.symbol] ?? livePrices[`${o.symbol}-SM`] ?? (fr && fr.price > 0 ? fr.price : undefined);
         return (
           <div key={o.id} style={{ padding: "6px 0", borderBottom: `1px solid ${T.border}55` }}>
             <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
               <span style={{ fontFamily: "monospace", fontWeight: 700, fontSize: 13, color: T.text }}>{o.symbol}</span>
-              <span style={{ color: T.muted, fontSize: 10 }}>{p != null ? `now ${rs(p)}` : ""}</span>
+              <span style={{ color: T.muted, fontSize: 10 }}>{p == null ? "no price" : !fr ? `now ${rs(p)}` : fr.est || fr.approx ? `about ${rs(p)} (estimate)` : `${rs(p)} at the ledger's last run`}</span>
             </div>
             {(o.triggers || []).map((t, i) => {
               const ord = (o.orders || [])[i] || (o.orders || [])[0] || {};
@@ -4204,8 +4286,9 @@ function TodayOrders({ ledger, livePrices }) {
     const pat = lsGet("ledger_pat", "");
     if (!pat || acct === "family") { setD(null); return; }
     const repo = lsGet("ledger_repo", "jami85in/nse-tracker-secrets");
+    setD(null);
     const load = () => ghGet(repo, pat, acct === "huf" ? "ledger/orders.json" : `ledger/accounts/${acct}/orders.json`)
-      .then(x => { if (on) setD(x); }).catch(() => { if (on) setD(null); });
+      .then(x => { if (on) setD(x); }).catch(e => { if (on && e.notFound) setD(null); });   // keep the last copy, it shows its time
     load();
     const t = setInterval(load, 2 * 60 * 1000);       // in step with the 2-min price loop
     return () => { on = false; clearInterval(t); };
@@ -4313,7 +4396,8 @@ function LedgerGate({ state, what, onOpenLedger, children }) {
 // (sales matched against the latest shares), then to the effective cost.
 // For a plain price without charges, put `typeof h.zerodha_avg === "number" ? h.zerodha_avg :`
 // first in heldPs (Zerodha's own average of the open shares) and make heldTot return heldPs(h) * h.qty.
-const lastInTot = h => (typeof h.held_cost_total === "number" ? h.held_cost_total : h.net_invested);
+const orNaN = v => (Number.isFinite(v) ? v : NaN);   // a missing cost makes the total "—", never a profit
+const lastInTot = h => orNaN(typeof h.held_cost_total === "number" ? h.held_cost_total : h.net_invested);
 const fifoOk = h => typeof h.tax_cost === "number" && typeof h.tax_cost_total === "number";
 const heldTot = h => (fifoOk(h) ? h.tax_cost_total : lastInTot(h));
 const heldPs = h => (fifoOk(h) ? h.tax_cost : typeof h.held_cost === "number" ? h.held_cost : h.effective_cost);
@@ -5661,19 +5745,9 @@ function fnoRollTxt(r) {
 // and profitable lots about to turn long-term. Corporate actions keep their own card just below.
 function NeedsActionCard({ data, H, livePrices }) {
   const acct = useLedgerAccount();
-  const [gt, setGt] = useState(null);
-  useEffect(() => {                                   // the account's active GTTs (the file GttList reads), for "near its trigger"
-    let on = true;
-    setGt(null);
-    const pat = lsGet("ledger_pat", "");
-    if (!pat || acct === "family") return;
-    const repo = lsGet("ledger_repo", "jami85in/nse-tracker-secrets");
-    const load = () => ghGet(repo, pat, acct === "huf" ? "ledger/gtt.json" : `ledger/accounts/${acct}/gtt.json`).then(d => { if (on) setGt(d); }).catch(() => { if (on) setGt(null); });
-    load();
-    const t = setInterval(load, 5 * 60 * 1000);
-    return () => { on = false; clearInterval(t); };
-  }, [acct]);
+  const { g: gt, err: gtErr } = useGtts(acct, 5 * 60 * 1000);   // the account's active GTTs, for "near its trigger"
   const today = istToday(), items = [];
+  if (gtErr) items.push({ k: "gt-err", tone: T.warn, text: "Your GTT list could not be read just now, so GTTs near their trigger may be missing here. Check them in Kite." });
   const mNow = +today.slice(5, 7);
   const picks = ((((data || {}).returns || {}).picks || {}).picks || []).filter(p => p && p.open && p.source === "cycles" && p.signal && lgNum(p.signal.buy_month) && lgNum(p.signal.hold_months));
   const seen = new Set();
@@ -5700,7 +5774,8 @@ function NeedsActionCard({ data, H, livePrices }) {
   const gDay = gt && typeof gt.date === "string" ? gt.date : "";
   if (gt && Array.isArray(gt.gtts) && livePrices && !(data && data.account && data.account.family) && gDay >= new Date(Date.parse(today) - 4 * 86400000).toISOString().slice(0, 10)) {
     gt.gtts.filter(Boolean).forEach(g => {
-      const sym = baseSym(g.symbol), key = livePrices[sym] != null ? sym : `${sym}-SM`, p = Number(livePrices[key]), at = String(LIVE_PRICE_ASOF[key] || "");
+      const fr0 = ((f && f.open) || []).find(r => r && r.c === g.symbol && !r.expired), fr = fr0 && fnoLive(fr0, livePrices), isEst = !!(fr && fr.est);   // a future: its estimated live price
+      const sym = fr ? g.symbol : baseSym(g.symbol), key = livePrices[sym] != null ? sym : `${sym}-SM`, p = isEst ? fr.price : Number(livePrices[key]), at = isEst ? `${today} ${fr.est_at}` : String(LIVE_PRICE_ASOF[key] || "");
       if (!sym || !(p > 0) || at.slice(0, 10) !== today) return;
       const trig = (g.triggers || []).map(Number), oco = trig.filter(t => t > 0).length === 2, set = Number(g.set_at_price);
       trig.forEach((t, i) => {
@@ -5710,8 +5785,8 @@ function NeedsActionCard({ data, H, livePrices }) {
         if (Math.abs(gap) > 2 || items.some(x => x.k === k)) return;   // two GTTs at one trigger: one line
         // reached: the same rule as the phone alert (scripts/notify.py gtt_alerts)
         const hit = oco ? (t === Math.min(...trig.filter(x => x > 0)) ? p <= t : p >= t) : set > 0 && ((set < t && t <= p) || (set > t && t >= p));
-        const where = hit ? "has been reached" : Math.abs(gap) < 0.05 ? "is almost at the price" : `is ${Math.abs(gap).toFixed(1)}% ${gap >= 0 ? "above" : "below"} the price`;
-        items.push({ k, tone: T.warn, text: `${sym}: your ${side} GTT at ${rs(t)} ${where} (${rs(p)} at ${at.slice(11, 16)}).${hit ? " Check in Kite whether it went through." : ""}${gDay < today ? ` GTT list as of ${lgDm(gDay)}.` : ""}` });
+        const where = hit ? (isEst ? "may have been reached" : "has been reached") : Math.abs(gap) < 0.05 ? "is almost at the price" : `is ${Math.abs(gap).toFixed(1)}% ${gap >= 0 ? "above" : "below"} the price`;
+        items.push({ k, tone: T.warn, text: `${sym}: your ${side} GTT at ${rs(t)} ${where} (${isEst ? "estimated " : ""}${rs(p)} at ${at.slice(11, 16)}).${hit ? " Check in Kite whether it went through." : ""}${gDay < today ? ` GTT list as of ${lgDm(gDay)}.` : ""}` });
       });
     });
   }
@@ -5857,7 +5932,7 @@ function StockProfitCard({ data, H }) {
       )}
       {!q && rows.length > 10 && <button type="button" onClick={() => setAll(v => !v)} style={{ background: "transparent", color: T.accent, border: 0, padding: "6px 0", fontSize: 11, cursor: "pointer", minHeight: 32 }}>{all ? "Show fewer" : `Show all ${rows.length}`}</button>}
       <div style={{ color: T.muted, fontSize: 10, marginTop: 8, lineHeight: 1.5 }}>
-        Booked: sales against the shares bought last, after charges (the same figure as the booked cards), plus dividends and closed F&O on that stock{scope === "fy" ? `, ${fyNow} so far` : ", every year on record"}. Not booked: shares held now at the latest price against what they cost, since they were bought{scope === "fy" ? " (not this year's change)" : ""}, open F&O not included.{noPx ? ` ${noPx} stock${noPx === 1 ? "" : "s"} held with no price yet: the unrealised part is missing from the totals.` : ""} {data.account && data.account.family ? "Shares moved between family accounts are not sales. " : ""}The tax (FIFO) figure for a part sale can differ: see the tax card.
+        Booked: sales against the shares bought last, after charges (the same figure as the booked cards), plus dividends and closed F&O on that stock{scope === "fy" ? `, ${fyNow} so far` : ", every year on record"}. Not booked: shares held now at the latest price against what those shares cost when the ones bought last count as sold first (Monitor and Portfolio use FIFO, so they can differ), since they were bought{scope === "fy" ? " (not this year's change)" : ""}, open F&O not included.{noPx ? ` ${noPx} stock${noPx === 1 ? "" : "s"} held with no price yet: the unrealised part is missing from the totals.` : ""} {data.account && data.account.family ? "Shares moved between family accounts are not sales. " : ""}The tax (FIFO) figure for a part sale can differ: see the tax card.
       </div>
     </div>
   );
@@ -6453,9 +6528,10 @@ function LedgerPanel({ livePrices }) {
   }).sort((a, b) => (b.value || 0) - (a.value || 0));
   const priced = H.filter(h => h.value != null);
   const value = priced.reduce((s, h) => s + h.value, 0);
-  const effTot = h => (typeof h.effective_cost === "number" ? h.effective_cost * h.qty : h.net_invested);   // incl. an earlier round's loss, as the effective cost is (review R17)
+  const effTot = h => (typeof h.effective_cost === "number" ? h.effective_cost * h.qty : orNaN(h.net_invested));   // incl. an earlier round's loss, as the effective cost is (review R17)
   const effInv = priced.reduce((s, h) => s + effTot(h), 0);
-  const taxInv = priced.reduce((s, h) => s + h.tax_cost_total, 0);
+  const taxInv = priced.reduce((s, h) => s + orNaN(h.tax_cost_total), 0);
+  const noCost = priced.filter(h => !Number.isFinite(effTot(h)) || !Number.isFinite(h.tax_cost_total)).map(h => h.symbol);
   const fyR = (data?.realized_by_fy || {})[fy] || {};
   const today = istToday();
   const nextLT = h => (h.lots || []).filter(l => l && l.long_term_from >= today).map(l => ltFirstDay(l.long_term_from)).sort()[0];
@@ -6466,8 +6542,9 @@ function LedgerPanel({ livePrices }) {
   const missedRuns = stale && liveAcct ? (() => { let n = 0; for (let t = Date.parse(data.sources.holdings_snapshot) + 864e5; t < Date.parse(today); t += 864e5) if (isSession(new Date(t).toISOString().slice(0, 10))) n++; return n; })() : 0;
 
   return (
-    <div>
-      {err && <div style={{ background: T.red + "14", border: `1px solid ${T.red}55`, borderRadius: 10, padding: 12, color: T.red, fontSize: 12, marginBottom: 12 }}>{err}</div>}
+    <div className="lg">
+      {err && <div style={{ background: T.red + "14", border: `1px solid ${T.red}55`, borderRadius: 10, padding: 12, color: T.red, fontSize: 12, marginBottom: 12 }}>{err}
+        <div><button onClick={() => setPat("")} style={{ marginTop: 8, background: T.accent, color: "#000", border: "none", borderRadius: 8, padding: "8px 12px", fontSize: 12, fontWeight: 800, cursor: "pointer" }}>Paste a new key</button></div></div>}
       {loading && !data && <div style={{ color: T.muted, textAlign: "center", padding: 30 }}>Loading ledger…</div>}
       {data && (
         <>
@@ -6482,8 +6559,8 @@ function LedgerPanel({ livePrices }) {
             <div style={{ display: "grid", gridTemplateColumns: "repeat(2,1fr)", gap: 12, marginTop: 10 }}>
               <Stat label="Holdings value" value={rs(value)} />
               <Stat label="Invested (effective)" value={rs(effInv)} />
-              <Stat label="P&L vs effective cost" value={sgnRs(value - effInv)} color={value - effInv >= 0 ? T.green : T.red} />
-              <Stat label="P&L vs tax cost" value={sgnRs(value - taxInv)} color={value - taxInv >= 0 ? T.green : T.red} />
+              <Stat label="P&L vs tax cost" value={sgnRs(value - taxInv)} color={value - taxInv >= 0 ? T.green : T.red} sub="FIFO cost, same as Monitor and Portfolio" />
+              <Stat label="P&L vs effective cost" value={sgnRs(value - effInv)} color={value - effInv >= 0 ? T.green : T.red} sub="break-even: every buy, sale and charge of this holding, plus losses from earlier rounds" />
             </div>
             <div style={{ marginTop: 12, paddingTop: 10, borderTop: `1px solid ${T.border}` }}>
               <div style={{ color: T.muted, fontSize: 10, letterSpacing: 0.6, marginBottom: 6 }}>{fy} SO FAR{data.account && data.account.family ? " · FAMILY TOTAL — TAX IS FILED PER PERSON" : ""}</div>
@@ -6500,6 +6577,7 @@ function LedgerPanel({ livePrices }) {
             <div style={{ color: T.muted, fontSize: 10, marginTop: 10, lineHeight: 1.5 }}>
               Trades to {data.sources?.last_trade || "—"} · Zerodha holdings as of {data.sources?.holdings_snapshot || "—"}{missedRuns ? <b style={{ color: T.warn }}> ⚠ {missedRuns} trading session{missedRuns > 1 ? "s" : ""} behind: the evening ledger run hasn't brought it up to date</b> : stale && liveAcct && isSession(today) ? " (updates after today's close)" : ""} · {data.sources?.tradebooks?.length || 0} tradebook file(s) + {data.sources?.kite_days || 0} auto-captured day(s).
               {priced.length < H.length && <> {H.length - priced.length} holding(s) have no price yet and are left out of the totals.</>}
+              {noCost.length > 0 && <b style={{ color: T.warn }}> No cost on record for {noCost.join(", ")}, so totals that need it show "—".</b>}
             </div>
             {priced.length > 1 && value > 0 && (() => {
               const w = priced.map(h => ({ s: h.symbol, p: h.value / value * 100 })).sort((a, b) => b.p - a.p);
@@ -6878,6 +6956,7 @@ function CyclesPage({ holdings, positions, onRecordBuy, livePrices, pricesStale 
           {sizeVal.STRONG.tested > 0 && (
             <> Reliability check: when the pattern was picked using only earlier years, it held in the latest year for <span style={{ color: T.text }}>{sizeVal.STRONG.held}/{sizeVal.STRONG.tested} strong</span> and {sizeVal.MODERATE.held}/{sizeVal.MODERATE.tested} moderate stocks.</>
           )}
+          {(() => { const o = ((data.out_of_sample || {}).by_grade_then || {}).STRONG; return o && o.beat_of ? <span data-strong-later> Stocks graded STRONG beforehand beat the market in <b style={{ color: T.text }}>{o.beat} of {o.beat_of}</b> later seasons (all company sizes).</span> : null; })()}
         </div>
         {data.mcap_source === "proxy" && (
           <div style={{ marginTop: 8, background: T.warnDim, border: `1px solid ${T.warn}55`, borderRadius: 8, padding: "8px 10px", color: T.warn, fontSize: 12 }}>
@@ -6960,7 +7039,7 @@ function CyclesPage({ holdings, positions, onRecordBuy, livePrices, pricesStale 
           const ph = CY_PHASE[tl.phase] || CY_PHASE.NONE;
           const act = cyAction(s, tl);
           const low0 = (tl.phase === "OFF_SEASON" || tl.phase === "BUY_SOON" || tl.phase === "BUY_WINDOW") ? cyLowText(s) : null;
-          const low = low0 && s.wf_worked !== true ? { text: `${low0.text} · not a buy cue: no ✓ in the latest test`, color: T.muted } : low0;
+          const low = low0 && { text: `${low0.text} · not a buy cue: ${s.wf_worked !== true ? "no ✓ in the latest test" : "buying dips in the buy month is not proven"}`, color: T.muted };
           return (
             <div key={s.symbol} onClick={() => setOpen(s.symbol)}
               style={{ background: T.card, border: `1px solid ${T.border}`, borderLeft: `3px solid ${ph.color}`, borderRadius: 10, padding: 12, cursor: "pointer" }}>
@@ -7072,15 +7151,24 @@ class TabBoundary extends React.Component {
   constructor(p) { super(p); this.state = { err: null }; }
   static getDerivedStateFromError(err) { return { err }; }
   componentDidCatch(err) { console.error("[tab error]", err); }
+  componentDidUpdate(prev) { if (this.state.err && prev.rk !== this.props.rk) this.setState({ err: null }); }
   render() {
     if (!this.state.err) return this.props.children;
+    const { part = "tab", onRetry } = this.props;
     return <div style={{ background: T.red + "22", border: `1px solid ${T.red}44`, borderRadius: 10, padding: 14, color: T.red, fontSize: 13, lineHeight: 1.5 }}>
-      ⚠️ This tab couldn't be shown ({String(this.state.err && this.state.err.message || this.state.err)}). The other tabs still work; pull down or ↻ to retry.</div>;
+      ⚠️ This {part} could not be shown: something in its data is not as expected. {part === "page" ? "Your saved data is safe." : part === "card" ? "The rest of the tab still works." : "The other tabs still work."}
+      <button onClick={() => { this.setState({ err: null }); if (onRetry) onRetry(); }} style={{ display: "block", marginTop: 8, background: "none", border: `1px solid ${T.red}`, color: T.red, borderRadius: 8, padding: "8px 12px", fontSize: 13, fontWeight: 700, cursor: "pointer" }}>Try again</button>
+      <div style={{ color: T.muted, fontSize: 11, marginTop: 6 }}>{String(this.state.err && this.state.err.message || this.state.err).slice(0, 160)}</div></div>;
   }
 }
+// One bad field costs its card, not the tab. A card that failed is tried again whenever the tab redraws.
+const safeCard = C => p => <TabBoundary part="card" rk={p} onRetry={() => window.__nseReload && window.__nseReload()}><C {...p} /></TabBoundary>;
+[SqueezeCard, BlastCard, WatchlistCard, LongTermRow, StoppedWeekLine, ActionsCard, AccountsTable, SwingLevels, GttList, TodayOrders, ProfitStrip, NeedsActionCard, TodayCard, FnoCard, ExposureCard, BookedCard, StockProfitCard, ReturnsCard, MonthlyCard, TaxCard]
+  = [SqueezeCard, BlastCard, WatchlistCard, LongTermRow, StoppedWeekLine, ActionsCard, AccountsTable, SwingLevels, GttList, TodayOrders, ProfitStrip, NeedsActionCard, TodayCard, FnoCard, ExposureCard, BookedCard, StockProfitCard, ReturnsCard, MonthlyCard, TaxCard].map(safeCard);
 
 function App() {
   const [tab, setTab] = useState("scanner");
+  const [loads, setLoads] = useState(0);   // each good load gives a tab that failed another try
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [scanData, setScanData] = useState(null);
@@ -7125,10 +7213,14 @@ function App() {
         firstBuy: h.first_buy || null, targetExit: null, reentryPrice: null, notes: "", addedDate: null, source: "ledger",
       }))
     : null, [appLedger]);
+  // With a key saved, entries kept only on this phone still work as before (a stop may exist nowhere else); they are labelled (review 24 Dec 2026).
+  const keySaved = !!lsGet("ledger_pat", "");
   const holdings = ledgerHoldings || manualHoldings;
   const [positions, setPositions] = useState(() => {
     try { return JSON.parse(localStorage.getItem("nse_positions") || "[]"); } catch { return []; }
   });
+  const [, tickHealth] = useState(null);
+  useEffect(() => { _lhSubs.add(tickHealth); return () => { _lhSubs.delete(tickHealth); }; }, []);
   // Dividend ledger. Kept as its own store rather than attached to positions
   // because a dividend belongs to a SYMBOL on an ex-date, not to any one lot —
   // you can receive one while holding three lots, or after the position is
@@ -7195,12 +7287,15 @@ function App() {
 
   const showToast = (msg) => { setToast(msg); setTimeout(() => setToast(null), 2500); };
   window.__nseToast = showToast;
+  window.__nseReload = () => loadData(true);
 
   const savePositions = ps => {
     setPositions(ps);
     try { localStorage.setItem("nse_positions", JSON.stringify(ps)); } catch {}
   };
 
+  const heldRef = useRef(null);
+  heldRef.current = { holdings, positions };   // read when needed: the ledger arriving must not download the scan again
   const loadData = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     // the trade ledger too (review R18): it was fetched once per page load, so a phone that kept the app
@@ -7209,7 +7304,7 @@ function App() {
     setError(null);
     try {
       const [data, status] = await Promise.all([fetchScanData(), fetchMarketStatus()]);
-      setScanData(data);
+      setScanData(data); setLoads(n => n + 1);
       setMarketStatus(status);
       setNextPoll(Date.now() + 30 * 60 * 1000);
       if (silent) showToast(`✓ Fetched · scan was ${data.scan_time}`);
@@ -7228,8 +7323,8 @@ function App() {
       // at the end of the old combined array to intermittently show no
       // price at all, even for large liquid names like NMDC/IRFC.
       const uniqueSyms = [...new Set([
-        ...positions.filter(p => p.status === "OPEN").map(p => p.symbol),
-        ...holdings.map(h => h.symbol),
+        ...heldRef.current.positions.filter(p => p.status === "OPEN").map(p => p.symbol),
+        ...heldRef.current.holdings.map(h => h.symbol),
       ])];
       fetchLivePrices().then(async ({ prices, updatedAt, marketOpen, liveFeed, kiteDelayed }) => {
         // Set backend prices immediately so the UI isn't empty
@@ -7256,7 +7351,7 @@ function App() {
     } finally {
       setLoading(false);
     }
-  }, [holdings, positions]);
+  }, []);
   const livePriceRef = useRef(null);
   useEffect(() => {
     const refreshPrices = async () => {
@@ -7575,9 +7670,11 @@ function App() {
 
       {kiteDelayed && (
         <div style={{ background: T.warn + "18", borderBottom: `1px solid ${T.warn}44`, padding: "8px 16px", fontSize: 12, color: T.warn, fontWeight: 600 }}>
-          ⚠ Kite prices haven't updated in over 8 minutes during market hours — showing the last available price until it catches up.
+          ⚠ {typeof kiteDelayed === "string" ? kiteDelayed : "Kite prices have not updated in over 8 minutes during market hours. Showing the last available price until they catch up."}
         </div>
       )}
+      {keySaved && appLedger && appLedger._skipped > 0 && <div data-ledger-skipped style={{ background: T.warn + "18", borderBottom: `1px solid ${T.warn}66`, padding: "8px 16px", fontSize: 12, color: T.warn }}>⚠ {appLedger._skipped} row{appLedger._skipped > 1 ? "s" : ""} in your ledger could not be read and {appLedger._skipped > 1 ? "are" : "is"} left out, so totals and the GTT check may be wrong.</div>}
+      {_lh.err && keySaved && <LedgerWarn onOpen={() => { setTab("portfolio"); setPortfolioTab("ledger"); }} />}
 
       {/* Market regime. Shown as guidance rather than as a hard filter that
           blanks the dashboard: when the Nifty is below its EMA50 the
@@ -7585,16 +7682,9 @@ function App() {
           rest of the app stay fully usable, and the call remains yours. */}
       {scanData?.market_regime && (
         <div style={{
-          background: (scanData.market_regime.above_ema50 ? T.green : T.red) + "18",
-          borderBottom: `1px solid ${(scanData.market_regime.above_ema50 ? T.green : T.red)}44`,
-          padding: "8px 16px", fontSize: 12,
-          color: scanData.market_regime.above_ema50 ? T.green : T.red, fontWeight: 600,
+          borderBottom: `1px solid ${T.border}`, padding: "8px 16px", fontSize: 12, color: T.muted,
         }}>
-          {scanData.market_regime.above_ema50 ? (
-            <>✅ Market tailwind — Nifty is {Math.abs(scanData.market_regime.pct_vs_ema50)}% above its EMA50. Backtested as the better environment for new entries.</>
-          ) : (
-            <>🚫 Market headwind — Nifty is {Math.abs(scanData.market_regime.pct_vs_ema50)}% BELOW its EMA50. Backtest says skip new entries until it recovers (this filter lifted CAGR 14.4% → 15.2%). Existing positions unaffected.</>
-          )}
+          Nifty is {Math.abs(scanData.market_regime.pct_vs_ema50)}% {scanData.market_regime.above_ema50 ? "above" : "below"} its 50-day average. Context only: not proven to make new entries better or worse.
         </div>
       )}
 
@@ -7627,7 +7717,7 @@ function App() {
       )}
 
       <PullToRefresh onRefresh={handlePullRefresh} refreshing={loading}>
-        <TabBoundary key={`${tab}|${scanData && scanData.scan_time}`}>
+        <TabBoundary key={`${tab}|${scanData && scanData.scan_time}`} rk={loads} onRetry={() => loadData(true)}>
         <div style={{ padding: 16 }}>
           {error && (
             <div style={{ background: T.red + "22", border: `1px solid ${T.red}44`, borderRadius: 10, padding: 14, marginBottom: 16, color: T.red, fontSize: 13, lineHeight: 1.5 }}>
@@ -7643,7 +7733,8 @@ function App() {
           )}
 
           {tab === "monitor" && (
-            <MonitorPage scanData={scanData} positions={positions} holdings={holdings} livePrices={livePrices} priceUpdated={priceUpdated} pricesStale={pricesStale} kiteDelayed={kiteDelayed} />
+            <MonitorPage scanData={scanData} positions={positions} holdings={holdings} livePrices={livePrices} priceUpdated={priceUpdated} pricesStale={pricesStale} kiteDelayed={kiteDelayed}
+              oldRows={keySaved ? [...positions, ...manualHoldings] : null} onClearOld={() => { saveHoldings([]); setPositions([]); lsSet("nse_positions", "[]"); }} />
           )}
 
           {tab === "shorts" && (
@@ -7706,7 +7797,7 @@ function App() {
               <div>
                 <div style={{ marginBottom: 14 }}>
                   <div style={{ fontWeight: 800, fontSize: 16, color: T.accent }}>🛡️ 3%+ Cushion & Weekly-Aligned</div>
-                  <div style={{ color: T.muted, fontSize: 11 }}>Both backtested filters applied: EMA30 cushion ≥3%, and the weekly timeframe also confirms the trend.</div>
+                  <div style={{ color: T.muted, fontSize: 11 }}>Two filters: price at least 3% above EMA30, and the weekly trend agrees. Not proven on later data.</div>
                 </div>
                 {cSqueeze.length === 0 && cCountertrend.length === 0 && (
                   <div style={{ color: T.muted, textAlign: "center", padding: 28, background: T.card, borderRadius: 10, fontSize: 13, lineHeight: 1.6 }}>
@@ -7752,7 +7843,7 @@ function App() {
               <div>
                 <div style={{ marginBottom: 14 }}>
                   <div style={{ fontWeight: 800, fontSize: 16, color: T.accent }}>⭐ High Confidence + Strong Conviction</div>
-                  <div style={{ color: T.muted, fontSize: 11 }}>Both the AI confidence read and the technical conviction score agree — the cleanest signals currently active.</div>
+                  <div style={{ color: T.muted, fontSize: 11 }}>Both the AI confidence read and the technical conviction score agree. Neither is proven to pick better trades.</div>
                 </div>
                 {hsSqueeze.length === 0 && hsCountertrend.length === 0 && hsWatchlist.length === 0 && (
                   <div style={{ color: T.muted, textAlign: "center", padding: 28, background: T.card, borderRadius: 10, fontSize: 13, lineHeight: 1.6, marginBottom: 26 }}>
@@ -7810,7 +7901,7 @@ function App() {
               })()}
                 <div style={{ marginBottom: 14 }}>
                 <div style={{ fontWeight: 800, fontSize: 16, color: T.accent }}>🟢 In Play — Post-Squeeze</div>
-                <div style={{ color: T.muted, fontSize: 11 }}>BB &lt;4.5% + Stoch turning up · GTT target/stop shown per card</div>
+                <div style={{ color: T.muted, fontSize: 11 }}>BB &lt;4.5% + Stoch turning up · target and stop on each card. <b style={{ color: T.warn }}>Not proven, not a buy list:</b> in a replay of 678 past trades 32% won, and buying any stock the same day did as well.</div>
               </div>
               {(() => {
                 // Surface the "not too late" ones up front — an already-firing
@@ -7824,14 +7915,15 @@ function App() {
                   .sort((a, b) => b.ne.remainingUpsidePct - a.ne.remainingUpsidePct);
                 if (stillOpen.length === 0) return null;
                 return (
-                  <div style={{ background: T.green + "12", border: `1px solid ${T.green}44`, borderRadius: 10, padding: 12, marginBottom: 16 }}>
-                    <div style={{ color: T.green, fontWeight: 800, fontSize: 12, marginBottom: 6 }}>
-                      🎯 {stillOpen.length} still near entry — most of the move still ahead
+                  <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, padding: 12, marginBottom: 16 }}>
+                    <div style={{ color: T.text, fontWeight: 700, fontSize: 12, marginBottom: 6 }}>
+                      {stillOpen.length} still near the entry price
+                      <div style={{ color: T.muted, fontWeight: 400, marginTop: 2 }}>The % is the distance to the rule's target. It is not a forecast. In the replay, more trades hit the stop than the target.</div>
                     </div>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                       {stillOpen.map(({ s, ne }) => (
-                        <span key={s.symbol} style={{ background: T.card, border: `1px solid ${T.green}44`, borderRadius: 6, padding: "3px 8px", fontSize: 11, color: T.text, fontFamily: "monospace" }}>
-                          {s.symbol} <span style={{ color: T.green }}>~{fmt(ne.remainingUpsidePct)}%↑</span>
+                        <span key={s.symbol} style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 6, padding: "3px 8px", fontSize: 11, color: T.text, fontFamily: "monospace" }}>
+                          {s.symbol} <span style={{ color: T.muted }}>{fmt(ne.remainingUpsidePct, 0)}% to target</span>
                         </span>
                       ))}
                     </div>
@@ -7891,7 +7983,7 @@ function App() {
                   {showCountertrend && (
                     <>
                       <div style={{ background: T.red + "12", border: `1px solid ${T.red}33`, borderRadius: 8, padding: "8px 10px", margin: "10px 0", fontSize: 11, color: T.muted, lineHeight: 1.5 }}>
-                        These fired a clean squeeze pattern but entered below both EMA10 and EMA30 — a bet against the prevailing trend. Backtest edge here is roughly half that of trend-aligned entries (+0.4% vs +0.9% per trade), and in weak markets they stop out far more. Separated so they don't inflate the In Play count. Treat as smaller-size / wider-stop ideas, not clean signals.
+                        These fired a clean squeeze pattern but entered below both EMA10 and EMA30 — a bet against the prevailing trend. In an earlier test they hit their stop more often in weak markets. Not proven, and not buy signals. Listed apart so they don't inflate the In Play count.
                       </div>
                       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                         {scanData.countertrend_stocks.map((s, i) => <SqueezeCard key={s.symbol} stock={s} onInvest={handleInvest} rank={i + 1} livePrice={livePrices[s.symbol]} zoneStats={backtestReport?.report?.[s.symbol]?.zone_forward_return_10d} relStrength={relativeStrength?.results?.[s.symbol]} stale={pricesStale} scanDate={scanData?.scan_time ? scanData.scan_time.split(" ")[0] : null} scanData={scanData} />)}
@@ -8306,14 +8398,14 @@ function App() {
               {[
                 { title: "📲 Using this on your phone", color: T.accent, body: "Tap the ↻ button top-right anytime. 'Reload latest data' is instant and free. 'Run a fresh scan now' opens GitHub to manually trigger a brand-new scan.\n\nYou can also pull down from the top to reload, like any phone app." },
                 { title: "🏠 Install as a home-screen app", color: T.warn, body: "In Chrome on Android: tap the ⋮ menu → 'Add to Home screen' or 'Install app'. This gives you an app icon that opens full-screen, no browser bar. Every device with your read-only key shows the same portfolio, built from the shared trade ledger." },
-                { title: "🟢 What is In Play?", color: T.accent, body: "A stock enters 'In Play' when it earns a confirmed squeeze signal: BB Width below 4.5% with Stochastic K turning up from below 50, AND price is not sitting below both EMAs. This is your ENTRY point. The ATR-based return target shown on each card is informational — it shows the expected near-term move based on current volatility, not a hard filter. Historical blast returns from these setups have ranged from 15–46%." },
-                { title: "⚠️ What is Countertrend — Lower Conviction?", color: T.red, body: "Same clean squeeze pattern as In Play, but price entered below BOTH EMA10 and EMA30 — a bet against the prevailing trend. A 6-year, 2382-stock backtest showed these carry about half the per-trade edge of trend-aligned entries (+0.4% vs +0.9%), and in weak markets like 2026 they stop out far more often (41% stop rate vs ~26%). They're split into their own collapsible list so they don't inflate the In Play count or get confused with clean signals — the exact situation where a card can read HIGH confidence but WEAK conviction at the same time. Treat these as smaller-size, wider-stop ideas you've consciously chosen, not as clean entries." },
+                { title: "🟢 What is In Play?", color: T.accent, body: "A stock enters 'In Play' when it earns a confirmed squeeze signal: BB Width below 4.5% with Stochastic K turning up from below 50, AND price is not sitting below both EMAs. The rule starts a trade here, but it is not proven: in a replay of 678 past trades 32% won, 67% hit the −7% stop, and buying any stock the same day did as well. The target on each card is a typical move size for that stock, not a forecast." },
+                { title: "⚠️ What is Countertrend — Lower Conviction?", color: T.red, body: "Same clean squeeze pattern as In Play, but price entered below BOTH EMA10 and EMA30 — a bet against the prevailing trend. They're split into their own collapsible list so they don't inflate the In Play count or get confused with clean signals — the exact situation where a card can read HIGH confidence but WEAK conviction at the same time. In an earlier test they hit their stop more often in weak markets. Not proven, and not buy signals." },
                 { title: "🔴 What is End of Blast?", color: T.blast, body: "BB bands expand and Stochastic K exceeds 75 while price holds above EMA10. This is the EXIT signal — book profits before the next correction." },
                 { title: "👀 What is the Watchlist?", color: T.warn, body: "A looser, earlier tier for stocks that are visibly tightening (BB width under 9%) and turning up, but haven't yet cleared the strict 4.5% squeeze threshold or the 15% return target. Nothing here is a confirmed signal — it's a heads-up that a stock is forming. When a watchlist stock later earns a real squeeze signal, it's marked 'GRADUATED' with its full history." },
                 { title: "⛔ Below the −7% stop", color: T.red, body: "Every In Play card now measures its GTT target and −7% stop from the ENTRY price — the way the strategy was backtested. Once a day's low has touched the stop, the nightly scan takes the stock off In Play / Countertrend and counts it in the line 'hit its stop this week' (tap it for the list: stock, entry date, stop date, result). A stock you hold keeps a red STOP HIT mark in your holdings. During the session, a stock at or under its stop at the latest price is shown with a red banner under 'Below the −7% stop' until that night's scan confirms it, and is left out of the tab badges, 3%+ and H+S." },
                 { title: "📈 Returns, 🧾 tax and ⚠️ corporate actions", color: T.accent, body: "Ledger → Returns: each financial year values your holdings at NSE's 31 March closing prices and counts every buy, sale, buyback and dividend on its date. 'Your return a year (XIRR)' is the yearly rate your money actually grew at since the first trade; 'time-weighted' ignores when money was added, so compare that with Nifty.\n7% FD check: each holding, each account and the whole portfolio is compared with a fixed deposit at 7% a year (effective). It is an opportunity cost, what the same money could have earned safely, not interest anyone paid you. The FD earns only while your money is invested: each buy's cost from its buy day to the day those shares were sold (shares still held: to today on a holding card, to the ledger's last update in account and family totals); the days between selling and buying again earn nothing, and a same-day trade counts one day. Every place shows the same three figures: what a 7% FD would have earned, your P&L (after charges, with dividends), and your P&L minus that interest: 'ahead of the FD by ₹X' if positive, 'behind the FD by ₹X' if negative. 'From your first buy on <date>, N days' is the calendar time since the first buy counted; with several buys each earns only for its own days. 'Current round' counts only since you last bought after selling out; 'all rounds' includes the earlier rounds, because their loss is in the effective cost. On a holding card the interest runs to today and the difference uses the live price; account and family totals are as at the ledger's last update.\nTax estimate: capital gains so far this year at 20% (short-term) and 12.5% above ₹1.25 lakh (long-term), and how much booking unrealised losses before 31 March would save. Cess, surcharge and brought-forward losses aren't included.\nCorporate actions: rights entitlements sitting in your demat are flagged on Monitor and Ledger automatically. Upcoming rights issues, buybacks, tender offers, OFS and call money show on the Ledger card when the daily corporate-actions check finds them; also check Kite → Bids → Corporate actions." },
                 { title: "💼 Portfolio, 🎯 Picks, 📦 Long-Term — automatic", color: T.accent, body: "All three are built from your trade ledger (Zerodha tradebooks + the evening Kite capture), so there is nothing to add or remove by hand and every device with your read-only key shows the same thing.\nPortfolio: holdings value, unrealised P&L, booked P&L by month, win rate and hold time on exits (tax-harvest sell-and-rebuys aren't counted as exits), every sale in the year. 📜 All trades at the bottom lists every buy, sell and corporate action — search, filter by side or year.\nPicks: only the stocks you bought on the dashboard's signals (a buy within a week of the stock showing on the squeeze, countertrend or watch list, or any buy of a 🔄 Cycles stock), plus the ones added in ledger/picks.csv (DAVANGERE, AKASH) — each against the same money in Nifty 50 for exactly the days it was invested, with total P&L, XIRR, win rate and how many beat Nifty. Holdings from before the dashboard started aren't counted.\nRanges: how far each holding typically moves in a day and a week, and tested levels to trade around it to bring the cost down — ⚡ 1–3 day orders (fresh every evening) or 📅 weekly ones; 🔼 sell the rise and buy back lower (uses your shares) or 🔽 buy the dip and sell higher (needs cash). Each level is shown only if it made money after charges over the whole history AND lately, with its fill rate, win rate, average, worst trade and the rupees a week on your chosen trade size.\nLong-Term: each holding with the scanner's exit / re-entry / forming read." },
-                { title: "🧭 Reading the Long tab order", color: T.accent, body: "Live cards are ranked best-first: validated signals (STRONG + weekly trend confirmed), then conviction and confidence, with a bonus for still being near entry. A card within 2% of its −7% stop shows an amber warning and drops to the bottom. If you already own the stock, the card shows your quantity and what the shares you still hold cost (from the ledger).\nA scan that finishes after midnight belongs to the previous session — the header shows it as e.g. “scan 11-05 close (ran 11-06 00:57)”." },
+                { title: "🧭 Reading the Long tab order", color: T.accent, body: "Live cards are ordered by how well they fit the rule, which is not proven to do better: full matches first (STRONG + weekly trend confirmed), then conviction and confidence, with a bonus for still being near entry. A card within 2% of its −7% stop shows an amber warning and drops to the bottom. If you already own the stock, the card shows your quantity and what the shares you still hold cost (from the ledger).\nA scan that finishes after midnight belongs to the previous session — the header shows it as e.g. “scan 11-05 close (ran 11-06 00:57)”." },
                 { title: "🔻 Short tab", color: T.red, body: "Short Entries are bearish squeezes. Breaking Down lists stocks already falling — ranked by how much fall is left to the cover level. A short whose price has climbed back above its stop is marked STOP HIT (and hidden from Breaking Down), because the setup has failed." },
                 { title: "📒 Ledger — three costs", color: T.accent, body: "Original buy price: what you first paid, carried through tax-harvest sell-and-rebuys.\nEffective cost (all-in): your true break-even — every buy, sell, intraday trade and charge for the current holding, plus any loss from earlier, closed-out rounds in the stock (earlier profits don't lower it), divided by shares held.\nTax cost (FIFO): the cost the tax rules use, so it resets when you harvest a loss or gain.\nThe ledger rebuilds itself every evening from Kite, and whenever you upload a tradebook or edit ledger/adjustments.csv (IPO allotments, rights, buybacks, splits, demergers)." },
                 { title: "🔄 What is the Cycles tab?", color: T.accent, body: "Stocks that repeat a yearly pattern — e.g. bottoming around March and rallying into September. Each card shows the buy/sell months, how many years it worked, and whether it beat the market. 'Buy now / soon' lists stocks whose usual buy month is now or next month. Tap any stock for its year-by-year cycle history. The list defaults to companies over ₹10,000 cr; the ₹5k+ / ₹3k+ chips widen it, but smaller companies' patterns held up noticeably less often in testing, so those cards carry a warning. Rebuilt weekly (Saturday).\n📡 Signals & levels (STRONG stocks, needs the read-only key): the session's 20-day, 55-day and 52-week highs, tested resistance and tight-base top, volume pace, squeeze, RSI and recent breaks. From the month before the buy month to the sell month your phone also gets WATCH alerts: the first break today of one of those highs or tested resistance, volume 3x+ its usual for the time of day, or a break with volume 2x+. They stay labelled untested (research-04, 2 Dec 2026, found no rule that beat random after costs) and are not buy signals." },
@@ -8334,7 +8426,7 @@ function App() {
       <BottomNav tab={tab} setTab={setTab}
         scanCount={scanData ? (scanData.squeeze_stocks || []).filter(s => isLiveSignal(s, livePrices[s.symbol] || s.price)).length : 0}
         shortCount={scanData ? (scanData.short_squeeze_stocks || []).filter(s => !(s.stop_price && (livePrices[s.symbol] || s.price) >= s.stop_price)).length : 0}
-        posCount={positions.filter(p => p.status === "OPEN").length + holdings.length}
+        posCount={(ledgerHoldings ? 0 : positions.filter(p => p.status === "OPEN").length) + holdings.length}
         hsCount={scanData ? [...(scanData.squeeze_stocks||[]), ...(scanData.countertrend_stocks||[]), ...(scanData.watchlist_stocks||[])].filter(s => s.confidence === "HIGH" && s.conviction_score === "STRONG" && isLiveSignal(s, livePrices[s.symbol] || s.price)).length : 0}
         newCount={newTodayList ? newTodayList.length : 0}
         cushionCount={scanData ? [...(scanData.squeeze_stocks||[]), ...(scanData.countertrend_stocks||[])].filter(s => { const c = emaCushion(s, livePrices[s.symbol] || s.price); return c != null && c >= 3 && scanData.weekly_alignment?.[s.symbol] === true && isLiveSignal(s, livePrices[s.symbol] || s.price); }).length : 0} />
@@ -8346,7 +8438,7 @@ function App() {
   );
 }
 
-ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+ReactDOM.createRoot(document.getElementById("root")).render(<TabBoundary part="page" onRetry={() => location.reload()}><App /></TabBoundary>);
 
 </script>
 </body>
