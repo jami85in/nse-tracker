@@ -1100,6 +1100,99 @@ def nifty_with_proxy(nifty, etf):
     return {"dates": ds, "O": c, "H": c, "L": c, "C": c}, filled
 
 
+# ── Turning-point watch (research-06, 24 Dec 2026). The owner: "add volume analysis along with Stoch rsi or more
+# indicators as deemed fit to find the turning point for any stock". 2,560 combinations of 26 price and turnover
+# conditions were tested on every liquid main-board stock (picked on 2015-2022, judged on 2023-2026, after costs).
+# Nothing was proven. The best survivor, shown here with that record, is: RSI 14 below 30, close 30% or more below
+# the 60-session high, and a hammer candle. Display only: no alert, no buy signal. The public bars carry no
+# turnover, so "liquid" is a market value of TURN_MIN_MCAP crore or more (the study used turnover): an approximation.
+TURN_MIN_MCAP = 1000.0
+TURN_MAX = 400                                        # a crash day had about 310: keep them all, so a stock the owner holds is never cut
+TURN_RECORD = {"study": "research-06", "tested_to": "2026-12-18", "rule": "+10% target / -7% stop within 20 sessions",
+               "oos_trades": 459, "oos_net_pct": 1.05, "oos_win_pct": 51.6, "oos_net_each_day_once_pct": 0.05,
+               "oos_net_without_two_best_days_pct": 0.0, "proven": False}
+
+
+def turn_state(bars):
+    """bars = daily_bars() rows [{date, o, h, l, c}] oldest first -> the three research-06 conditions at the last close
+    (the same arithmetic as scripts/turn_study.py: Wilder RSI 14; highest high of 60 sessions with today; hammer =
+    lower wick at least twice the body, close in the top 40% of a range at least 0.8x the 14-session average true
+    range of the sessions before). None when there are too few bars or a price is missing."""
+    try:
+        o = [float(b["o"]) for b in bars]; h = [float(b["h"]) for b in bars]
+        l = [float(b["l"]) for b in bars]; c = [float(b["c"]) for b in bars]
+    except (KeyError, TypeError, ValueError):
+        return None
+    n = len(c)
+    if n < 251 or min(min(o[-80:]), min(l[-80:]), min(c[-80:])) <= 0:      # 250 sessions before today, as the study
+        return None
+    ag = al = None
+    for i in range(1, n):                              # Wilder smoothing from the first change (as ewm, adjust=False)
+        d = c[i] - c[i - 1]
+        g, ls = (d if d > 0 else 0.0), (-d if d < 0 else 0.0)
+        ag, al = (g, ls) if ag is None else (ag + (g - ag) / 14.0, al + (ls - al) / 14.0)
+    rsi = (100.0 if ag > 0 else 50.0) if al == 0 else 100.0 - 100.0 / (1.0 + ag / al)
+    hi60 = max(h[-60:])
+    trs = [max(h[i] - l[i], abs(h[i] - c[i - 1]), abs(l[i] - c[i - 1])) for i in range(n - 15, n - 1)]
+    atr = sum(trs) / 14.0
+    rng = h[-1] - l[-1]
+    pos = (c[-1] - l[-1]) / rng if rng > 0 else 0.5
+    ham = rng > 0 and (min(o[-1], c[-1]) - l[-1]) >= 2 * abs(c[-1] - o[-1]) and pos >= 0.6 and rng >= 0.8 * atr
+    return {"date": bars[-1]["date"], "close": c[-1], "rsi14": rsi, "below_high_pct": (1 - c[-1] / hi60) * 100.0,
+            "sold": rsi < 30 and c[-1] <= 0.7 * hi60, "hammer": bool(ham)}
+
+
+def turn_watch(data_dir, as_of):
+    """Every public daily-bar file -> the stocks that are heavily sold at the as_of close (RSI 14 under 30 and 30% or
+    more under the 60-session high), those with the hammer first. Counts say how many were looked at."""
+    out = {"as_of": as_of, "record": TURN_RECORD, "min_mcap_cr": TURN_MIN_MCAP, "checked": 0, "stale": 0,
+           "no_mcap": 0, "gap_skipped": 0, "signal": [], "sold": [], "more": 0}
+    try:
+        import cycles as C
+        caps = (C.load_json(os.path.join(data_dir, "market_caps.json"), {}) or {}).get("caps") or {}
+        meta = C.load_json(os.path.join(data_dir, "symbols_meta.json"), {}) or {}
+        folder = os.path.join(data_dir, "backtest", "raw_ohlc")
+        names = sorted(f[:-5] for f in os.listdir(folder) if f.endswith(".json"))
+    except Exception:
+        out["failed"] = True
+        return out
+    keep = dict(CA_DATES)                              # daily_bars notes ex-dates there: leave the cycle stocks' as they were
+    for sym in names:
+        m = meta.get(sym) if isinstance(meta.get(sym), dict) else {}
+        if m.get("is_etf") or m.get("is_etf_nse"):
+            continue
+        cap = caps.get(sym) if isinstance(caps.get(sym), dict) else {}
+        mc = cap.get("mcap_cr")
+        if not isinstance(mc, (int, float)):
+            out["no_mcap"] += 1
+            continue
+        if mc < TURN_MIN_MCAP:
+            continue
+        try:
+            bars = [b for b in daily_bars(sym, data_dir) if b["date"] <= as_of]       # cleaned, split/bonus-adjusted
+            if not bars or bars[-1]["date"] != as_of:
+                out["stale"] += 1
+                continue
+            st = turn_state(bars)
+        except Exception:
+            st = None
+        if not st or st["close"] < 20:
+            continue
+        if any(bars[i]["o"] < 0.785 * bars[i - 1]["c"] for i in range(max(1, len(bars) - 60), len(bars))):
+            out["gap_skipped"] += 1                    # a one-night fall past the circuit limits: a split, bonus or demerger
+            continue                                   # the adjuster missed, not a sold-off stock (the study adjusted such nights instead)
+        out["checked"] += 1
+        if st["sold"]:
+            row = {"symbol": sym, "close": rnd(st["close"]), "rsi14": rnd(st["rsi14"], 1), "below_high_pct": rnd(st["below_high_pct"], 1)}
+            out["signal" if st["hammer"] else "sold"].append(row)
+    CA_DATES.clear(); CA_DATES.update(keep)
+    for k in ("signal", "sold"):
+        out[k].sort(key=lambda x: -x["below_high_pct"])
+    out["more"] = max(0, len(out["sold"]) - TURN_MAX)
+    out["sold"] = out["sold"][:TURN_MAX]
+    return out
+
+
 def build(summary_doc, as_of, src, data_dir, prev_doc=None, research=None):
     import stock_snapshot as SS
     rows = strong_rows((summary_doc or {}).get("stocks"))
@@ -1156,6 +1249,11 @@ def build(summary_doc, as_of, src, data_dir, prev_doc=None, research=None):
                            "breaks": "last 10 sessions, first day of each run above a level; held = every close since above it",
                            "season": "buy window = month before the buy month, the buy month, first 10 days after"},
            "stocks": stocks}
+    try:                                               # research-06: heavily sold stocks and the hammer among them
+        doc["turn"] = turn_watch(data_dir, as_of)
+    except Exception as e:
+        doc["turn"] = {"as_of": as_of, "failed": True}
+        print(f"::warning::turning-point watch not built ({type(e).__name__})")
     return doc, counts, len(missing)
 
 
@@ -1344,6 +1442,7 @@ def main():
         if (os.environ.get("CS_FORCE") != "1" and prev and prev.get("as_of") == as_of and prev.get("minute_as_of_ok")
                 and prev.get("nifty_as_of_ok")
                 and any(isinstance(x, dict) and "stoch" in x for x in (prev.get("stocks") or {}).values())   # built before the Stoch RSI block: rebuild
+                and isinstance(prev.get("turn"), dict)   # built before the turning-point watch: rebuild once (a failed block waits for the next session)
                 and (prev.get("research_shas") or {}) == rsh):
             print(f"Already built for the {as_of} session with its 1-minute data - nothing to do.")
             return 0
