@@ -362,7 +362,7 @@ const RAW_BASE    = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_R
 // instead of requiring a manual file diff to find out. This exists because
 // PWA/service-worker caching has repeatedly made "is this actually deployed
 // yet" the hardest part of diagnosing issues in this app.
-const BUILD_VERSION = "2026-12-23.9";
+const BUILD_VERSION = "2026-12-24.1";
 
 // NSE trading calendar — keep in step with scripts/market_session.py.
 // Special sessions on a weekend (Diwali Muhurat) and weekday holidays.
@@ -3476,7 +3476,7 @@ function csResearch(st, sigKey) {
 // today file (live[sym].stoch, with stoch[] = the first time today's signal was seen). Display only.
 const CS_ST_LINE = 2;
 const CS_STOCH_SCORE = true;    // the owner asked for a confidence score and, told that a stock's own record does not predict its next dip, chose to show it beside the record (23 Dec 2026): "past record: mixed (score 43 of 100)". It rates the record, not the chance of a gain.
-const CS_STOCH_NOTE = "Dip watch, not a buy signal. K is the fast line of your Stoch RSI chart (40, 60, 3, 3). Tested on Oct 2024 to Dec 2026 with each season fitted only on earlier prices, after costs: buying in-season STRONG dips at the next open made about +0.5% a trade when sold once K was back above 50 (70 trades, 53% won, likely range -3% to +4%) and +0.4% when sold 10 sessions later, no better than other in-season stocks on the same days. Not proven. With MODERATE stocks added (734 trades) the average was +1.1%, about 4 in 10 trades first fell 10% or more, and the typical wait was 26 sessions. A stock's own record has not usefully predicted its next dip: read it as history, not as the chance of a gain. Delisted stocks are missing from the test, which flatters these figures.";
+const CS_STOCH_NOTE = "Dip watch, not a buy signal. A wider test on 1,646 stocks (2023 to 2026, after costs) found Stoch RSI below 2 alone about the same as buying any stock that day. K is the fast line of your Stoch RSI chart (40, 60, 3, 3). Tested on Oct 2024 to Dec 2026 with each season fitted only on earlier prices, after costs: buying in-season STRONG dips at the next open made about +0.5% a trade when sold once K was back above 50 (70 trades, 53% won, likely range -3% to +4%) and +0.4% when sold 10 sessions later, no better than other in-season stocks on the same days. Not proven. With MODERATE stocks added (734 trades) the average was +1.1%, about 4 in 10 trades first fell 10% or more, and the typical wait was 26 sessions. A stock's own record has not usefully predicted its next dip: read it as history, not as the chance of a gain. Delisted stocks are missing from the test, which flatters these figures.";
 const csStK = v => { const t = v.toFixed(1); return t === CS_ST_LINE.toFixed(1) ? v.toFixed(2) : t; };   // 1.97 must not read "2.0, below 2"
 const csStDay = d => cyDate(d).replace(/ \d\d$/, "");
 const csStPct = v => cyPct(typeof v === "number" && Math.abs(v) < 0.05 ? 0 : v);   // no "-0.0%"
@@ -3509,6 +3509,42 @@ const csStochSeen = x => x.first.map(f => (f.signal === "close" ? `closed below 
 const CS_HIST_MIN = 5;
 const csHistTxt = h => (!h ? "not available" : !h.n ? "no earlier dip on record" : h.n < CS_HIST_MIN ? `only ${h.n} earlier dip${h.n === 1 ? "" : "s"}, too few to judge` : `${h.up} of ${h.n} earlier dips were higher ${h.days || 10} sessions later · median ${csStPct(h.median)} · worst ${csStPct(h.worst)} (after costs)`);
 const csHistWord = h => (!CS_STOCH_SCORE || !h || !h.n || h.n < CS_HIST_MIN ? "" : `past record: ${{ "good record": "mostly up", "mixed record": "mixed", "poor record": "up half the time or less" }[h.label] || h.label || "not rated"}${typeof h.score === "number" ? ` (score ${h.score} of 100)` : ""}`);
+// ── Turning-point watch (research-06, 24 Dec 2026). The owner asked whether volume plus Stoch RSI or other indicators
+// can find the turn of a falling stock. 2,560 combinations were tested; none was proven. The nightly file's turn block
+// lists heavily sold stocks (RSI 14 under 30, 30%+ under the 60-session high) and marks a hammer. Display only.
+const CS_TURN_NOTE = "Not a buy signal. Full pattern: RSI 14 below 30, 30% or more below the 60-session high, and a hammer (a strong recovery from the day's low). We tested 2,560 combinations of price, volume and Stoch RSI signals on 1,646 stocks (patterns picked on 2015 to 2022 prices, then judged on 2023 to 2026, after costs). None reliably found the turn. This one averaged +1.05% a trade (459 trades, +10% target or -7% stop within 20 sessions, 52% won), but without its two best days the gain was zero, and counting each day once it was about zero. Stoch RSI below 2 alone lost about 0.4% a trade under the same rule. Heavy volume alone was no better than the average stock. Checked here: stocks with a known market value of ₹1,000 crore or more (the test used turnover instead, and counted only the first signal in 20 sessions). Delisted stocks are missing from the test, which flatters it.";
+function CyTurnSection({ sig, held }) {
+  const t = sig && !sig.loading && !sig.nokey && !sig.err && sig.nightly && sig.nightly.turn;
+  if (!t || typeof t !== "object") return null;
+  const box = (hot, kids) => <div data-turn-section style={{ background: T.card, border: `1px solid ${hot ? T.blast : T.border}`, borderRadius: 10, padding: 12, marginBottom: 8 }}>
+    <div style={{ color: hot ? T.blast : T.muted, fontSize: 11, fontWeight: 800, letterSpacing: 0.6 }}>🔄 TURNING-POINT WATCH · NOT PROVEN</div>{kids}</div>;
+  if (t.failed || !(t.checked > 0)) return box(false, <div style={{ color: T.warn, fontSize: 12, marginTop: 6 }}>⚠ The list could not be built last night.</div>);
+  const rows = v => (Array.isArray(v) ? v.filter(x => x && x.symbol) : []);
+  const sgAll = rows(t.signal), sold = rows(t.sold);
+  const sg = sgAll.filter(x => held.has(x.symbol)).concat(sgAll.filter(x => !held.has(x.symbol))).slice(0, 12);   // a crash day can bring about 50
+  const day = typeof t.as_of === "string" ? csStDay(t.as_of) : "last";
+  const old = !!(sig.nightly.levels_for && sig.nightly.levels_for < istToday());
+  const mine = sold.filter(x => held.has(x.symbol)), rest = sold.filter(x => !held.has(x.symbol));
+  const show = mine.concat(rest).slice(0, 14), extra = sold.length - show.length + (t.more || 0);
+  const hold = sym => held.has(sym) ? <span style={{ whiteSpace: "nowrap", fontSize: 9, fontWeight: 800, color: "#000", background: T.warn, borderRadius: 5, padding: "1px 5px", marginLeft: 6 }}>YOU HOLD</span> : null;
+  return box(sg.length > 0, <>
+    {old && <div style={{ color: T.warn, fontSize: 11, marginTop: 6 }}>⚠ Out of date: built for the {day} close.</div>}
+    {sg.length === 0
+      ? <div style={{ color: T.muted, fontSize: 12, marginTop: 6 }}>No stock showed the full pattern at the {day} close. {t.checked || 0} checked.</div>
+      : <div style={{ color: T.text, fontSize: 12, marginTop: 6 }}>Full pattern at the {day} close ({sgAll.length} of {t.checked || 0} checked):</div>}
+    {sg.map(x => (
+      <div key={x.symbol} data-turn-row={x.symbol} style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "7px 0", borderTop: `1px solid ${T.border}`, marginTop: 6, alignItems: "baseline" }}>
+        <span style={{ minWidth: 0, overflowWrap: "anywhere" }}><b style={{ color: T.text, fontSize: 14 }}>{x.symbol}</b>{hold(x.symbol)}
+          <span style={{ color: T.muted, fontSize: 11, display: "block" }}>RSI {fmt(x.rsi14, 1)} · {fmt(x.below_high_pct, 0)}% below its 60-session high · hammer</span></span>
+        <span style={{ whiteSpace: "nowrap", color: T.muted, fontSize: 11 }}>{cyRs(x.close)}</span>
+      </div>
+    ))}
+    {sgAll.length > sg.length && <div style={{ color: T.muted, fontSize: 11 }}>and {sgAll.length - sg.length} more</div>}
+    {show.length > 0 && <div data-turn-sold style={{ color: T.muted, fontSize: 11, marginTop: 8, lineHeight: 1.7 }}>Heavily sold, no hammer at this close ({sold.length + (t.more || 0)}): {show.map((x, i) => <span key={x.symbol}>{i ? " · " : ""}<span style={{ whiteSpace: "nowrap" }}><b style={{ color: held.has(x.symbol) ? T.warn : T.text }}>{x.symbol}</b> -{fmt(x.below_high_pct, 0)}%{held.has(x.symbol) ? " (you hold)" : ""}</span></span>)}{extra > 0 ? ` · and ${extra} more` : ""}</div>}
+    <div style={{ color: T.muted, fontSize: 10, marginTop: 8, lineHeight: 1.5 }}>{CS_TURN_NOTE}</div>
+  </>);
+}
+
 function CyStochSection({ stocks, TL, sig, held, onOpen }) {
   if (!sig || sig.loading || sig.nokey) return null;
   const inSeason = stocks.filter(s => s.grade === "STRONG" && TL[s.symbol] && TL[s.symbol].phase === "IN_SEASON");
@@ -6881,6 +6917,7 @@ function CyclesPage({ holdings, positions, onRecordBuy, livePrices, pricesStale 
           style={{ flex: 1, minWidth: 110, background: T.card, border: `1px solid ${T.border}`, borderRadius: 6, color: T.text, padding: "5px 8px", fontSize: 12 }} />
       </div>
 
+      {!cur.calendar && <CyTurnSection sig={sig} held={held} />}
       {!cur.calendar && <CyStochSection stocks={data.stocks} TL={TL} sig={sig} held={held} onOpen={setOpen} />}
       {!cur.calendar && <CyAlertRecord sig={sig} />}
       {!cur.calendar && list.length === 0 && <div style={{ color: T.muted, textAlign: "center", padding: 30, fontSize: 13 }}>No stocks match. Try another tab or include more grades.</div>}
