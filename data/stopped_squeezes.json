@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-23 17:18 IST",
+ "updated": "2026-12-24 17:17 IST",
  "note": "Squeezes that traded at or under their stop (entry less 7%, daily low). Each is a closed, losing signal.",
  "stopped": [
   {
@@ -265,6 +265,17 @@
    "stopped_price": 1306.65,
    "result_pct": -7.0,
    "recorded": "2026-12-23"
+  },
+  {
+   "symbol": "CONSOFINVT",
+   "list": "countertrend",
+   "entry_date": "2026-12-01",
+   "entry_price": 320.35,
+   "stop": 297.93,
+   "stopped_date": "2026-12-24",
+   "stopped_price": 297.93,
+   "result_pct": -7.0,
+   "recorded": "2026-12-24"
   }
  ]
 }
