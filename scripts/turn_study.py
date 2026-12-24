@@ -565,8 +565,8 @@ def verdict(o, tests):
     need = t_quantile(0.025 / max(1, tests), o["excess_df"])
     if not o["excess_ci95_pct"][0] > 0:
         why.append("excess interval includes zero or is below it")
-    if not o["excess_t"] >= need:
-        why.append(f"t {o['excess_t']:.2f} is under the {need:.2f} needed for {tests} tests")
+    if not o["excess_t_full"] >= need:                 # unrounded: 4.006 is not 4.0098
+        why.append(f"t {o['excess_t_full']:.4f} is under the {need:.4f} needed for {tests} tests")
     if not o["net_pct"] > 0:
         why.append("loses money after costs")
     elif not o["stress_net_pct"] > 0:
@@ -865,7 +865,7 @@ def main():
                 d.update({"quarters": int(len(np.unique(mo // 3))), "net_by_date_pct": pct(by_date_mean(col["ci"][mm], net)),
                           "excess_by_date_pct": pct(by_date_mean(col["ci"][mm], ex)), "busiest_5_dates_share_pct": pct(dcnt[:5].sum() / n, 1),
                           "excess_vs_fallen_pct": pct(exf.mean()) if len(exf) else None,       # against stocks with any fall condition on that day
-                          "excess_t": None if ct["t"] is None else round(ct["t"], 2), "excess_df": ct["df"]})
+                          "excess_t": None if ct["t"] is None else round(ct["t"], 2), "excess_t_full": ct["t"], "excess_df": ct["df"]})
                 if nm == "oos":
                     bn, be = block_ci(mo, net, BOOT, rng), block_ci(mo, ex, BOOT, rng)
                     # the wider of the month-block bootstrap and the calendar-quarter cluster t interval
