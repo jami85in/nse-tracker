@@ -638,52 +638,6 @@
     "confidence": "HIGH",
     "reason": "Up 2.2% over 21d since entry at 3083.3, stoch_k 100 overbought"
   },
-  "CONSOFINVT": {
-    "symbol": "CONSOFINVT",
-    "price": 295.7,
-    "bb_width": 6.87,
-    "bb_width_5d_ago": 1.6807543811917385,
-    "stoch_k": 36.7,
-    "stoch_d": 38.9,
-    "ema10": 314.7193873526208,
-    "ema30": 315.38647121765985,
-    "pivot_r1": 330.8666666666667,
-    "pivot_r2": 341.73333333333335,
-    "pivot_s1": 307.06666666666666,
-    "predicted_return": 7.49,
-    "setup": "SQUEEZE",
-    "entry_price": 320.35,
-    "entry_date": "2026-12-01",
-    "target_price": 344.34,
-    "target_return_pct": 7.49,
-    "gtt_target": 458.96,
-    "gtt_stop": 297.65,
-    "gtt_target_pct": 43.4,
-    "gtt_trail_note": "If it reaches \u20b9458.96 (+43%, sized to this stock's own volatility) and still looks strong, consider replacing the target with a 10% trailing stop below the running high instead of selling \u2014 backtested as roughly CAGR-neutral but captures big winners.",
-    "blast_entry_price": null,
-    "blast_entry_date": null,
-    "exit_price": null,
-    "exit_date": null,
-    "holding_period_days": null,
-    "return_since_entry": null,
-    "trend_conflict": true,
-    "weak_crossover": true,
-    "conviction_score": "WEAK",
-    "conviction_note": "Price against both EMAs AND a thin stoch crossover \u2014 signal is fighting the trend with minimal momentum confirmation.",
-    "stoch_k_chart": 46.7,
-    "stoch_d_chart": 62.0,
-    "last_seen": "2026-12-24",
-    "status": "STOPPED",
-    "first_seen": "2026-12-01",
-    "confidence": "HIGH",
-    "reason": "Ultra-tight BB at 0.60% from 1.68% signals imminent explosive breakout move",
-    "deterioration_warning": "countertrend with momentum turning down after 23d \u2014 still tracked; exit only on your GTT target/stop or your own call",
-    "stopped_date": "2026-12-24",
-    "stopped_price": 297.93,
-    "stopped_result_pct": -7.0,
-    "stopped_recorded": "2026-12-24",
-    "exit_reason": "stop 297.93 touched on 2026-12-24"
-  },
   "GODREJAGRO": {
     "symbol": "GODREJAGRO",
     "price": 575.65,
@@ -1237,7 +1191,7 @@
     "status": "SQUEEZE",
     "first_seen": "2026-12-04",
     "confidence": "MEDIUM",
-    "reason": "BB width edged up slightly; stoch_k 39.6 lacks strong oversold turn"
+    "reason": "BB width slightly wider than 5d ago, stoch at moderate 39.6"
   },
   "LALPATHLAB": {
     "symbol": "LALPATHLAB",
@@ -2009,7 +1963,7 @@
     "first_seen": "2026-12-10",
     "blast_triggered_date": "2026-12-10",
     "confidence": "MEDIUM",
-    "reason": "Up 26.99% over 45 days since squeeze entry run extended long"
+    "reason": "Up 26.99% over 45 days since squeeze entry, stoch 92.7"
   },
   "PERSISTENT": {
     "symbol": "PERSISTENT",
@@ -2215,7 +2169,7 @@
     "first_seen": "2026-12-11",
     "blast_triggered_date": "2026-12-15",
     "confidence": "HIGH",
-    "reason": "Up 28.45% over 14 days since squeeze entry with stoch_k at 98.8"
+    "reason": "Up 28.45% over 14 days since squeeze entry, stoch 98.8"
   },
   "NEULANDLAB": {
     "symbol": "NEULANDLAB",
@@ -3160,7 +3114,7 @@
     "promoted_from_watchlist": true,
     "promoted_date": "2026-12-23",
     "confidence": "MEDIUM",
-    "reason": "BB width barely contracted 4.7% to 4.4%; stoch_k moderate at 42.5"
+    "reason": "BB width marginally compressed 4.7% to 4.4%, stoch at 42.5"
   },
   "JUSTDIAL": {
     "symbol": "JUSTDIAL",
@@ -4475,7 +4429,7 @@
     "first_seen": "2026-12-15",
     "blast_triggered_date": "2026-12-15",
     "confidence": "HIGH",
-    "reason": "Up 35.34% over 20 days since squeeze entry with stoch_k at 89.6"
+    "reason": "Up 35.34% over 20 days since squeeze entry, stoch 89.6"
   },
   "SJVN": {
     "symbol": "SJVN",
@@ -4557,7 +4511,7 @@
     "first_seen": "2026-12-15",
     "blast_triggered_date": "2026-12-15",
     "confidence": "HIGH",
-    "reason": "Up 31.64% over 22 days since squeeze entry with stoch_k at 100"
+    "reason": "Up 31.64% over 22 days since squeeze entry, stoch at 100"
   },
   "SURYALAXMI": {
     "symbol": "SURYALAXMI",
@@ -5584,8 +5538,8 @@
     "status": "BLAST",
     "first_seen": "2026-12-16",
     "blast_triggered_date": "2026-12-16",
-    "confidence": "MEDIUM",
-    "reason": "Up 30.48% over 37 days since squeeze entry momentum extended"
+    "confidence": "HIGH",
+    "reason": "Up 30.48% over 37 days since squeeze entry, stoch 98.8"
   },
   "ARVIND": {
     "symbol": "ARVIND",
@@ -6859,7 +6813,7 @@
     "first_seen": "2026-12-17",
     "blast_triggered_date": "2026-12-17",
     "confidence": "HIGH",
-    "reason": "Up 28.85% over 31 days since squeeze entry with stoch_k at 94.9"
+    "reason": "Up 28.85% over 31 days since squeeze entry, stoch 94.9"
   },
   "CGCL": {
     "symbol": "CGCL",
@@ -7277,7 +7231,7 @@
     "promoted_from_watchlist": true,
     "promoted_date": "2026-12-24",
     "confidence": "HIGH",
-    "reason": "BB tightened from 6.2% to 3.4% with stoch_k at oversold 17.4"
+    "reason": "BB tightened from 6.2% to 3.4% with stoch low at 17.4"
   },
   "RSDFIN": {
     "symbol": "RSDFIN",
@@ -9583,7 +9537,7 @@
     "first_seen": "2026-12-18",
     "blast_triggered_date": "2026-12-18",
     "confidence": "MEDIUM",
-    "reason": "Up 26.93% over 23 days since squeeze entry BB widening to 52%"
+    "reason": "Up 26.93% over 23 days since squeeze entry, stoch 91.0"
   },
   "SWASTIKAIN": {
     "symbol": "SWASTIKAIN",
@@ -10123,7 +10077,7 @@
     "first_seen": "2026-12-21",
     "blast_triggered_date": "2026-12-21",
     "confidence": "MEDIUM",
-    "reason": "Up 26.69% over 34 days since squeeze entry BB still expanding broadly"
+    "reason": "Up 26.69% over 34 days since squeeze entry, stoch 89.0"
   },
   "ONGC": {
     "symbol": "ONGC",
@@ -11287,7 +11241,7 @@
     "first_seen": "2026-12-22",
     "blast_triggered_date": "2026-12-22",
     "confidence": "HIGH",
-    "reason": "Up 28.11% over 14 days since squeeze entry with stoch_k at 100"
+    "reason": "Up 28.11% over 14 days since squeeze entry, stoch at 100"
   },
   "STAR": {
     "symbol": "STAR",
@@ -11830,7 +11784,7 @@
     "status": "SQUEEZE",
     "first_seen": "2026-12-23",
     "confidence": "HIGH",
-    "reason": "BB squeezed sharply from 7.8% to 3.3% with stoch_k near oversold 10"
+    "reason": "BB squeezed sharply from 7.8% to 3.3% with stoch at 9.9"
   },
   "HINDUNILVR": {
     "symbol": "HINDUNILVR",
@@ -12877,7 +12831,7 @@
     "promoted_from_watchlist": true,
     "promoted_date": "2026-12-24",
     "confidence": "HIGH",
-    "reason": "Tightest BB at 1.77% collapsed from 9.7% with stoch_k deeply oversold"
+    "reason": "BB crushed from 9.7% to 1.8% with stoch turning at 11.6"
   },
   "VINCOFE": {
     "symbol": "VINCOFE",
