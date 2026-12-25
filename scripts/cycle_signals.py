@@ -14,7 +14,8 @@ Two parts, one set of definitions:
      sessions' volume vs their 20-session average (daily-kite volume where present, else 1-minute sums) with the day
      return and close vs VWAP; the accumulation flag; level breaks of the last 10 sessions (gap or cross, held or
      failed); the season status; and a time-of-day volume profile (median cumulative 1-minute volume at the end of
-     each 15-minute bucket over the last 20 sessions, closing-auction aware); plus research-04's per-stock break counts (in the private repo since 2 Dec 2026).
+     each 15-minute bucket over the last 20 sessions, closing-auction aware); plus research-04's per-stock break counts (in the private repo since 2 Dec 2026);
+     and the range map (range_state(): the range the stock trades in, a description, never an alert).
    A missing input does not stop the run: what can be computed is written, data_status says what is missing.
 
 2. INTRADAY (live_alerts(), called by scripts/notify.py every price-loop round): for the alert universe (STRONG
@@ -1044,6 +1045,10 @@ def build_stock(sym, row, as_of, public, nifty, minutes, dh, dk, bars, prev, res
             out["stoch"]["hist"] = stoch_history(bars, row)
     except Exception:
         out["stoch"] = None
+    try:                                               # range map: a fault costs only this stock's block
+        out["range"] = range_state(bars)
+    except Exception:
+        out["range"] = None
     sess = rep.get("sessions") or []
     if sess:
         c = sess[-1].get("context") or {}
@@ -1193,6 +1198,122 @@ def turn_watch(data_dir, as_of):
     return out
 
 
+# ── Range map (research-07, owner 26 Dec 2026: "build the range map for all in-season stocks and add it to the Cycles
+# tab"). It DESCRIBES the range a stock is trading in and the closes that would end it. No signal, no alert: the study
+# found no edge in it (RANGE_RECORD). Settings frozen on five stocks' 2020-2023 seasons; run from the first bar on.
+#   A range is recognised on a session when, over the last RG_N sessions (all after the last break day: that day's jump
+#   is not part of the range), neither the highest high nor the lowest low was made in the last RG_K sessions and the
+#   height is at most RG_CAP x ATR. Top and bottom then stay fixed.
+#   It ends on the first close more than RG_BUF x ATR (of the day it was recognised) outside: a step-up or a step-down.
+# A one-day fall of more than 30% on the adjusted bars (a demerger the adjuster could not see, or a crash) ends a range
+# without counting as a step-down, and everything restarts there.
+RG_N, RG_K, RG_CAP, RG_BUF, RG_BACK, RG_MIN = 15, 3, 5.0, 0.25, 20, 20
+
+
+def range_boxes(bars):
+    """Every range of daily_bars() rows, oldest first. Uses no later bar at any point.
+    {start, known: bar indexes; lo, hi, up, dn, atr; dir: 1 / -1 / 0 still open / None ended by a >30% fall; brk: index or None}
+    -> (ranges, ATR at the last bar)"""
+    out, cur, s, a, k = [], None, -1, None, 0          # s = the last bar that can not be part of the next range
+    for t, b in enumerate(bars):
+        pc = bars[t - 1]["c"] if t else None
+        if t and b["c"] < ST_GAP_RATIO * pc:
+            if cur:
+                cur["dir"], cur["brk"], cur = None, t, None
+            s, a, k = t - 1, None, 0
+        k += 1
+        tr = b["h"] - b["l"] if a is None else max(b["h"], pc) - min(b["l"], pc)
+        a = tr if a is None else a + (tr - a) / min(ATR_N, k)
+        if cur:
+            if b["c"] > cur["up"] or b["c"] < cur["dn"]:
+                cur["dir"], cur["brk"], cur, s = (1 if b["c"] > cur["up"] else -1), t, None, t
+            continue
+        i = t - RG_N + 1
+        if i <= s:
+            continue
+        H, L = [x["h"] for x in bars[i:t + 1]], [x["l"] for x in bars[i:t + 1]]
+        hi, lo = max(H), min(L)
+        if RG_N - 1 - H.index(hi) < RG_K or RG_N - 1 - L.index(lo) < RG_K or hi <= lo or hi - lo > RG_CAP * a:
+            continue
+        while i - 1 > s and lo <= bars[i - 1]["c"] <= hi:
+            i -= 1
+        cur = {"start": i, "known": t, "lo": lo, "hi": hi, "up": hi + RG_BUF * a, "dn": lo - RG_BUF * a, "atr": a, "dir": 0, "brk": None}
+        out.append(cur)
+    return out, a
+
+
+def _range_back(bars, q):
+    """Index of the first close back past the edge the price broke out of (any time since), or None."""
+    e = q["hi"] if q["dir"] > 0 else q["lo"]
+    return next((i for i in range(q["brk"] + 1, len(bars)) if (bars[i]["c"] < e if q["dir"] > 0 else bars[i]["c"] > e)), None)
+
+
+def range_state(bars):
+    """Where the last close stands. None under RG_MIN bars. state: "inside" | "up" | "down" (low/high are then the range
+    it left; n its sessions) | "none" (no range recognised yet, or none since the gap day)."""
+    if not bars or len(bars) < RG_MIN:
+        return None
+    B, atr = range_boxes(bars)
+    n, c, w = len(bars), bars[-1]["c"], bars[-10:]
+    out = {"date": bars[-1]["date"], "close": rnd(c), "atr_pct": rnd(atr / c * 100), "lo10": rnd(min(b["l"] for b in w)), "hi10": rnd(max(b["h"] for b in w)),
+           "state": "none"}
+    q = B[-1] if B else None
+    g = next((i for i in range(n - 1, 0, -1) if bars[i]["c"] < ST_GAP_RATIO * bars[i - 1]["c"]), None)
+    if g is not None and (q is None or q["known"] < g):
+        out["gap"] = bars[g]["date"]
+        return out
+    if q:
+        end = n if q["dir"] == 0 else q["brk"]
+        out.update({"low": rnd(q["lo"]), "high": rnd(q["hi"]), "n": end - q["start"], "since": bars[q["start"]]["date"]})
+        if q["dir"] == 0:
+            out.update({"state": "inside", "pos": rnd((c - q["lo"]) / (q["hi"] - q["lo"])), "up": rnd(q["up"]), "dn": rnd(q["dn"])})
+        else:
+            j, e = _range_back(bars, q), q["hi"] if q["dir"] > 0 else q["lo"]
+            out.update({"state": "up" if q["dir"] > 0 else "down", "brk": bars[q["brk"]]["date"], "ago": n - 1 - q["brk"],
+                        "pct": rnd((bars[q["brk"]]["c"] / e - 1) * 100, 1), "back": bars[j]["date"] if j is not None else None})
+    m = next((i for i in range(len(B) - 1, -1, -1) if B[i]["dir"] == 1 and (g is None or B[i]["brk"] > g)), None)
+    if m is not None:                                  # the last step-up, which may be older than the current range
+        u = B[m]
+        j, x = _range_back(bars, u), B[m + 1] if m + 1 < len(B) else None
+        out["step"] = {"date": bars[u["brk"]]["date"], "top": rnd(u["hi"]), "pct": rnd((bars[u["brk"]]["c"] / u["hi"] - 1) * 100, 1),
+                       "back": bars[j]["date"] if j is not None else None,
+                       "next": rnd(((x["lo"] + x["hi"]) / (u["lo"] + u["hi"]) - 1) * 100, 1) if x else None}   # middle to middle
+    return out
+
+
+# The tested record, computed 26 Dec 2026 (build-rm/record.py) on daily bars to 23 Dec 2026 (four stocks: 24 Dec) with this detector: the 143
+# STRONG stocks of that day, sessions of their season (entry month to sell month), seasons starting 2024 or later (421
+# stock-seasons; the settings never saw them). 1,652 ranges, 1,632 breaks, 998 step-ups with RG_BACK sessions after them.
+# NOT unseen: which stocks are STRONG and which months are their season were chosen on history that includes these years,
+# which favours breaks up (62% up in season, 35% up in the same stocks' other months). In the five study stocks: 30 up, 24 down.
+# chance_*: the same seasons with their own days in random order (100 shuffles, so the season's rise is kept): 62.8% up (middle 95%:
+# 61.3 to 64.6), 63.4% of step-ups back (60.7 to 66.0); 5-day blocks 62.0% and 62.7%. So 61.8% and 60.9% are what chance gives.
+# then_*: no hindsight: the 68 stocks the method graded STRONG on prices to Nov 2025 (cycles.py out_of_sample), next season, months fixed then.
+RANGE_RECORD = {"study": "research-07", "tested_to": "2026-12-23", "seasons_from": 2024, "stocks": 143, "seasons": 421,
+                "up": 1009, "down": 623, "off_up": 381, "off_down": 709,             # off_: the same stocks out of season
+                "step_ups": 998, "back": 608, "back_days": RG_BACK,                   # closed back below the old top within 20 sessions
+                "width_atr": 3.86, "late": 16, "left": 9,                             # medians: height in ATR; sessions old when recognised; sessions it then lasted
+                "chance_up": 63, "chance_back": 63, "then_stocks": 68, "then_fit": "2025-11", "then_up": 125, "then_down": 123,
+                "low_days": 7889, "low_under": 60.8, "proven": False}                 # % of days in a range's bottom third followed by a price below its low within 10 sessions
+
+
+def range_moderate(summary_doc, as_of, data_dir):
+    """{symbol: range_state} for the MODERATE cycle stocks, which are not in doc["stocks"] (levels and alerts are for
+    STRONG only): the owner holds some. A stock that fails is left out."""
+    out, keep = {}, dict(CA_DATES)                     # daily_bars notes ex-dates there: leave the STRONG stocks' as they were
+    for s in (summary_doc or {}).get("stocks") or []:
+        if not isinstance(s, dict) or s.get("grade") != "MODERATE" or not isinstance(s.get("symbol"), str):
+            continue
+        try:
+            st = range_state([b for b in daily_bars(s["symbol"], data_dir) if b["date"] <= as_of])
+        except Exception:
+            st = None
+        if st:
+            out[s["symbol"]] = st
+    CA_DATES.clear(); CA_DATES.update(keep)
+    return out
+
+
 def build(summary_doc, as_of, src, data_dir, prev_doc=None, research=None):
     import stock_snapshot as SS
     rows = strong_rows((summary_doc or {}).get("stocks"))
@@ -1254,6 +1375,12 @@ def build(summary_doc, as_of, src, data_dir, prev_doc=None, research=None):
     except Exception as e:
         doc["turn"] = {"as_of": as_of, "failed": True}
         print(f"::warning::turning-point watch not built ({type(e).__name__})")
+    doc["range_record"] = RANGE_RECORD
+    try:                                               # range map of the MODERATE stocks (the STRONG ones carry theirs above)
+        doc["range_moderate"] = range_moderate(summary_doc, as_of, data_dir)
+    except Exception as e:
+        doc["range_moderate"] = {}
+        print(f"::warning::range map of the MODERATE stocks not built ({type(e).__name__})")
     return doc, counts, len(missing)
 
 
@@ -1444,6 +1571,7 @@ def main():
                 and prev.get("nifty_as_of_ok")
                 and any(isinstance(x, dict) and "stoch" in x for x in (prev.get("stocks") or {}).values())   # built before the Stoch RSI block: rebuild
                 and isinstance(prev.get("turn"), dict)   # built before the turning-point watch: rebuild once (a failed block waits for the next session)
+                and isinstance(prev.get("range_record"), dict)   # built before the range map: rebuild once (always written, so a failed block can't loop)
                 and (prev.get("research_shas") or {}) == rsh):
             print(f"Already built for the {as_of} session with its 1-minute data - nothing to do.")
             return 0
