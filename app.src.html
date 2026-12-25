@@ -363,7 +363,7 @@ const RAW_BASE    = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_R
 // instead of requiring a manual file diff to find out. This exists because
 // PWA/service-worker caching has repeatedly made "is this actually deployed
 // yet" the hardest part of diagnosing issues in this app.
-const BUILD_VERSION = "2026-12-24.3";
+const BUILD_VERSION = "2026-12-26.1";
 
 // NSE trading calendar — keep in step with scripts/market_session.py.
 // Special sessions on a weekend (Diwali Muhurat) and weekday holidays.
@@ -3301,6 +3301,7 @@ function CycleDetail({ symbol, summaryRow, held, onClose, sizeNote, onBuy, longR
             </div>
 
             {d.grade === "STRONG" ? <CySignalsPanel symbol={symbol} sig={sig} livePrice={livePrice} pricesStale={pricesStale} /> : <CySection title="📡 Signals & levels"><div style={{ color: T.muted, fontSize: 12 }}>Levels, volume pace and WATCH alerts are built for STRONG cycle stocks only.</div></CySection>}
+            <CyRangePanel symbol={symbol} sig={sig} livePrice={livePrice} pricesStale={pricesStale} />
 
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(120px, 1fr))", gap: 8, marginBottom: 12 }}>
               <CyStat label="Worked" value={cyFrac(d.best.hit, d.best.n)} sub="years positive" color={T.accent} />
@@ -3606,6 +3607,153 @@ function CyStochSection({ stocks, TL, sig, held, onOpen }) {
       <div style={{ color: T.muted, fontSize: 10, marginTop: 8, lineHeight: 1.5 }}>{CS_STOCH_NOTE} Readings with a time come from the live price and can change until the close.</div>
     </div>
   );
+}
+// ── Range map (owner, 26 Dec 2026: "build the range map for all in-season stocks and add it to the Cycles tab").
+// research-07: a description of the range a stock trades in and the closes that would end it. No signal, no alert.
+// From the nightly file: stocks[sym].range (STRONG), range_moderate[sym], and range_record (the tested counts in the note).
+const rgN = v => typeof v === "number" && isFinite(v);
+const rgDay = d => (typeof d === "string" && d.length >= 10 ? csStDay(d) : "—");
+const rgPct = v => (rgN(v) ? `${Math.abs(v).toFixed(1)}%` : "—");
+const rgSess = n => (rgN(n) ? `${n} session${n === 1 ? "" : "s"}` : "—");
+const RG_RECENT = 5, RG_NEAR = 0.25;
+function csRange(sig, symbol, livePrice, pricesStale) {
+  const nt = sig && sig.nightly;
+  if (!nt || typeof nt !== "object") return null;
+  const st = nt.stocks && nt.stocks[symbol];
+  const r = (st && st.range) || (nt.range_moderate && nt.range_moderate[symbol]);
+  if (!r || typeof r !== "object" || typeof r.date !== "string") return null;
+  const levels = rgN(r.low) && rgN(r.high) && r.high > r.low;
+  const state = ["inside", "up", "down"].includes(r.state) && levels ? r.state : "none";
+  const { p } = csPrice({ symbol, levels_for: nt.levels_for, close: r.close }, livePrice, pricesStale);
+  return { ...r, state, pos: rgN(r.pos) ? r.pos : null, step: r.step && typeof r.step === "object" ? r.step : null,
+    old: !!((nt.levels_for && nt.levels_for < istToday()) || (nt.as_of && r.date < nt.as_of)),
+    moved: rgN(p) && rgN(r.close) && r.close > 0 && Math.abs(p / r.close - 1) > 0.25 };   // a split or bonus today: last night's prices no longer fit
+}
+const rgGroup = x => (x.moved || x.state === "none" ? "none"
+  : x.state === "inside" ? (x.pos == null ? "none" : x.pos >= 1 - RG_NEAR ? "top" : x.pos <= RG_NEAR ? "bottom" : "mid")
+  : rgN(x.ago) && x.ago < RG_RECENT ? x.state : "gone");
+function rgState(x) {
+  if (x.moved) return "The price has moved more than 25% since these levels were worked out. Check for a split or bonus. The levels are hidden until the next nightly run.";
+  if (x.state === "none") return typeof x.gap === "string" ? `No range yet. It restarted after a fall of more than 30% in one day on ${rgDay(x.gap)}.` : "No range recognised yet.";
+  if (x.state === "inside") return x.pos == null ? "Inside its range." : x.pos > 1 ? "Just above the top, not far enough for a step-up." : x.pos < 0 ? "Just below the bottom, not far enough for a step-down." : `Inside its range, ${Math.round(x.pos * 100)}% of the way up.`;
+  const up = x.state === "up", back = typeof x.back === "string";
+  return `Broke ${up ? "up" : "down"} on ${rgDay(x.brk)}, closing ${rgPct(x.pct)} ${up ? "above the old top" : "below the old bottom"}. ${back ? `It has since closed back ${up ? "below the old top" : "above the old bottom"} (${rgDay(x.back)}).` : up ? (rgN(x.ago) && x.ago < 20 ? "Too early to say if it holds." : "No close back below the old top since.") : "No close back above the old bottom since."}${rgN(x.ago) && x.ago >= RG_RECENT ? " No new range yet." : ""}`;
+}
+function RangeBar({ x }) {
+  if (x.state !== "inside" || x.pos == null || x.moved) return null;
+  const at = Math.max(0, Math.min(1, x.pos)) * 100;
+  return <span role="img" aria-label={`${Math.round(x.pos * 100)}% of the way from the range low to its high`} data-range-bar style={{ display: "block", position: "relative", height: 5, maxWidth: 260, background: T.border, borderRadius: 3, margin: "6px 0 5px" }}>
+    <span style={{ position: "absolute", top: -2, left: `calc(${at.toFixed(0)}% - ${(at * 0.09).toFixed(1)}px)`, width: 9, height: 9, borderRadius: 5, background: x.old ? T.muted : T.text }} /></span>;
+}
+const rgSpan = x => `${cyRs(x.low)} to ${cyRs(x.high)}`;
+const rgLevels = x => `step-up: a close above ${rgN(x.up) ? cyRs(x.up) : "—"} · step-down: a close below ${rgN(x.dn) ? cyRs(x.dn) : "—"}`;
+function rgNote(rec) {
+  const k = rec && typeof rec === "object" ? rec : {}, n = v => v.toLocaleString("en-IN"), ok = (...a) => a.every(f => rgN(k[f]));
+  return ["Not a forecast and not a buy or sell signal. It shows the range a stock has been trading in and the closing prices that would show it has left it.",
+    ok("late", "left") ? `A range is usually recognised late, about ${k.late} sessions after it began, and then typically lasted ${k.left} more.` : "A range is usually recognised late, about 15 sessions after it began.",
+    ok("up", "down", "stocks", "seasons_from") ? `Checked on ${k.stocks} STRONG stocks in their seasons from ${k.seasons_from} on: ${n(k.up)} ranges broke up and ${n(k.down)} down (${Math.round(100 * k.up / (k.up + k.down))}% up). That is not an edge: these stocks and months were picked because they rose.${ok("chance_up") ? ` The same days put in random order give ${k.chance_up}% up.` : ""}` : "",
+    ok("then_stocks", "then_up", "then_down") && k.then_fit === "2025-11" ? `A fairer check, one season only: the ${k.then_stocks} stocks already graded STRONG in November 2025 then broke up ${n(k.then_up)} times and down ${n(k.then_down)}. That is a coin toss.` : "The range does not tell you which way the price will break.",
+    ok("back", "step_ups", "back_days") ? `Most step-ups fell back: ${n(k.back)} of ${n(k.step_ups)} closed below the old top again within ${k.back_days} sessions${ok("chance_back") ? `, about what chance gives (${k.chance_back}%)` : ""}.` : "Most step-ups fell back.",
+    `The bottom of a range is not a floor${ok("low_under") ? `: after ${Math.round(k.low_under)}% of the days spent in the bottom third, the price went below the range within 10 sessions` : ""}.`,
+    ok("width_atr") ? `The usual height is about ${k.width_atr.toFixed(1)} times the stock's average daily move.` : ""].filter(Boolean).join(" ");
+}
+const rgHold = <span style={{ whiteSpace: "nowrap", fontSize: 9, fontWeight: 800, color: "#000", background: T.warn, borderRadius: 5, padding: "1px 5px", marginLeft: 6 }}>YOU HOLD</span>;
+// In-season STRONG stocks, plus every cycle stock the owner holds whatever its grade, season or the filters above.
+const RG_GROUPS = [["up", `Broke up in the last ${RG_RECENT} sessions`, 3], ["top", "Near the top of the range", 3], ["bottom", "Near the bottom of the range", 3],
+  ["down", `Broke down in the last ${RG_RECENT} sessions`, 3], ["mid", "In the middle of the range", 0], ["gone", "Left a range earlier, no new one yet", 0], ["none", "No range to show", 0]];
+function CyRangeSection({ stocks, TL, sig, held, onOpen, livePrices, pricesStale }) {
+  const [all, setAll] = useState({});
+  if (!sig || sig.loading || sig.nokey) return null;
+  const box = kids => <div data-range-section style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, padding: 12, marginBottom: 8, overflowWrap: "anywhere" }}>
+    <div style={{ color: T.muted, fontSize: 11, fontWeight: 800, letterSpacing: 0.6 }}>📏 RANGE MAP · IN SEASON AND YOUR HOLDINGS</div>{kids}</div>;
+  const plain = msg => box(<div style={{ color: T.muted, fontSize: 12, marginTop: 6 }}>{msg}</div>);
+  if (sig.err) return plain("The ranges could not be loaded.");
+  if (!sig.nightly) return null;
+  const season = s => !!TL[s.symbol] && TL[s.symbol].phase === "IN_SEASON";
+  const pick = stocks.filter(s => s && (held.has(s.symbol) || (s.grade === "STRONG" && season(s))));
+  const rows = pick.map(s => ({ s, h: held.has(s.symbol), x: csRange(sig, s.symbol, livePrices && livePrices[s.symbol], pricesStale) }));
+  const have = rows.filter(r => r.x), lost = rows.filter(r => !r.x);
+  if (!have.length) return pick.length ? plain("No ranges yet. They come with the next nightly build.") : null;
+  const old = have.filter(r => r.x.old).length;
+  const num = (v, d) => (rgN(v) ? v : d);
+  const order = { up: r => num(r.x.ago, 99), down: r => num(r.x.ago, 99), top: r => -r.x.pos, bottom: r => r.x.pos, gone: r => num(r.x.ago, 9999) };
+  const lostHeld = lost.filter(r => r.h).map(r => r.s.symbol), lostRest = lost.length - lostHeld.length;
+  return box(<>
+    {old > 0 && <div style={{ color: T.warn, fontSize: 11, marginTop: 6 }}>⚠ {old} of {have.length} ranges are out of date.</div>}
+    {RG_GROUPS.map(([id, title, few]) => {
+      const g = have.filter(r => rgGroup(r.x) === id).sort((a, b) => b.h - a.h || (order[id] ? order[id](a) - order[id](b) : 0) || a.s.symbol.localeCompare(b.s.symbol));
+      if (!g.length && few === 0) return null;
+      const mine = g.filter(r => r.h).length, show = all[id] ? g : g.slice(0, Math.max(few, mine)), more = g.length - show.length;
+      return (
+        <div key={id} data-range-group={id} style={{ marginTop: 10 }}>
+          <div style={{ color: T.text, fontSize: 12, fontWeight: 700 }}>{title} <span style={{ color: T.muted, fontWeight: 400 }}>({g.length})</span></div>
+          {show.map(({ s, h, x }) => (
+            <div key={s.symbol} data-range-row={s.symbol} onClick={() => onOpen(s.symbol)} style={{ padding: "7px 0", borderTop: `1px solid ${T.border}`, marginTop: 5, cursor: "pointer", fontSize: 11, color: T.muted, lineHeight: 1.5 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "baseline" }}>
+                <span style={{ minWidth: 0 }}><b style={{ color: T.text, fontSize: 14 }}>{s.symbol}</b>{h ? rgHold : null}{s.grade !== "STRONG" ? <span style={{ marginLeft: 6 }}>{String(s.grade || "").toLowerCase()}</span> : null}{season(s) ? null : <span style={{ marginLeft: 6 }}>{({ BUY_WINDOW: "in its buy month", BUY_SOON: "buy month is next", SELL_WINDOW: "in its sell month" })[(TL[s.symbol] || {}).phase] || "out of season"}</span>}</span>
+                <span style={{ whiteSpace: "nowrap" }}>{rgN(x.close) ? cyRs(x.close) : ""} <span style={{ color: x.old ? T.warn : T.muted }}>{rgDay(x.date)} close</span></span>
+              </div>
+              {x.state !== "none" && !x.moved && <div>{x.state === "inside" ? "Range" : "Old range"} <b style={{ color: T.text }}>{rgSpan(x)}</b> · {rgSess(x.n)}</div>}
+              <RangeBar x={x} />
+              {x.state === "inside" && !x.moved && x.pos >= 0 && x.pos <= 1 ? null : <div>{rgState(x)}</div>}
+              {x.state === "inside" && !x.moved && <div>{rgLevels(x)[0].toUpperCase() + rgLevels(x).slice(1)}</div>}
+            </div>
+          ))}
+          {(more > 0 || (all[id] && g.length > Math.max(few, mine))) && <button type="button" onClick={() => setAll(v => ({ ...v, [id]: !v[id] }))} style={{ background: "none", border: "none", color: T.accent, fontSize: 11, padding: "6px 0", minHeight: 30, cursor: "pointer" }}>{all[id] ? "Show fewer" : show.length ? `Show ${more} more` : `Show all ${more}`}</button>}
+        </div>
+      );
+    })}
+    {lostHeld.length > 0 && <div style={{ color: T.muted, fontSize: 11, marginTop: 8 }}>You also hold {lostHeld.slice(0, 8).join(", ")}{lostHeld.length > 8 ? ` and ${lostHeld.length - 8} more` : ""}: no range in the latest file. Ranges are built for STRONG and MODERATE stocks.</div>}
+    {lostRest > 0 && <div style={{ color: T.warn, fontSize: 11, marginTop: 8 }}>⚠ {lostRest} in-season stock{lostRest === 1 ? " has" : "s have"} no range in the latest file.</div>}
+    <div data-range-note style={{ color: T.muted, fontSize: 10, marginTop: 10, lineHeight: 1.5 }}>{rgNote(sig.nightly.range_record)}</div>
+  </>);
+}
+// One line on a stock's card.
+function CyRangeLine({ symbol, sig, livePrice, pricesStale }) {
+  const x = csRange(sig, symbol, livePrice, pricesStale);
+  if (!x) return null;
+  return <div data-range-line={symbol} style={{ color: T.muted, fontSize: 11, marginTop: 3, lineHeight: 1.5, overflowWrap: "anywhere" }}>
+    📏 {x.old ? `⚠ out of date (${rgDay(x.date)}) · ` : ""}{x.state === "none" || x.moved ? rgState(x) : x.state === "inside" ? <>Range <b style={{ color: T.text }}>{rgSpan(x)}</b> · {rgSess(x.n)} · {rgLevels(x)}{x.pos != null && (x.pos > 1 || x.pos < 0) ? ` · ${rgState(x)}` : ""}<RangeBar x={x} /></> : <>{rgState(x)} Old range {rgSpan(x)}.</>}
+  </div>;
+}
+// The full block in a stock's detail view.
+function CyRangePanel({ symbol, sig, livePrice, pricesStale }) {
+  const x = csRange(sig, symbol, livePrice, pricesStale);
+  if (!x) return null;
+  const row = (label, value) => <div style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "4px 0", borderTop: `1px solid ${T.border}`, fontSize: 12 }}>
+    <span style={{ color: T.muted }}>{label}</span><span style={{ color: T.text, textAlign: "right", minWidth: 0, overflowWrap: "anywhere" }}>{value}</span></div>;
+  const ins = x.state === "inside", u = x.step;
+  return (
+    <CySection title="📏 Range map" note={`At the ${rgDay(x.date)} close${rgN(x.close) ? ` of ${cyRs(x.close)}` : ""}${x.old ? " · ⚠ OUT OF DATE" : ""}. A description, not a signal.`}>
+      <div data-range-panel={symbol}>
+        <div style={{ color: T.text, fontSize: 12, marginBottom: 6, lineHeight: 1.5 }}>{rgState(x)}</div>
+        <RangeBar x={x} />
+        {!x.moved && <>
+          {x.state !== "none" && row(ins ? "Range" : "Old range", `${rgSpan(x)} (${rgPct((x.high / x.low - 1) * 100)} from low to high)`)}
+          {x.state !== "none" && row(ins ? "Sessions in it" : "Sessions it lasted", `${rgSess(x.n)}, from ${rgDay(x.since)}`)}
+          {ins && row("Step-up", `a close above ${rgN(x.up) ? cyRs(x.up) : "—"}`)}
+          {ins && row("Step-down", `a close below ${rgN(x.dn) ? cyRs(x.dn) : "—"}`)}
+          {row("Last 10 sessions", rgN(x.lo10) && rgN(x.hi10) ? `${cyRs(x.lo10)} to ${cyRs(x.hi10)}` : "—")}
+          {row("Average daily move", rgN(x.atr_pct) ? `${x.atr_pct.toFixed(1)}% of the price` : "—")}
+          {u && typeof u.date === "string" && row("Last step-up", `${cyDate(u.date)}: closed ${rgPct(u.pct)} above ${rgN(u.top) ? cyRs(u.top) : "the old top"}. ${typeof u.back === "string" ? `Closed back below it on ${cyDate(u.back)}.` : "No close back below it since."}${rgN(u.next) ? ` The middle of the next range was ${rgPct(u.next)} ${u.next < 0 ? "lower" : "higher"}.` : ""}`)}
+        </>}
+        <div style={{ color: T.muted, fontSize: 10, marginTop: 8, lineHeight: 1.5 }}>{rgNote(sig.nightly.range_record)}</div>
+      </div>
+    </CySection>
+  );
+}
+// Cycles opens on STRONG only (owner, 26 Dec 2026) and remembers the last grade chosen on this phone. A stock the owner
+// holds must not vanish without a word: this names those the grade filter leaves out of the list on screen.
+// Shares held in the other family accounts, as last seen in the Ledger tab on this phone: {account: [symbols]}.
+function lsFamilySyms() { try { const o = JSON.parse(lsGet("ledger_symbols_family", "{}")); return o && typeof o === "object" && !Array.isArray(o) ? o : {}; } catch { return {}; } }
+const cyGradesSaved = () => { const g = lsGet("cy_grades", "strong"); return ["strong", "good", "all"].includes(g) ? g : "strong"; };
+function CyHeldHidden({ hidden, onShow }) {
+  if (!hidden.length) return null;
+  const mod = hidden.every(s => s.grade === "MODERATE"), one = hidden.length === 1;
+  const names = hidden.slice(0, 6).map(s => s.symbol).join(", ") + (hidden.length > 6 ? ` and ${hidden.length - 6} more` : "");
+  return <div data-held-hidden style={{ color: T.warn, fontSize: 11, marginBottom: 8, lineHeight: 1.6, overflowWrap: "anywhere" }}>
+    {hidden.length} stock{one ? "" : "s"} you hold ({names}) {one ? "is" : "are"} graded {mod ? "Moderate" : "below this filter"}: tap <button type="button" onClick={() => onShow(mod ? "good" : "all")} style={{ background: "none", border: `1px solid ${T.warn}`, borderRadius: 6, color: T.warn, fontSize: 11, fontWeight: 700, padding: "2px 7px", cursor: "pointer" }}>{mod ? "Strong + Moderate" : "All grades"}</button> to see {one ? "it" : "them"}.
+  </div>;
 }
 // ── Alert track record (owner, 23 Dec 2026): what each kind of phone alert about a cycle stock was followed by.
 // market/alert_record.json, written nightly by scripts/cycle_signals.py from notify.py's own list of alerts sent.
@@ -6497,6 +6645,7 @@ function LedgerPanel({ livePrices }) {
       setLedgerCache(d);
       setData(d);
       if (acct === "huf") lsSet("ledger_symbols", JSON.stringify((d.holdings || []).map(h => h.symbol)));
+      else lsSet("ledger_symbols_family", JSON.stringify({ ...lsFamilySyms(), [acct]: (d.holdings || []).map(h => h.symbol) }));   // for the range map
     }).catch(e => { if (_acct === acct) setErr(e.message); }).finally(() => setLoading(false));
   }, [pat, repo, acct]);
   useEffect(() => { load(); }, [load]);
@@ -6854,7 +7003,8 @@ function CyclesPage({ holdings, positions, onRecordBuy, livePrices, pricesStale 
   const [data, setData] = useState(null);
   const [err, setErr] = useState(null);
   const [view, setView] = useState("buy");  // calendar is one tap away
-  const [grades, setGrades] = useState("good");
+  const [grades, setGradesState] = useState(cyGradesSaved);
+  const setGrades = g => { setGradesState(g); lsSet("cy_grades", g); };
   const [onlyHeld, setOnlyHeld] = useState(false);
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(null);
@@ -6916,6 +7066,8 @@ function CyclesPage({ holdings, positions, onRecordBuy, livePrices, pricesStale 
   const base = inSize.filter(s => gradeOk(s.grade) && (!onlyHeld || held.has(s.symbol)) && (!q || s.symbol.includes(q.toUpperCase())));
   const count = v => v.calendar ? null : base.filter(s => !v.phases || v.phases.includes(phaseOf(s))).length;
   const cur = VIEWS.find(v => v.id === view);
+  const heldAny = new Set([...held, ...Object.values(lsFamilySyms()).filter(Array.isArray).flat()]);   // range map and the note below: every account
+  const heldHidden = inSize.filter(s => heldAny.has(s.symbol) && !gradeOk(s.grade) && (!q || s.symbol.includes(q.toUpperCase())) && (!cur.phases || cur.phases.includes(phaseOf(s))));
   let list = cur.calendar ? [] : base.filter(s => !cur.phases || cur.phases.includes(phaseOf(s)));
   // Sequence by what happens first: buys by entry month, in-season by exit
   // month, off-season by next entry; strongest pattern first within a month.
@@ -6996,8 +7148,10 @@ function CyclesPage({ holdings, positions, onRecordBuy, livePrices, pricesStale 
           style={{ flex: 1, minWidth: 110, background: T.card, border: `1px solid ${T.border}`, borderRadius: 6, color: T.text, padding: "5px 8px", fontSize: 12 }} />
       </div>
 
+      <CyHeldHidden hidden={heldHidden} onShow={setGrades} />
       {!cur.calendar && <CyTurnSection sig={sig} held={held} />}
       {!cur.calendar && <CyStochSection stocks={data.stocks} TL={TL} sig={sig} held={held} onOpen={setOpen} />}
+      {!cur.calendar && <CyRangeSection stocks={data.stocks} TL={TL} sig={sig} held={heldAny} onOpen={setOpen} livePrices={livePrices} pricesStale={pricesStale} />}
       {!cur.calendar && <CyAlertRecord sig={sig} />}
       {!cur.calendar && list.length === 0 && <div style={{ color: T.muted, textAlign: "center", padding: 30, fontSize: 13 }}>No stocks match. Try another tab or include more grades.</div>}
 
@@ -7073,6 +7227,7 @@ function CyclesPage({ holdings, positions, onRecordBuy, livePrices, pricesStale 
                 {low && <> · <span style={{ color: low.color }}>{low.text}</span></>}
               </div>
               {s.grade === "STRONG" && <CySignalsLine symbol={s.symbol} sig={sig} livePrice={lp(s.symbol)} pricesStale={pricesStale} />}
+              <CyRangeLine symbol={s.symbol} sig={sig} livePrice={lp(s.symbol)} pricesStale={pricesStale} />
               {smallNote(s) && <div style={{ color: T.warn, fontSize: 11, marginTop: 3 }}>⚠ {smallNote(s)}</div>}
               {onRecordBuy && (
                 <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 8 }}>
@@ -7163,8 +7318,8 @@ class TabBoundary extends React.Component {
 }
 // One bad field costs its card, not the tab. A card that failed is tried again whenever the tab redraws.
 const safeCard = C => p => <TabBoundary part="card" rk={p} onRetry={() => window.__nseReload && window.__nseReload()}><C {...p} /></TabBoundary>;
-[SqueezeCard, BlastCard, WatchlistCard, LongTermRow, StoppedWeekLine, ActionsCard, AccountsTable, SwingLevels, GttList, TodayOrders, ProfitStrip, NeedsActionCard, TodayCard, FnoCard, ExposureCard, BookedCard, StockProfitCard, ReturnsCard, MonthlyCard, TaxCard]
-  = [SqueezeCard, BlastCard, WatchlistCard, LongTermRow, StoppedWeekLine, ActionsCard, AccountsTable, SwingLevels, GttList, TodayOrders, ProfitStrip, NeedsActionCard, TodayCard, FnoCard, ExposureCard, BookedCard, StockProfitCard, ReturnsCard, MonthlyCard, TaxCard].map(safeCard);
+[SqueezeCard, BlastCard, WatchlistCard, LongTermRow, StoppedWeekLine, ActionsCard, AccountsTable, SwingLevels, GttList, TodayOrders, ProfitStrip, NeedsActionCard, TodayCard, FnoCard, ExposureCard, BookedCard, StockProfitCard, ReturnsCard, MonthlyCard, TaxCard, CyRangeSection, CyRangeLine, CyRangePanel]
+  = [SqueezeCard, BlastCard, WatchlistCard, LongTermRow, StoppedWeekLine, ActionsCard, AccountsTable, SwingLevels, GttList, TodayOrders, ProfitStrip, NeedsActionCard, TodayCard, FnoCard, ExposureCard, BookedCard, StockProfitCard, ReturnsCard, MonthlyCard, TaxCard, CyRangeSection, CyRangeLine, CyRangePanel].map(safeCard);
 
 function App() {
   const [tab, setTab] = useState("scanner");
