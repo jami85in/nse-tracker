@@ -1,0 +1,54 @@
+name: Same-day range-trading study (research-08, 1-minute data)
+
+# Does a resting buy low in the day or the recent range, sold 1-3% higher the same day or within 10 sessions, make money
+# after costs (scripts/sameday_study.py)? Cycle stocks in and out of season, and other liquid stocks; rules picked on
+# signals to 2022 and judged on 2023 onward. Reads the private minute archive and the private release "daily-history";
+# writes statistics to the PRIVATE repo (analysis/research-08/) and a data cache to its "study-cache" release.
+# Logs print counts and timings only. Run by hand. The first run reads every source file (about 1-1.5 hours of the
+# total); if it runs out of reading time it saves the cache and ends without results: run it again.
+
+on:
+  workflow_dispatch:
+    inputs:
+      symbols:
+        description: "Only these stocks (space separated); results go to analysis/research-08-subset. Empty = all STRONG and MODERATE cycle stocks + the comparison stocks"
+        required: false
+        default: ""
+      controls:
+        description: "How many comparison stocks (graded WEAK or NONE)"
+        required: false
+        default: "120"
+      refresh:
+        description: "Rebuild the data cache from the source files. Leave false to continue a run that ran out of reading time"
+        required: false
+        default: "false"
+        type: choice
+        options: ["false", "true"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sameday-study
+  cancel-in-progress: false
+
+jobs:
+  study:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - run: pip install --quiet pyarrow==27.0.0 pandas==3.1.2 numpy==2.4.6
+      - name: Run the study
+        env:
+          SECRETS_REPO_PAT: ${{ secrets.SECRETS_REPO_PAT }}
+          SECRETS_REPO: ${{ secrets.SECRETS_REPO }}
+          # the stocks named are read from the event file by the script: env values are printed in this public log
+          SD_CONTROLS: ${{ github.event.inputs.controls || '120' }}
+          SD_REFRESH: ${{ github.event.inputs.refresh == 'true' && '1' || '0' }}
+        run: python -u scripts/sameday_study.py
