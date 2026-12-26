@@ -1,0 +1,189 @@
+name: Trade Ledger (runs here, works only on the private repo)
+
+# The private repo's "Trade Ledger" job, run on this PUBLIC repo's free minutes. Nothing private is ever
+# committed here: the job checks the PRIVATE repo out onto the runner's temporary disk, runs that repo's own
+# scripts there and saves the result straight back to it.
+# This log is public, so every command that touches private data writes to a file instead of this log; the
+# file is saved in the private repo (logs/ledger_run/<day>.log). This log shows step names, ok / FAILED and
+# counts only. No Actions cache and no artifact is used for anything read from the private repo (a public
+# repo's caches can be read from a fork's pull request).
+# Phase 1 (26 Dec 2026): started by hand only. The private workflow keeps its schedule until this one is proven.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "manual = capture + rebuild every account; capture = after-close capture; sync = in-session trade sync (no capture)"
+        required: false
+        default: "manual"
+        type: choice
+        options: ["manual", "capture", "sync"]
+
+permissions: {}
+
+concurrency:
+  group: trade-ledger-public
+  cancel-in-progress: false
+
+env:
+  MODE: ${{ github.event.inputs.mode || 'manual' }}
+
+jobs:
+  ledger:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: ${{ secrets.SECRETS_REPO }}
+          token: ${{ secrets.SECRETS_REPO_PAT }}
+          ref: main
+          fetch-depth: 300   # the rebuild-skip check compares with the last ledger build
+          persist-credentials: false   # the key is given to git only in the two saving steps below
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Install
+        run: pip install --quiet --disable-pip-version-check --upgrade kiteconnect yfinance openpyxl pdfplumber
+
+      # q "<label>" <command...>: runs the command with ALL its output in the private log file; this public
+      # log gets one line. Returns the command's exit code.
+      - name: Quiet runner
+        run: |
+          echo "LOG=$RUNNER_TEMP/ledger_run.log" >> "$GITHUB_ENV"
+          cat > "$RUNNER_TEMP/q.sh" <<'QEOF'
+          q() {
+            local label="$1"; shift
+            printf '\n== %s  %s\n' "$label" "$(date -u +%H:%M:%SZ)" >> "$LOG"
+            local rc=0
+            "$@" >> "$LOG" 2>&1 || rc=$?
+            if [ "$rc" = "0" ]; then echo "$label: ok"; return 0; fi
+            echo "$label: FAILED (exit $rc) - details are in the private log"
+            return $rc
+          }
+          QEOF
+          : > "$RUNNER_TEMP/ledger_run.log"
+
+      - name: Capture today's trades from Kite
+        if: env.MODE != 'sync'
+        env:
+          KITE_API_KEY: ${{ secrets.KITE_API_KEY }}
+        run: |
+          source "$RUNNER_TEMP/q.sh"
+          q "HUF capture" python scripts/kite_capture.py
+
+      - name: Capture family accounts from Kite (days they log in)
+        if: env.MODE != 'sync'
+        env:
+          KITE_API_KEY_WIFE: ${{ secrets.KITE_API_KEY_WIFE }}
+          KITE_API_KEY_MOTHER: ${{ secrets.KITE_API_KEY_MOTHER }}
+        run: |
+          source "$RUNNER_TEMP/q.sh"
+          q "Family capture" python scripts/kite_capture_family.py
+
+      - name: ICICI Direct statements to tradebook CSV
+        run: |
+          source "$RUNNER_TEMP/q.sh"
+          q "ICICI statements" python scripts/icici_statements.py
+
+      - name: Refresh dividends and bonuses
+        env:
+          CA_FORCE: ${{ (github.event.inputs.mode || 'manual') == 'manual' && '1' || '0' }}
+        run: |
+          source "$RUNNER_TEMP/q.sh"
+          q "Dividends and bonuses" python scripts/corp_actions.py
+
+      - name: Rebuild ledgers (every account) and the family view
+        env:
+          BACKTEST_PROXY_KEY: ${{ secrets.BACKTEST_PROXY_KEY }}
+          LEDGER_FULL_REBUILD: ${{ (github.event.inputs.mode || 'manual') == 'manual' && '1' || '0' }}
+          LEDGER_SYNC: ${{ (github.event.inputs.mode || 'manual') == 'sync' && '1' || '0' }}
+        run: |
+          source "$RUNNER_TEMP/q.sh"
+          q "Rebuild" python scripts/build_accounts.py
+
+      - name: Save to the private repo
+        env:
+          BACKTEST_PROXY_KEY: ${{ secrets.BACKTEST_PROXY_KEY }}   # the merge path re-runs build_accounts.py
+          GH_PAT: ${{ secrets.SECRETS_REPO_PAT }}
+        run: |
+          source "$RUNNER_TEMP/q.sh"
+          git config user.name "ledger-bot"
+          git config user.email "actions@github.com"
+          git config credential.helper '!f() { echo username=x-access-token; echo "password=$GH_PAT"; }; f'
+          # [skip ci]: a push made with this key would otherwise start the private repo's own ledger workflow
+          MSG="ledger: $(date -u +'%Y-%m-%d %H:%M UTC') [skip ci]"
+          BR=main
+          WARN=$(grep -c '::warning::' "$LOG" || true)
+          echo "Warnings in the private log: ${WARN:-0}"
+          git add ledger >> "$LOG" 2>&1
+          if git diff --staged --quiet; then
+            echo "No ledger changes."
+            if [ "${WARN:-0}" = "0" ]; then exit 0; fi
+            MSG="ledger run log [skip ci]"
+          fi
+          DAY=$(TZ=Asia/Kolkata date +%F)
+          mkdir -p logs/ledger_run
+          { printf '\n#### run %s (%s) mode=%s  %s\n' "$GITHUB_RUN_ID" "public" "$MODE" "$(date -u +'%F %H:%M UTC')"; cat "$LOG"; } >> "logs/ledger_run/$DAY.log"
+          CUT=$(TZ=Asia/Kolkata date -d '14 days ago' +%F)
+          for f in logs/ledger_run/*.log; do
+            if [[ "$(basename "$f" .log)" < "$CUT" ]]; then rm -- "$f"; fi
+          done
+          git add -A logs/ledger_run >> "$LOG" 2>&1
+          git commit -q -m "$MSG" >> "$LOG" 2>&1
+          SEEN=$(git rev-parse HEAD~1)
+          for try in 1 2 3 4; do
+            if git push -q origin "HEAD:$BR" >> "$LOG" 2>&1; then echo "Ledger saved."; exit 0; fi
+            echo "Another change was saved first - merging (attempt $try)."
+            git fetch -q origin "$BR" >> "$LOG" 2>&1
+            CHG=$(git diff --name-only "$SEEN" "origin/$BR" 2>/dev/null || true)
+            NEED=$(printf '%s\n' "$CHG" | grep -Ev '^(notify/|tokens/|kite_token\.json$|market/|logs/|analysis/|agents/|ledger/(accounts/[^/]+/)?(gtt|orders)\.json$|ledger/capture_request\.json$)' | grep -v '^$' | head -1 || true)
+            [ -z "$CHG" ] && NEED=unknown
+            SEEN=$(git rev-parse "origin/$BR")
+            if ! git rebase -q --autostash -X theirs "origin/$BR" >> "$LOG" 2>&1; then
+              git rebase --abort >> "$LOG" 2>&1 || true
+              echo "::error::Could not merge this run - run it again today."
+              exit 1
+            fi
+            if [ -n "$NEED" ]; then
+              LEDGER_FULL_REBUILD=1 q "Rebuild on merged data" env -u GH_PAT python scripts/build_accounts.py --no-alerts --quiet
+            else
+              echo "Only live-price files changed - no rebuild needed."
+            fi
+            git add ledger >> "$LOG" 2>&1
+            if ! git diff --staged --quiet; then
+              A=--amend; [ "$(git rev-parse HEAD)" != "$SEEN" ] || A=
+              git commit -q $A -m "$MSG" >> "$LOG" 2>&1
+            fi
+            sleep 5
+          done
+          echo "::error::Could not save the ledger after 4 attempts."
+          exit 1
+
+      # A failed or cancelled run: nothing half-built is saved, only the log, so the reason can be read privately.
+      - name: Save the log after a failure
+        if: failure() || cancelled()
+        env:
+          GH_PAT: ${{ secrets.SECRETS_REPO_PAT }}
+        run: |
+          [ -s "${LOG:-/nonexistent}" ] || exit 0
+          git config user.name "ledger-bot"; git config user.email "actions@github.com"
+          git config credential.helper '!f() { echo username=x-access-token; echo "password=$GH_PAT"; }; f'
+          cp "$LOG" "$RUNNER_TEMP/keep.log"
+          git rebase --abort > /dev/null 2>&1 || true
+          DAY=$(TZ=Asia/Kolkata date +%F)
+          save_log() {
+            git fetch -q origin main && git reset -q --hard origin/main && git clean -qfd && mkdir -p logs/ledger_run || return 1
+            { printf '\n#### FAILED run %s (public) mode=%s  %s\n' "$GITHUB_RUN_ID" "$MODE" "$(date -u +'%F %H:%M UTC')"; cat "$RUNNER_TEMP/keep.log"; } >> "logs/ledger_run/$DAY.log" || return 1
+            git add logs/ledger_run && git commit -q -m "ledger run log (failed run) [skip ci]" && git push -q origin HEAD:main
+          }
+          for try in 1 2 3 4; do
+            if save_log > /dev/null 2>&1; then echo "Log saved privately."; exit 0; fi
+            sleep 5
+          done
+          echo "Log not saved."
