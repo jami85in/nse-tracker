@@ -1,0 +1,54 @@
+name: Core holding + trading lots study (research-09, 1-minute data)
+
+# Hold a core lot for the season; around it buy a lot on every d% fall and sell each lot g% higher
+# (scripts/coretrade_study.py). The daily-bar test had to assume the order of each day's high and low; this one follows
+# the real order of 1-minute prices. Reads the private minute archive and the private release "daily-history" through
+# research-08's own functions and reuses its data cache in the "study-cache" release; writes statistics to the PRIVATE
+# repo (analysis/research-09/). Logs print counts and timings only. Run by hand. If it runs out of reading time it saves
+# the cache and ends with NO RESULTS: run it again with refresh = false.
+
+on:
+  workflow_dispatch:
+    inputs:
+      symbols:
+        description: "Only these stocks (space separated); results go to analysis/research-09-subset. Empty = research-08's stock list (STRONG and MODERATE cycle stocks + the comparison stocks)"
+        required: false
+        default: ""
+      controls:
+        description: "How many comparison stocks. Keep 120: another number means a new data cache, read from every source file"
+        required: false
+        default: "120"
+      refresh:
+        description: "Rebuild the data cache from the source files. Leave false to reuse research-08's cache or to continue a run that ran out of reading time"
+        required: false
+        default: "false"
+        type: choice
+        options: ["false", "true"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sameday-study        # shared with research-08: both rewrite the same cache files
+  cancel-in-progress: false
+
+jobs:
+  study:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - run: pip install --quiet pyarrow==27.0.0 pandas==3.1.2 numpy==2.4.6
+      - name: Run the study
+        env:
+          SECRETS_REPO_PAT: ${{ secrets.SECRETS_REPO_PAT }}
+          SECRETS_REPO: ${{ secrets.SECRETS_REPO }}
+          # the stocks named are read from the event file by the script: env values are printed in this public log
+          CT_CONTROLS: ${{ github.event.inputs.controls || '120' }}
+          CT_REFRESH: ${{ github.event.inputs.refresh == 'true' && '1' || '0' }}
+        run: python -u scripts/coretrade_study.py
