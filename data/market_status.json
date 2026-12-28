@@ -1,6 +1,6 @@
 {
-  "date": "2026-12-25",
-  "market_open": false,
-  "reason": "NSE holiday (fallback calendar (live API unavailable)): Christmas",
-  "checked_at": "2026-12-26 08:30 IST"
+  "date": "2026-12-28",
+  "market_open": true,
+  "reason": "Regular trading day (fallback calendar (live API unavailable))",
+  "checked_at": "2026-12-28 17:08 IST"
 }
