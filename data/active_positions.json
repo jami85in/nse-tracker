@@ -720,7 +720,7 @@
     "promoted_from_watchlist": true,
     "promoted_date": "2026-12-10",
     "confidence": "MEDIUM",
-    "reason": "Mild BB squeeze 4.0% from 4.4%; stoch_k 38 rising above 26"
+    "reason": "Mild BB squeeze 4.4% to 4.0%, stoch_k 38 crossing above stoch_d 26."
   },
   "NAGREEKEXP": {
     "symbol": "NAGREEKEXP",
@@ -1582,7 +1582,7 @@
     "first_seen": "2026-12-11",
     "blast_triggered_date": "2026-12-15",
     "confidence": "HIGH",
-    "reason": "Up 28.42% over 18 days since squeeze entry; stoch_k at 99 peak"
+    "reason": "Up 28.42% over 18 days since squeeze entry, stoch_k near perfect 100."
   },
   "VTL": {
     "symbol": "VTL",
@@ -2208,7 +2208,7 @@
     "first_seen": "2026-12-15",
     "blast_triggered_date": "2026-12-15",
     "confidence": "HIGH",
-    "reason": "Up 34.71% over 24 days since squeeze entry; momentum sustained strongly"
+    "reason": "Up 34.71% over 24 days since squeeze entry, momentum remains extremely strong."
   },
   "SJVN": {
     "symbol": "SJVN",
@@ -2290,7 +2290,7 @@
     "first_seen": "2026-12-15",
     "blast_triggered_date": "2026-12-15",
     "confidence": "HIGH",
-    "reason": "Up 28.54% over 26 days since squeeze entry; stoch holding near 97"
+    "reason": "Up 28.54% over 26 days since squeeze entry, stoch_k 97 holding strong."
   },
   "YESBANK": {
     "symbol": "YESBANK",
@@ -2414,7 +2414,7 @@
     "first_seen": "2026-12-15",
     "blast_triggered_date": "2026-12-15",
     "confidence": "HIGH",
-    "reason": "Up 34.14% over 25 days since squeeze entry; stoch at 97 extreme"
+    "reason": "Up 34.14% over 25 days since squeeze entry, stoch_k 97 confirming trend."
   },
   "KRSNAA": {
     "symbol": "KRSNAA",
@@ -2579,7 +2579,7 @@
     "first_seen": "2026-12-16",
     "blast_triggered_date": "2026-12-16",
     "confidence": "MEDIUM",
-    "reason": "Up 24.63% over 41 days since squeeze entry; stoch_d 93 leading slightly"
+    "reason": "Up 24.63% over 41 days since squeeze entry, stoch slightly rolling over."
   },
   "GLAND": {
     "symbol": "GLAND",
@@ -2951,7 +2951,7 @@
     "first_seen": "2026-12-17",
     "blast_triggered_date": "2026-12-17",
     "confidence": "MEDIUM",
-    "reason": "Up 25.0% over 35 days since squeeze entry; stoch_k 89 slightly fading"
+    "reason": "Up 25.0% over 35 days since squeeze entry, stoch_d 93 slightly topping."
   },
   "MARUTI": {
     "symbol": "MARUTI",
@@ -3164,7 +3164,7 @@
     "promoted_from_watchlist": true,
     "promoted_date": "2026-12-24",
     "confidence": "MEDIUM",
-    "reason": "Slight BB squeeze 4.5% from 4.8%; stoch_k 48 diverging from 23"
+    "reason": "Mild BB squeeze 4.8% to 4.5%, stoch_k 48 diverging strongly above stoch_d."
   },
   "VSSL": {
     "symbol": "VSSL",
@@ -3328,7 +3328,7 @@
     "first_seen": "2026-12-17",
     "blast_triggered_date": "2026-12-17",
     "confidence": "MEDIUM",
-    "reason": "Up 25.03% over 40 days since squeeze entry; momentum gradually extending"
+    "reason": "Up 25.03% over 40 days since squeeze entry, momentum still broadly sustained."
   },
   "AJANTPHARM": {
     "symbol": "AJANTPHARM",
@@ -4528,7 +4528,7 @@
     "promoted_from_watchlist": true,
     "promoted_date": "2026-12-28",
     "confidence": "MEDIUM",
-    "reason": "Modest BB squeeze 4.3% from 4.9%; stoch_k 50 above ema10 lagging"
+    "reason": "Modest BB squeeze 4.9% to 4.3%, stoch_k 50 above EMA30 bearish."
   },
   "KFINTECH": {
     "symbol": "KFINTECH",
@@ -4860,7 +4860,7 @@
     "first_seen": "2026-12-22",
     "blast_triggered_date": "2026-12-22",
     "confidence": "HIGH",
-    "reason": "Up 29.4% over 18 days since squeeze entry; stoch at 99 peak"
+    "reason": "Up 29.4% over 18 days since squeeze entry, stoch_k near perfect 100."
   },
   "STAR": {
     "symbol": "STAR",
@@ -5072,7 +5072,7 @@
     "promoted_from_watchlist": true,
     "promoted_date": "2026-12-24",
     "confidence": "HIGH",
-    "reason": "BB squeezed to 4.5% from 17.7%; stoch turning up at 19"
+    "reason": "BB squeezed from 17.7% to 4.5%, stoch turning up from 19."
   },
   "AGI": {
     "symbol": "AGI",
@@ -6450,7 +6450,7 @@
     "promoted_from_watchlist": true,
     "promoted_date": "2026-12-24",
     "confidence": "HIGH",
-    "reason": "Extreme BB squeeze to 1.8% from 8.8%; stoch turning up at 15"
+    "reason": "BB collapsed dramatically 8.8% to 1.8%, stoch_k 16 turning up cleanly."
   },
   "VINCOFE": {
     "symbol": "VINCOFE",
@@ -8449,7 +8449,7 @@
     "status": "SQUEEZE",
     "first_seen": "2026-12-28",
     "confidence": "HIGH",
-    "reason": "BB squeezed sharply to 3.4% from 8.3%; stoch at 11 oversold"
+    "reason": "BB squeezed sharply 8.3% to 3.4%, stoch_k 11 deeply oversold turning."
   },
   "DMART": {
     "symbol": "DMART",
@@ -8907,7 +8907,7 @@
     "status": "SQUEEZE",
     "first_seen": "2026-12-28",
     "confidence": "HIGH",
-    "reason": "BB tightened to 3.8% from 5.5%; stoch_k 14 curling above 4"
+    "reason": "BB squeezed 5.5% to 3.8%, stoch_k 14 rising sharply from extreme low."
   },
   "LUPIN": {
     "symbol": "LUPIN",
