@@ -110,6 +110,12 @@ def sync(trades, gh, today, now_str, daily_dir="ledger/daily"):
         doc.update({"date": today, "captured_at": now_str, "trades": list(have.values())})
         try:
             gh.put(path, doc, sha, f"trades: sync during the session, {now_str}")
+            mark = os.environ.get("TRADE_SYNC_MARK", "")      # the price loop then starts the ledger run (ledger_run.yml)
+            if mark:
+                try:
+                    open(mark, "w").close()
+                except OSError:
+                    pass
             return True
         except urllib.error.HTTPError as e:
             if e.code in (409, 422) and attempt < 2:   # the evening capture wrote at the same moment
