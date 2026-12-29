@@ -1,5 +1,5 @@
 {
-  "scan_time": "2026-12-29 17:46 IST",
+  "scan_time": "2026-12-30 02:28 IST",
   "data_date": "2026-12-29",
   "market_mood": "CAUTIOUS \u2014 14 clean squeeze entries (In Play) and 76 blast exit signals across 90 tracked setups. 19 lower-conviction countertrend signals held separately.",
   "squeeze_stocks": [
@@ -297,7 +297,7 @@
       "status": "SQUEEZE",
       "first_seen": "2026-12-28",
       "confidence": "HIGH",
-      "reason": "BB squeezed to 3.53% from 7.91%; stoch_k 23.98 crossing above stoch_d 12.84"
+      "reason": "BB squeezed to 3.5% from 7.9%; stoch_k 24 crossing above 12 stoch_d"
     },
     {
       "symbol": "GOPAL",
@@ -466,7 +466,7 @@
       "status": "SQUEEZE",
       "first_seen": "2026-12-28",
       "confidence": "HIGH",
-      "reason": "BB tightened to 3.65% from 5.55%; stoch_k 30.58 turning above stoch_d 14.84"
+      "reason": "BB tightened to 3.65% from 5.5%; stoch_k 30 well above stoch_d 15"
     },
     {
       "symbol": "ITC",
@@ -1403,7 +1403,7 @@
       "promoted_from_watchlist": true,
       "promoted_date": "2026-12-29",
       "confidence": "MEDIUM",
-      "reason": "BB width 4.48% slightly wider than 5d ago 4.07%; stoch_k 22.49 above stoch_d 13.09"
+      "reason": "BB width 4.5% not yet below prior 4.1%; stoch turn weak with limited compression"
     }
   ],
   "blast_stocks": [
@@ -1446,7 +1446,7 @@
       "first_seen": "2026-12-15",
       "blast_triggered_date": "2026-12-15",
       "confidence": "HIGH",
-      "reason": "Up 31.29% over 26 days since squeeze entry at 1129.8"
+      "reason": "Up 31.29% over 26 days since squeeze entry; momentum remains elevated"
     },
     {
       "symbol": "SMT",
@@ -1487,7 +1487,7 @@
       "first_seen": "2026-12-22",
       "blast_triggered_date": "2026-12-22",
       "confidence": "HIGH",
-      "reason": "Up 30.65% over 19 days since squeeze entry at 510.25"
+      "reason": "Up 30.65% over 19 days since squeeze entry; stoch_k at 99 confirms thrust"
     },
     {
       "symbol": "SRD",
@@ -1528,7 +1528,7 @@
       "first_seen": "2026-12-15",
       "blast_triggered_date": "2026-12-15",
       "confidence": "HIGH",
-      "reason": "Up 28.97% over 27 days since squeeze entry at 42.22"
+      "reason": "Up 28.97% over 27 days since squeeze entry; broad BB expansion sustains trend"
     },
     {
       "symbol": "AJAXENGG",
@@ -1569,7 +1569,7 @@
       "first_seen": "2026-12-16",
       "blast_triggered_date": "2026-12-16",
       "confidence": "MEDIUM",
-      "reason": "Up 27.22% over 42 days since squeeze entry at 577.25"
+      "reason": "Up 27.22% over 42 days since squeeze entry; stoch_k 86 lagging stoch_d 92"
     },
     {
       "symbol": "INOXINDIA",
@@ -1651,7 +1651,7 @@
       "first_seen": "2026-12-28",
       "blast_triggered_date": "2026-12-28",
       "confidence": "HIGH",
-      "reason": "Up 23.62% over 11 days since squeeze entry at 162.98"
+      "reason": "Up 23.62% over 11 days since squeeze entry; stoch_k at perfect 100"
     },
     {
       "symbol": "HARSHA",
@@ -1692,7 +1692,7 @@
       "first_seen": "2026-12-15",
       "blast_triggered_date": "2026-12-22",
       "confidence": "HIGH",
-      "reason": "Up 22.15% over 13 days since squeeze entry at 438.10"
+      "reason": "Up 22.15% over 13 days since squeeze entry; BB tripled confirming strong breakout"
     },
     {
       "symbol": "SYSTMTXC",
@@ -1733,7 +1733,7 @@
       "first_seen": "2026-12-17",
       "blast_triggered_date": "2026-12-17",
       "confidence": "MEDIUM",
-      "reason": "Up 22.03% over 41 days since squeeze entry at 78.26"
+      "reason": "Up 22.03% over 41 days since squeeze entry; stoch_k 97 near exhaustion territory"
     },
     {
       "symbol": "LINCOLN",
@@ -1774,7 +1774,7 @@
       "first_seen": "2026-12-11",
       "blast_triggered_date": "2026-12-15",
       "confidence": "MEDIUM",
-      "reason": "Up 21.23% over 19 days since squeeze entry at 511.95"
+      "reason": "Up 21.23% over 19 days since squeeze entry; stoch_k 89 lagging stoch_d 96"
     },
     {
       "symbol": "POLYMED",
@@ -1815,7 +1815,7 @@
       "first_seen": "2026-12-18",
       "blast_triggered_date": "2026-12-18",
       "confidence": "HIGH",
-      "reason": "Up 19.28% over 14 days since squeeze entry at 1661.60"
+      "reason": "Up 19.28% over 14 days since squeeze entry; BB nearly doubled supporting momentum"
     },
     {
       "symbol": "OMNI",
@@ -1856,7 +1856,7 @@
       "first_seen": "2026-12-29",
       "blast_triggered_date": "2026-12-29",
       "confidence": "MEDIUM",
-      "reason": "Up 19.20% over 21 days since squeeze entry at 585.80"
+      "reason": "Up 19.2% over 21 days since squeeze entry; stoch_k 75 diverging below stoch_d 80"
     },
     {
       "symbol": "BELRISE",
@@ -1897,7 +1897,7 @@
       "first_seen": "2026-12-23",
       "blast_triggered_date": "2026-12-23",
       "confidence": "HIGH",
-      "reason": "Up 18.78% over 11 days since squeeze entry at 242.23"
+      "reason": "Up 18.78% over 11 days since squeeze entry; BB more than doubled confirming breakout"
     },
     {
       "symbol": "YESBANK",
@@ -1938,7 +1938,7 @@
       "first_seen": "2026-12-15",
       "blast_triggered_date": "2026-12-21",
       "confidence": "HIGH",
-      "reason": "Up 18.03% over 15 days since squeeze entry at 17.97"
+      "reason": "Up 18.03% over 15 days since squeeze entry; stoch_k 99 confirms sustained buying pressure"
     },
     {
       "symbol": "LUMAXTECH",
@@ -13665,7 +13665,7 @@
       "ema30": 464.28
     }
   ],
-  "scanned_count": 1356,
+  "scanned_count": 1350,
   "candidates_found": 105,
   "ledger_squeeze_total": 33,
   "clean_squeeze_total": 14,
@@ -24084,14 +24084,6 @@
       "bb_width": 6.31,
       "recent_min_bb_width": 4.31
     },
-    "AJOONI": {
-      "failed_squeeze": true,
-      "trend_flip": false,
-      "momentum_down": false,
-      "any": true,
-      "bb_width": 12.32,
-      "recent_min_bb_width": 4.2
-    },
     "BLIL": {
       "failed_squeeze": false,
       "trend_flip": true,
@@ -24108,14 +24100,6 @@
       "bb_width": 2.06,
       "recent_min_bb_width": 2.02
     },
-    "DHARMAJ": {
-      "failed_squeeze": false,
-      "trend_flip": false,
-      "momentum_down": false,
-      "any": false,
-      "bb_width": 19.47,
-      "recent_min_bb_width": 9.01
-    },
     "DLINKINDIA": {
       "failed_squeeze": false,
       "trend_flip": true,
@@ -24123,14 +24107,6 @@
       "any": true,
       "bb_width": 4.58,
       "recent_min_bb_width": 4.37
-    },
-    "GICL": {
-      "failed_squeeze": false,
-      "trend_flip": false,
-      "momentum_down": true,
-      "any": true,
-      "bb_width": 28.61,
-      "recent_min_bb_width": 19.0
     },
     "GMBREW": {
       "failed_squeeze": false,
@@ -24147,22 +24123,6 @@
       "any": true,
       "bb_width": 4.38,
       "recent_min_bb_width": 3.14
-    },
-    "IVC": {
-      "failed_squeeze": false,
-      "trend_flip": true,
-      "momentum_down": true,
-      "any": true,
-      "bb_width": 5.25,
-      "recent_min_bb_width": 3.61
-    },
-    "KHADIM": {
-      "failed_squeeze": false,
-      "trend_flip": false,
-      "momentum_down": true,
-      "any": true,
-      "bb_width": 26.97,
-      "recent_min_bb_width": 18.65
     },
     "NAGREEKEXP": {
       "failed_squeeze": false,
@@ -24203,14 +24163,6 @@
       "any": true,
       "bb_width": 47.6,
       "recent_min_bb_width": 23.78
-    },
-    "SUYOG": {
-      "failed_squeeze": false,
-      "trend_flip": false,
-      "momentum_down": true,
-      "any": true,
-      "bb_width": 51.46,
-      "recent_min_bb_width": 24.17
     },
     "SYSTMTXC": {
       "failed_squeeze": false,
@@ -25439,22 +25391,16 @@
     "ZYDUSWELL": false,
     "UEL": false,
     "ADVENTHTL": false,
-    "AJOONI": false,
     "BLIL": false,
     "COMPUSOFT": false,
-    "DHARMAJ": true,
     "DLINKINDIA": false,
-    "GICL": true,
     "GMBREW": false,
     "GTPL": false,
-    "IVC": false,
-    "KHADIM": true,
     "NAGREEKEXP": false,
     "PARKHOTELS": false,
     "PLASTIBLEN": false,
     "RUBFILA": false,
     "SRD": true,
-    "SUYOG": false,
     "SYSTMTXC": true
   },
   "trend_quality": {
@@ -31863,11 +31809,6 @@
       "pct_below_52wh": 54.2,
       "trend_quality_ok": false
     },
-    "AJOONI": {
-      "adx14": 60.8,
-      "pct_below_52wh": 45.0,
-      "trend_quality_ok": false
-    },
     "BLIL": {
       "adx14": 26.4,
       "pct_below_52wh": 16.9,
@@ -31878,19 +31819,9 @@
       "pct_below_52wh": 24.8,
       "trend_quality_ok": false
     },
-    "DHARMAJ": {
-      "adx14": 65.2,
-      "pct_below_52wh": 10.6,
-      "trend_quality_ok": true
-    },
     "DLINKINDIA": {
       "adx14": 16.7,
       "pct_below_52wh": 27.2,
-      "trend_quality_ok": false
-    },
-    "GICL": {
-      "adx14": 80.6,
-      "pct_below_52wh": 31.3,
       "trend_quality_ok": false
     },
     "GMBREW": {
@@ -31901,16 +31832,6 @@
     "GTPL": {
       "adx14": 27.1,
       "pct_below_52wh": 49.1,
-      "trend_quality_ok": false
-    },
-    "IVC": {
-      "adx14": 9.8,
-      "pct_below_52wh": 26.0,
-      "trend_quality_ok": false
-    },
-    "KHADIM": {
-      "adx14": 42.0,
-      "pct_below_52wh": 25.1,
       "trend_quality_ok": false
     },
     "NAGREEKEXP": {
@@ -31936,11 +31857,6 @@
     "SRD": {
       "adx14": 35.9,
       "pct_below_52wh": 23.0,
-      "trend_quality_ok": false
-    },
-    "SUYOG": {
-      "adx14": 43.9,
-      "pct_below_52wh": 42.7,
       "trend_quality_ok": false
     },
     "SYSTMTXC": {

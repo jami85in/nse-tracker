@@ -509,52 +509,6 @@
     "confidence": "HIGH",
     "reason": "Up 6.9% over 26d since entry at 3083.3, stoch_k 100 overbought"
   },
-  "IVC": {
-    "symbol": "IVC",
-    "price": 7.61,
-    "bb_width": 5.25,
-    "bb_width_5d_ago": 10.149574443583429,
-    "stoch_k": 51.1,
-    "stoch_d": 68.5,
-    "ema10": 7.795686683499673,
-    "ema30": 7.863602306497798,
-    "pivot_r1": 8.023333333333333,
-    "pivot_r2": 8.146666666666665,
-    "pivot_s1": 7.783333333333333,
-    "predicted_return": 8.33,
-    "setup": "SQUEEZE",
-    "entry_price": 7.95,
-    "entry_date": "2026-12-01",
-    "target_price": 8.61,
-    "target_return_pct": 8.33,
-    "gtt_target": 11.26,
-    "gtt_stop": 7.39,
-    "gtt_target_pct": 41.6,
-    "gtt_trail_note": "If it reaches \u20b911.26 (+42%, sized to this stock's own volatility) and still looks strong, consider replacing the target with a 10% trailing stop below the running high instead of selling \u2014 backtested as roughly CAGR-neutral but captures big winners.",
-    "blast_entry_price": null,
-    "blast_entry_date": null,
-    "exit_price": null,
-    "exit_date": null,
-    "holding_period_days": null,
-    "return_since_entry": null,
-    "trend_conflict": true,
-    "weak_crossover": false,
-    "conviction_score": "WEAK",
-    "conviction_note": "Price sits against both EMA10 and EMA30 \u2014 this signal is a countertrend bet, not a breakout with the trend.",
-    "stoch_k_chart": 40.1,
-    "stoch_d_chart": 49.2,
-    "last_seen": "2026-12-29",
-    "status": "STOPPED",
-    "first_seen": "2026-12-01",
-    "confidence": "HIGH",
-    "reason": "Tight 3.1% BB, stoch deeply oversold at 8.5 with upward curl",
-    "deterioration_warning": "countertrend with momentum turning down after 28d \u2014 still tracked; exit only on your GTT target/stop or your own call",
-    "stopped_date": "2026-12-29",
-    "stopped_price": 7.39,
-    "stopped_result_pct": -7.04,
-    "stopped_recorded": "2026-12-29",
-    "exit_reason": "stop 7.39 touched on 2026-12-29"
-  },
   "METROBRAND": {
     "symbol": "METROBRAND",
     "price": 795.55,
@@ -1379,56 +1333,6 @@
     "reason": "Mild BB squeeze to 4.31% but stoch at 45 lacks oversold turn.",
     "deterioration_warning": "countertrend with momentum turning down after 19d \u2014 still tracked; exit only on your GTT target/stop or your own call"
   },
-  "AJOONI": {
-    "symbol": "AJOONI",
-    "price": 2.83,
-    "bb_width": 12.32,
-    "bb_width_5d_ago": 9.03245136070039,
-    "stoch_k": 48.5,
-    "stoch_d": 32.1,
-    "ema10": 2.825362667291383,
-    "ema30": 2.9025365477708407,
-    "pivot_r1": 3.006666666666667,
-    "pivot_r2": 3.0633333333333335,
-    "pivot_s1": 2.9066666666666667,
-    "predicted_return": 9.57,
-    "setup": "SQUEEZE",
-    "entry_price": 2.91,
-    "entry_date": "2026-12-15",
-    "target_price": 3.19,
-    "target_return_pct": 9.57,
-    "gtt_target": 4.3,
-    "gtt_stop": 2.71,
-    "gtt_target_pct": 47.9,
-    "gtt_trail_note": "If it reaches \u20b94.3 (+48%, sized to this stock's own volatility) and still looks strong, consider replacing the target with a 10% trailing stop below the running high instead of selling \u2014 backtested as roughly CAGR-neutral but captures big winners.",
-    "blast_entry_price": null,
-    "blast_entry_date": null,
-    "exit_price": null,
-    "exit_date": null,
-    "holding_period_days": null,
-    "return_since_entry": null,
-    "trend_conflict": false,
-    "weak_crossover": false,
-    "conviction_score": "MODERATE",
-    "conviction_note": "Price is between EMA10 and EMA30 \u2014 trend structure is mixed, not clearly aligned.",
-    "stoch_k_chart": 56.8,
-    "stoch_d_chart": 47.9,
-    "last_seen": "2026-12-29",
-    "status": "STOPPED",
-    "first_seen": "2026-12-10",
-    "watchlist_first_seen": "2026-12-10",
-    "watchlist_first_price": 2.98,
-    "promoted_from_watchlist": true,
-    "promoted_date": "2026-12-15",
-    "confidence": "MEDIUM",
-    "reason": "BB squeezed to 4.2% from 9.0%; stoch_k 49.6 still mid-range",
-    "deterioration_warning": "countertrend with momentum turning down after 8d \u2014 still tracked; exit only on your GTT target/stop or your own call",
-    "stopped_date": "2026-12-29",
-    "stopped_price": 2.71,
-    "stopped_result_pct": -6.87,
-    "stopped_recorded": "2026-12-29",
-    "exit_reason": "stop 2.71 touched on 2026-12-29"
-  },
   "ASIANPAINT": {
     "symbol": "ASIANPAINT",
     "price": 2450.0,
@@ -1509,7 +1413,7 @@
     "first_seen": "2026-12-11",
     "blast_triggered_date": "2026-12-15",
     "confidence": "MEDIUM",
-    "reason": "Up 21.23% over 19 days since squeeze entry at 511.95"
+    "reason": "Up 21.23% over 19 days since squeeze entry; stoch_k 89 lagging stoch_d 96"
   },
   "VTL": {
     "symbol": "VTL",
@@ -1680,7 +1584,7 @@
     "first_seen": "2026-12-15",
     "blast_triggered_date": "2026-12-22",
     "confidence": "HIGH",
-    "reason": "Up 22.15% over 13 days since squeeze entry at 438.10"
+    "reason": "Up 22.15% over 13 days since squeeze entry; BB tripled confirming strong breakout"
   },
   "ITC": {
     "symbol": "ITC",
@@ -2058,7 +1962,7 @@
     "first_seen": "2026-12-15",
     "blast_triggered_date": "2026-12-15",
     "confidence": "HIGH",
-    "reason": "Up 28.97% over 27 days since squeeze entry at 42.22"
+    "reason": "Up 28.97% over 27 days since squeeze entry; broad BB expansion sustains trend"
   },
   "YESBANK": {
     "symbol": "YESBANK",
@@ -2099,7 +2003,7 @@
     "first_seen": "2026-12-15",
     "blast_triggered_date": "2026-12-21",
     "confidence": "HIGH",
-    "reason": "Up 18.03% over 15 days since squeeze entry at 17.97"
+    "reason": "Up 18.03% over 15 days since squeeze entry; stoch_k 99 confirms sustained buying pressure"
   },
   "ZOTA": {
     "symbol": "ZOTA",
@@ -2182,7 +2086,7 @@
     "first_seen": "2026-12-15",
     "blast_triggered_date": "2026-12-15",
     "confidence": "HIGH",
-    "reason": "Up 31.29% over 26 days since squeeze entry at 1129.8"
+    "reason": "Up 31.29% over 26 days since squeeze entry; momentum remains elevated"
   },
   "KRSNAA": {
     "symbol": "KRSNAA",
@@ -2347,7 +2251,7 @@
     "first_seen": "2026-12-16",
     "blast_triggered_date": "2026-12-16",
     "confidence": "MEDIUM",
-    "reason": "Up 27.22% over 42 days since squeeze entry at 577.25"
+    "reason": "Up 27.22% over 42 days since squeeze entry; stoch_k 86 lagging stoch_d 92"
   },
   "GLAND": {
     "symbol": "GLAND",
@@ -2765,7 +2669,7 @@
     "first_seen": "2026-12-17",
     "blast_triggered_date": "2026-12-17",
     "confidence": "MEDIUM",
-    "reason": "Up 22.03% over 41 days since squeeze entry at 78.26"
+    "reason": "Up 22.03% over 41 days since squeeze entry; stoch_k 97 near exhaustion territory"
   },
   "AJANTPHARM": {
     "symbol": "AJANTPHARM",
@@ -2972,7 +2876,7 @@
     "first_seen": "2026-12-18",
     "blast_triggered_date": "2026-12-18",
     "confidence": "HIGH",
-    "reason": "Up 19.28% over 14 days since squeeze entry at 1661.60"
+    "reason": "Up 19.28% over 14 days since squeeze entry; BB nearly doubled supporting momentum"
   },
   "AEROFLEX": {
     "symbol": "AEROFLEX",
@@ -3631,7 +3535,7 @@
     "first_seen": "2026-12-22",
     "blast_triggered_date": "2026-12-22",
     "confidence": "HIGH",
-    "reason": "Up 30.65% over 19 days since squeeze entry at 510.25"
+    "reason": "Up 30.65% over 19 days since squeeze entry; stoch_k at 99 confirms thrust"
   },
   "360ONE": {
     "symbol": "360ONE",
@@ -3884,7 +3788,7 @@
     "first_seen": "2026-12-23",
     "blast_triggered_date": "2026-12-23",
     "confidence": "HIGH",
-    "reason": "Up 18.78% over 11 days since squeeze entry at 242.23"
+    "reason": "Up 18.78% over 11 days since squeeze entry; BB more than doubled confirming breakout"
   },
   "DLF": {
     "symbol": "DLF",
@@ -5931,7 +5835,7 @@
     "promoted_from_watchlist": true,
     "promoted_date": "2026-12-29",
     "confidence": "MEDIUM",
-    "reason": "BB width 4.48% slightly wider than 5d ago 4.07%; stoch_k 22.49 above stoch_d 13.09"
+    "reason": "BB width 4.5% not yet below prior 4.1%; stoch turn weak with limited compression"
   },
   "JSWSTEEL": {
     "symbol": "JSWSTEEL",
@@ -7095,7 +6999,7 @@
     "status": "SQUEEZE",
     "first_seen": "2026-12-28",
     "confidence": "HIGH",
-    "reason": "BB squeezed to 3.53% from 7.91%; stoch_k 23.98 crossing above stoch_d 12.84"
+    "reason": "BB squeezed to 3.5% from 7.9%; stoch_k 24 crossing above 12 stoch_d"
   },
   "DMART": {
     "symbol": "DMART",
@@ -7553,7 +7457,7 @@
     "status": "SQUEEZE",
     "first_seen": "2026-12-28",
     "confidence": "HIGH",
-    "reason": "BB tightened to 3.65% from 5.55%; stoch_k 30.58 turning above stoch_d 14.84"
+    "reason": "BB tightened to 3.65% from 5.5%; stoch_k 30 well above stoch_d 15"
   },
   "LUPIN": {
     "symbol": "LUPIN",
@@ -7677,7 +7581,7 @@
     "first_seen": "2026-12-28",
     "blast_triggered_date": "2026-12-28",
     "confidence": "HIGH",
-    "reason": "Up 23.62% over 11 days since squeeze entry at 162.98"
+    "reason": "Up 23.62% over 11 days since squeeze entry; stoch_k at perfect 100"
   },
   "NUVAMA": {
     "symbol": "NUVAMA",
@@ -9135,7 +9039,7 @@
     "first_seen": "2026-12-29",
     "blast_triggered_date": "2026-12-29",
     "confidence": "MEDIUM",
-    "reason": "Up 19.20% over 21 days since squeeze entry at 585.80"
+    "reason": "Up 19.2% over 21 days since squeeze entry; stoch_k 75 diverging below stoch_d 80"
   },
   "SJS": {
     "symbol": "SJS",
