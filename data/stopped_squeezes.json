@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-24 17:17 IST",
+ "updated": "2026-12-29 17:46 IST",
  "note": "Squeezes that traded at or under their stop (entry less 7%, daily low). Each is a closed, losing signal.",
  "stopped": [
   {
@@ -276,6 +276,39 @@
    "stopped_price": 297.93,
    "result_pct": -7.0,
    "recorded": "2026-12-24"
+  },
+  {
+   "symbol": "AJOONI",
+   "list": "in_play",
+   "entry_date": "2026-12-15",
+   "entry_price": 2.91,
+   "stop": 2.71,
+   "stopped_date": "2026-12-29",
+   "stopped_price": 2.71,
+   "result_pct": -6.87,
+   "recorded": "2026-12-29"
+  },
+  {
+   "symbol": "IVC",
+   "list": "countertrend",
+   "entry_date": "2026-12-01",
+   "entry_price": 7.95,
+   "stop": 7.39,
+   "stopped_date": "2026-12-29",
+   "stopped_price": 7.39,
+   "result_pct": -7.04,
+   "recorded": "2026-12-29"
+  },
+  {
+   "symbol": "VTL",
+   "list": "countertrend",
+   "entry_date": "2026-12-11",
+   "entry_price": 526.2,
+   "stop": 489.37,
+   "stopped_date": "2026-12-29",
+   "stopped_price": 489.37,
+   "result_pct": -7.0,
+   "recorded": "2026-12-29"
   }
  ]
 }
