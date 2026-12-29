@@ -22,11 +22,11 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "manual = capture + rebuild every account; capture = after-close capture; sync = in-session trade sync"
+        description: "manual = capture + rebuild every account; capture = after-close capture; sync = in-session trade sync; backup = evening backup (rebuild only if something is new)"
         required: false
         default: "manual"
         type: choice
-        options: ["manual", "capture", "sync"]
+        options: ["manual", "capture", "sync", "backup"]
 
 permissions: {}
 
@@ -35,7 +35,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  MODE: ${{ github.event_name == 'schedule' && 'schedule' || github.event.inputs.mode || 'manual' }}
+  # 'backup' (started by ledger_timer.yml at the evening times) behaves exactly like a scheduled backup run
+  MODE: ${{ (github.event_name == 'schedule' || github.event.inputs.mode == 'backup') && 'schedule' || github.event.inputs.mode || 'manual' }}
   # every account rebuilt and dividends refreshed: a hand-started 'manual' run and the 23:07 run
   FULL: ${{ ((github.event_name != 'schedule' && (github.event.inputs.mode || 'manual') == 'manual') || github.event.schedule == '37 17 * * 1-5') && '1' || '0' }}
 

@@ -1,0 +1,64 @@
+name: Evening ledger timer (starts the Trade Ledger runs on time)
+
+# GitHub starts scheduled runs late, often by hours (on 28-29 Dec 2026 the 20:52 IST slot started after 02:40).
+# The live-price job starts this workflow once a day right after the close; it then waits on this repo's free
+# runner and starts ledger_run.yml at the times below (IST). ledger_run.yml keeps its own schedule as a fallback:
+# a late duplicate finds nothing new and skips the rebuild.
+#   16:17, 18:22, 20:52  backup runs (capture again; rebuild only if something is new)
+#   23:07                full run (every account rebuilt, dividends refreshed)
+# Two jobs because one job may run for at most 6 hours. Nothing private is read or printed here.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+concurrency:
+  group: ledger-timer
+  cancel-in-progress: true     # a second start the same day replaces the first; slots already past are skipped
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  WAIT_SH: |
+    slot() {   # slot HH:MM mode - wait until that time today (IST), then start the ledger run
+      local hhmm="$1" mode="$2" now target left
+      now=$(date +%s)
+      target=$(TZ=Asia/Kolkata date -d "today $hhmm" +%s)
+      left=$(( target - now ))
+      if [ "$left" -lt -600 ]; then echo "$hhmm IST already passed - skipped."; return 0; fi
+      if [ "$left" -gt 28800 ]; then echo "$hhmm IST is more than 8 hours away - skipped."; return 0; fi
+      if [ "$left" -gt 0 ]; then echo "Waiting for $hhmm IST ($(( left / 60 )) min)."; sleep "$left"; fi
+      for try in 1 2 3 4; do
+        if gh workflow run ledger_run.yml -R "$GITHUB_REPOSITORY" --ref main -f mode="$mode" > /dev/null 2>&1; then
+          echo "$hhmm IST: ledger run started (mode $mode)."; return 0
+        fi
+        sleep 30
+      done
+      echo "::warning::$hhmm IST: could not start the ledger run; its own schedule remains."
+      return 0
+    }
+
+jobs:
+  early:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: 16:17 and 18:22 IST
+        shell: bash
+        run: |
+          eval "$WAIT_SH"
+          slot 16:17 backup
+          slot 18:22 backup
+  late:
+    needs: early
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - name: 20:52 and 23:07 IST
+        shell: bash
+        run: |
+          eval "$WAIT_SH"
+          slot 20:52 backup
+          slot 23:07 manual

@@ -442,6 +442,9 @@ jobs:
               gh workflow run ledger_run.yml -R "$GITHUB_REPOSITORY" --ref main -f mode=capture > /dev/null 2>&1 && { started=1; break; }
               [ "$try" -lt 4 ] && sleep 20
             done
+            # once a day: the timer that starts the evening ledger runs on time (GitHub's own schedule runs hours late)
+            gh workflow run ledger_timer.yml -R "$GITHUB_REPOSITORY" --ref main > /dev/null 2>&1 \
+              || echo "::warning::Could not start the evening ledger timer; ledger_run.yml's own schedule remains."
             if [ -n "$started" ]; then echo "The Trade Ledger starts now (on this repo's runner)."
             else echo "::warning::Could not start the ledger run; the evening schedule will still run it."; fi
           fi
