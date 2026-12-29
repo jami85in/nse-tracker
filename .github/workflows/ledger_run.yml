@@ -7,9 +7,15 @@ name: Trade Ledger (runs here, works only on the private repo)
 # file is saved in the private repo (logs/ledger_run/<day>.log). This log shows step names, ok / FAILED and
 # counts only. No Actions cache and no artifact is used for anything read from the private repo (a public
 # repo's caches can be read from a fork's pull request).
-# Phase 1 (26 Dec 2026): started by hand only. The private workflow keeps its schedule until this one is proven.
+# Phase 2 (29 Dec 2026): the four evening backup runs are scheduled here instead of in the private repo. The
+# private workflow still runs for the after-close capture request, family logins, trade syncs and hand uploads.
 
 on:
+  schedule:
+    - cron: "47 10 * * 1-5"   # 16:17 IST
+    - cron: "52 12 * * 1-5"   # 18:22 IST
+    - cron: "22 15 * * 1-5"   # 20:52 IST
+    - cron: "37 17 * * 1-5"   # 23:07 IST - always rebuilds every account (named in FULL below: edit both)
   workflow_dispatch:
     inputs:
       mode:
@@ -26,7 +32,9 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  MODE: ${{ github.event.inputs.mode || 'manual' }}
+  MODE: ${{ github.event_name == 'schedule' && 'schedule' || github.event.inputs.mode || 'manual' }}
+  # every account rebuilt and dividends refreshed: a hand-started 'manual' run and the 23:07 run
+  FULL: ${{ ((github.event_name != 'schedule' && (github.event.inputs.mode || 'manual') == 'manual') || github.event.schedule == '37 17 * * 1-5') && '1' || '0' }}
 
 jobs:
   ledger:
@@ -75,6 +83,12 @@ jobs:
           KITE_API_KEY: ${{ secrets.KITE_API_KEY }}
         run: |
           source "$RUNNER_TEMP/q.sh"
+          # An evening backup that GitHub starts next day inside market hours has nothing to back up and would
+          # snapshot HUF holdings mid-session; the after-close run captures.
+          HM=$(TZ=Asia/Kolkata date +%H%M)
+          if [ "$MODE" = "schedule" ] && [ "$HM" -ge 0900 ] && [ "$HM" -lt 1535 ]; then
+            echo "Delayed scheduled run inside market hours - HUF capture left to the after-close run."; exit 0
+          fi
           q "HUF capture" python scripts/kite_capture.py
 
       - name: Capture family accounts from Kite (days they log in)
@@ -86,28 +100,55 @@ jobs:
           source "$RUNNER_TEMP/q.sh"
           q "Family capture" python scripts/kite_capture_family.py
 
+      # Scheduled runs are backups for a failed after-close capture. When the capture found nothing new (only
+      # captured_at changed) and no input changed since the last build, skip the rebuild; the 23:07 run always rebuilds.
+      - name: Anything new to rebuild?
+        id: chg
+        if: env.MODE == 'schedule' && env.FULL != '1'
+        run: |
+          NEW=$(git ls-files --others --exclude-standard -- ledger 2>/dev/null | head -1) || NEW=unknown
+          LAST=$(git log -1 --format=%H -- ledger/portfolio_ledger.json ledger/build_state.json 2>/dev/null) || LAST=
+          STALE=1
+          if grep -q '"family_pending": true' ledger/build_state.json 2>/dev/null; then LAST=; fi
+          if [ -n "$LAST" ] && ! grep -qx "$LAST" .git/shallow 2>/dev/null && git diff --quiet "$LAST" HEAD -- tradebooks \
+               ledger/daily ledger/holdings ledger/accounts.json ':(glob)ledger/*.csv' ':(glob)ledger/accounts/*/*.csv' \
+               ':(glob)ledger/accounts/*/daily/**' ':(glob)ledger/accounts/*/holdings/**' > /dev/null 2>&1; then STALE=0; fi
+          if [ -z "$NEW" ] && [ "$STALE" = 0 ] && git diff --quiet -I'"captured_at"' -- ledger > /dev/null 2>&1; then
+            if grep -q '::warning::' "$LOG"; then
+              git checkout -q -- ledger > /dev/null 2>&1 || true   # drop captured_at-only edits; the log is still saved
+              echo "warn=1" >> "$GITHUB_OUTPUT"
+            fi
+            echo "skip=1" >> "$GITHUB_OUTPUT"; echo "Nothing new to rebuild this run."
+          else
+            echo "Something new - rebuilding."
+          fi
+
       - name: ICICI Direct statements to tradebook CSV
+        if: steps.chg.outputs.skip != '1'
         run: |
           source "$RUNNER_TEMP/q.sh"
           q "ICICI statements" python scripts/icici_statements.py
 
       - name: Refresh dividends and bonuses
+        if: steps.chg.outputs.skip != '1'
         env:
-          CA_FORCE: ${{ (github.event.inputs.mode || 'manual') == 'manual' && '1' || '0' }}
+          CA_FORCE: ${{ env.FULL }}
         run: |
           source "$RUNNER_TEMP/q.sh"
           q "Dividends and bonuses" python scripts/corp_actions.py
 
       - name: Rebuild ledgers (every account) and the family view
+        if: steps.chg.outputs.skip != '1'
         env:
           BACKTEST_PROXY_KEY: ${{ secrets.BACKTEST_PROXY_KEY }}
-          LEDGER_FULL_REBUILD: ${{ (github.event.inputs.mode || 'manual') == 'manual' && '1' || '0' }}
-          LEDGER_SYNC: ${{ (github.event.inputs.mode || 'manual') == 'sync' && '1' || '0' }}
+          LEDGER_FULL_REBUILD: ${{ env.FULL }}
+          LEDGER_SYNC: ${{ env.MODE == 'sync' && '1' || '0' }}
         run: |
           source "$RUNNER_TEMP/q.sh"
           q "Rebuild" python scripts/build_accounts.py
 
       - name: Save to the private repo
+        if: steps.chg.outputs.skip != '1' || steps.chg.outputs.warn == '1'
         env:
           BACKTEST_PROXY_KEY: ${{ secrets.BACKTEST_PROXY_KEY }}   # the merge path re-runs build_accounts.py
           GH_PAT: ${{ secrets.SECRETS_REPO_PAT }}
