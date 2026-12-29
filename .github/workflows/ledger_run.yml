@@ -9,6 +9,9 @@ name: Trade Ledger (runs here, works only on the private repo)
 # repo's caches can be read from a fork's pull request).
 # Phase 2 (29 Dec 2026): the four evening backup runs are scheduled here instead of in the private repo. The
 # private workflow still runs for the after-close capture request, family logins, trade syncs and hand uploads.
+# Phase 3 (29 Dec 2026): the public price loop (prices_kite.yml) starts this workflow after the close (mode capture)
+# and after each in-session trade sync (mode sync). The private workflow now runs only for family logins and
+# hand-made inputs (tradebook uploads, adjustments).
 
 on:
   schedule:
@@ -19,7 +22,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "manual = capture + rebuild every account; capture = after-close capture; sync = in-session trade sync (no capture)"
+        description: "manual = capture + rebuild every account; capture = after-close capture; sync = in-session trade sync"
         required: false
         default: "manual"
         type: choice
@@ -77,8 +80,9 @@ jobs:
           QEOF
           : > "$RUNNER_TEMP/ledger_run.log"
 
+      # Also for an in-session trade sync, as the private workflow did in practice (its '/daily/' test never
+      # matched): the ledger scripts mark a snapshot taken during the session as intraday.
       - name: Capture today's trades from Kite
-        if: env.MODE != 'sync'
         env:
           KITE_API_KEY: ${{ secrets.KITE_API_KEY }}
         run: |
@@ -89,16 +93,15 @@ jobs:
           if [ "$MODE" = "schedule" ] && [ "$HM" -ge 0900 ] && [ "$HM" -lt 1535 ]; then
             echo "Delayed scheduled run inside market hours - HUF capture left to the after-close run."; exit 0
           fi
-          q "HUF capture" python scripts/kite_capture.py
+          q "HUF capture" python scripts/kite_capture.py || [ "$MODE" = sync ]   # a failed capture must not block a trade-sync rebuild
 
       - name: Capture family accounts from Kite (days they log in)
-        if: env.MODE != 'sync'
         env:
           KITE_API_KEY_WIFE: ${{ secrets.KITE_API_KEY_WIFE }}
           KITE_API_KEY_MOTHER: ${{ secrets.KITE_API_KEY_MOTHER }}
         run: |
           source "$RUNNER_TEMP/q.sh"
-          q "Family capture" python scripts/kite_capture_family.py
+          q "Family capture" python scripts/kite_capture_family.py || [ "$MODE" = sync ]
 
       # Scheduled runs are backups for a failed after-close capture. When the capture found nothing new (only
       # captured_at changed) and no input changed since the last build, skip the rebuild; the 23:07 run always rebuilds.
