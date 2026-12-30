@@ -356,7 +356,7 @@ const GITHUB_USER = "jami85in";
 const GITHUB_REPO = "nse-tracker";
 const GITHUB_API = `https://api.github.com/repos/${GITHUB_USER}/${GITHUB_REPO}/contents/data`;
 const RAW_BASE = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_REPO}/main/data`;
-const BUILD_VERSION = "2026-12-30.1";
+const BUILD_VERSION = "2026-12-30.2";
 const NSE_SPECIAL_SESSIONS = { "2026-11-08": [14 * 60 + 20, 15 * 60 + 30, "Muhurat trading"] };
 const NSE_HOLIDAYS = { "2026-11-10": "Diwali Balipratipada", "2026-11-24": "Guru Nanak Jayanti", "2026-12-25": "Christmas", "2027-01-26": "Republic Day", "2027-03-10": "Id-Ul-Fitr (Ramadan Eid)", "2027-03-22": "Holi", "2027-03-26": "Good Friday", "2027-04-14": "Dr. Baba Saheb Ambedkar Jayanti", "2027-04-15": "Shri Ram Navami", "2027-04-19": "Shri Mahavir Jayanti", "2027-05-17": "Bakri Id", "2027-06-16": "Muharram", "2027-10-29": "Diwali Laxmi Pujan" };
 function nseMarketOpenNow() {
@@ -3067,6 +3067,7 @@ function AutoPortfolio({ ledger, livePrices, scanData }) {
   const fyDiv = fyDivs.reduce((a, d) => a + (d.gross || 0), 0);
   const fnoFy = ((ledger.fno || {}).closed || []).filter((c) => c && c.fy === fy && typeof c.pnl === "number");
   const fnoBooked = fnoFy.reduce((a, c) => a + c.pnl, 0);
+  const fnoOpen = fnoOpenMtm(ledger.fno, livePrices), unreal = value - invested + (fnoOpen ? fnoOpen.mtm : 0);
   const booked = bookedSales + fyDiv + fnoBooked;
   const bookedFifo = sales.reduce((a, s) => a + (s.pnl || 0), 0);
   const exits = sales.filter((s) => s.kind === "delivery" && !s.rebought || s.kind === "buyback" || s.kind === "write-off" || s.kind === "removed");
@@ -3092,9 +3093,9 @@ function AutoPortfolio({ ledger, livePrices, scanData }) {
     Stat,
     {
       label: "Unrealised P&L",
-      value: sgnRs(value - invested),
-      color: value - invested >= 0 ? T.green : T.red,
-      sub: invested ? `${pct((value / invested - 1) * 100)} on shares still held, vs FIFO rate` : null
+      value: sgnRs(unreal),
+      color: unreal >= 0 ? T.green : T.red,
+      sub: invested || fnoOpen ? `${invested ? `shares ${fnoOpen ? `${sgnRs(Math.round(value - invested))} · ` : ""}${pct((value / invested - 1) * 100)} on shares still held, vs FIFO rate` : ""}${fnoOpen ? `${invested ? " + " : ""}open F&O ${sgnRs(Math.round(fnoOpen.mtm))}` : ""}` : null
     }
   ), /* @__PURE__ */ React.createElement(
     Stat,
@@ -3835,6 +3836,14 @@ function fnoLive(r, livePrices) {
   if (!(est > 0) || Math.abs(est - r.price) < 5e-3) return r;
   const mtm = Math.round((est - r.avg) * r.qty * 100) / 100;
   return { ...r, ledger_price: r.price, price: est, mtm, mtm_pct: Math.round(mtm / (Math.abs(r.qty) * r.avg) * 1e4) / 100, est: true, est_at: at.slice(11, 16) };
+}
+function fnoOpenMtm(f, livePrices) {
+  if (!f || !Array.isArray(f.open)) return null;
+  const open = f.open.filter((r) => r && r.c).map((r) => fnoLive(r, livePrices)), rows = open.filter((r) => !r.expired);
+  if (!rows.length) return null;
+  const num = (v2) => typeof v2 === "number";
+  const v = open.some((r) => r.est) && rows.every((r) => num(r.mtm)) ? Math.round(rows.reduce((a, r) => a + r.mtm, 0) * 100) / 100 : f.open_mtm;
+  return num(v) ? { mtm: v, n: rows.length } : null;
 }
 function FnoCard({ f, livePrices }) {
   const [all, setAll] = useState(false);
