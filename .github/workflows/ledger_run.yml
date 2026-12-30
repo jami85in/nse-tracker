@@ -14,11 +14,8 @@ name: Trade Ledger (runs here, works only on the private repo)
 # hand-made inputs (tradebook uploads, adjustments).
 
 on:
-  schedule:
-    - cron: "47 10 * * 1-5"   # 16:17 IST
-    - cron: "52 12 * * 1-5"   # 18:22 IST
-    - cron: "22 15 * * 1-5"   # 20:52 IST
-    - cron: "37 17 * * 1-5"   # 23:07 IST - always rebuilds every account (named in FULL below: edit both)
+  # TURNED OFF 30 Dec 2026 (owner's decision): the ledger runs in the private repo again. The schedule was removed
+  # here and prices_kite.yml no longer starts this workflow, so it runs only when started by hand. Kept for later.
   workflow_dispatch:
     inputs:
       mode:

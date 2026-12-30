@@ -274,16 +274,7 @@ jobs:
             # New trades in any Kite-connected account that logged in today go to
             # the private ledger now, not only in the evening. Runs even before the
             # HUF login, for wife/mother. Prints nothing about trades.
-            TRADE_SYNC_MARK="$RUNNER_TEMP/trade_synced" guard trade_watch timeout 240 python scripts/trade_watch.py
-            # A trade was synced: rebuild the ledger now, on this repo's runner (ledger_run.yml works on the
-            # private repo; the private repo's own workflow no longer starts on these pushes - 29 Dec 2026).
-            if [ -f "$RUNNER_TEMP/trade_synced" ]; then
-              if gh workflow run ledger_run.yml -R "$GITHUB_REPOSITORY" --ref main -f mode=sync > /dev/null 2>&1; then
-                rm -f "$RUNNER_TEMP/trade_synced" || true
-              else
-                echo "::warning::Could not start the ledger run - trying again next round."
-              fi
-            fi
+            guard trade_watch timeout 240 python scripts/trade_watch.py
             # Phone alerts (ntfy): swing levels, GTT triggers, STRONG cycle dips.
             [ "$TOLD" = "1" ] || guard notify timeout 240 python scripts/notify.py
             # Once a day from 08:45 IST: one summary before the open (login, scan, ledger, watchdog,
@@ -374,17 +365,14 @@ jobs:
       # Right after the close, ask the private repo's Trade Ledger to capture
       # today's trades and holdings now, instead of waiting for GitHub's evening
       # schedule (on Mon 9 Nov 2026 every scheduled ledger run started after
-      # midnight). ledger/capture_request.json there records the request (once a day); the ledger itself
-      # then runs on this repo's runner (ledger_run.yml, mode capture) and works on the private repo - 29 Dec 2026.
+      # midnight). Writing ledger/capture_request.json there starts it.
       - name: Ask the ledger to capture today's trades
         if: always()
         continue-on-error: true
         env:
           SECRETS_REPO_PAT: ${{ secrets.SECRETS_REPO_PAT }}
           SECRETS_REPO: ${{ secrets.SECRETS_REPO }}
-          GH_TOKEN: ${{ github.token }}
         run: |
-          rm -f "$RUNNER_TEMP/capture_requested"
           python - <<'PY'
           import base64, datetime, json, os, sys, urllib.request
           sys.path.insert(0, "scripts")
@@ -431,23 +419,10 @@ jobs:
           req = _rq(data=json.dumps(body).encode(), method="PUT")
           try:
               with urllib.request.urlopen(req, timeout=30) as r:
-                  print(f"Capture requested ({r.status}).")
-              open(os.path.join(os.environ.get("RUNNER_TEMP", "."), "capture_requested"), "w").close()
+                  print(f"Capture requested ({r.status}) — the Trade Ledger starts now.")
           except Exception as e:
               print(f"::warning::Could not request the capture ({type(e).__name__}); the evening schedule will still run it.")
           PY
-          if [ -f "$RUNNER_TEMP/capture_requested" ]; then
-            started=""
-            for try in 1 2 3 4; do
-              gh workflow run ledger_run.yml -R "$GITHUB_REPOSITORY" --ref main -f mode=capture > /dev/null 2>&1 && { started=1; break; }
-              [ "$try" -lt 4 ] && sleep 20
-            done
-            # once a day: the timer that starts the evening ledger runs on time (GitHub's own schedule runs hours late)
-            gh workflow run ledger_timer.yml -R "$GITHUB_REPOSITORY" --ref main > /dev/null 2>&1 \
-              || echo "::warning::Could not start the evening ledger timer; ledger_run.yml's own schedule remains."
-            if [ -n "$started" ]; then echo "The Trade Ledger starts now (on this repo's runner)."
-            else echo "::warning::Could not start the ledger run; the evening schedule will still run it."; fi
-          fi
 
       # A run that fails during market hours (e.g. a successor whose setup step fails) would
       # otherwise stop prices and alerts silently (review E8). A lost runner runs no step at all.
