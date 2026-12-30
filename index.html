@@ -356,7 +356,7 @@ const GITHUB_USER = "jami85in";
 const GITHUB_REPO = "nse-tracker";
 const GITHUB_API = `https://api.github.com/repos/${GITHUB_USER}/${GITHUB_REPO}/contents/data`;
 const RAW_BASE = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_REPO}/main/data`;
-const BUILD_VERSION = "2026-12-26.1";
+const BUILD_VERSION = "2026-12-30.1";
 const NSE_SPECIAL_SESSIONS = { "2026-11-08": [14 * 60 + 20, 15 * 60 + 30, "Muhurat trading"] };
 const NSE_HOLIDAYS = { "2026-11-10": "Diwali Balipratipada", "2026-11-24": "Guru Nanak Jayanti", "2026-12-25": "Christmas", "2027-01-26": "Republic Day", "2027-03-10": "Id-Ul-Fitr (Ramadan Eid)", "2027-03-22": "Holi", "2027-03-26": "Good Friday", "2027-04-14": "Dr. Baba Saheb Ambedkar Jayanti", "2027-04-15": "Shri Ram Navami", "2027-04-19": "Shri Mahavir Jayanti", "2027-05-17": "Bakri Id", "2027-06-16": "Muharram", "2027-10-29": "Diwali Laxmi Pujan" };
 function nseMarketOpenNow() {
@@ -2774,7 +2774,7 @@ const shortDay = (iso) => {
   const d = /* @__PURE__ */ new Date(iso + "T00:00:00Z");
   return `${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.getUTCDay()]} ${d.getUTCDate()} ${MONTH_ABBR[d.getUTCMonth()]}`;
 };
-function profitPeriods(sales, today = istToday(), divs = []) {
+function profitPeriods(sales, today = istToday(), divs = [], fno = []) {
   const d = /* @__PURE__ */ new Date(today + "T00:00:00Z"), y = d.getUTCFullYear(), m = d.getUTCMonth();
   const iso = (dt_) => dt_.toISOString().slice(0, 10);
   const wk = new Date(d);
@@ -2791,7 +2791,8 @@ function profitPeriods(sales, today = istToday(), divs = []) {
   return P.map((p) => {
     const xs = sales.filter((s) => s.d >= p.from && s.d <= today);
     const tp = xs.reduce((a, s) => a + tradePnl(s), 0), div = divsIn(divs, p.from, today);
-    return { ...p, n: xs.length, tp, div, sum: tp + div, fifo: xs.reduce((a, s) => a + (s.pnl || 0), 0) };
+    const fx = (fno || []).filter((c) => c && typeof c.pnl === "number" && c.d >= p.from && c.d <= today), fo = fx.reduce((a, c) => a + c.pnl, 0);
+    return { ...p, n: xs.length, tp, div, nf: fx.length, fno: fo, sum: tp + div + fo, fifo: xs.reduce((a, s) => a + (s.pnl || 0), 0) };
   });
 }
 function SwingLevels({ ledger, livePrices, pricesStale }) {
@@ -2969,16 +2970,16 @@ function TodayOrders({ ledger, livePrices }) {
   }), /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, fontSize: 10, marginTop: 6 } }, open.length, " pending · ", done.length, " filled · ", rej.length, " rejected", rej.length ? ` (${rej.map((o) => o.symbol).join(", ")})` : ""));
 }
 function ProfitStrip({ ledger }) {
-  const P = profitPeriods(ledger.sales || [], istToday(), ledger.dividends || []);
+  const P = profitPeriods(ledger.sales || [], istToday(), ledger.dividends || [], (ledger.fno || {}).closed || []);
   const fy = P[3], hasTp = (ledger.sales || []).some((s) => typeof s.tp === "number");
   return /* @__PURE__ */ React.createElement("div", { style: { marginTop: 12 } }, /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, fontSize: 10, letterSpacing: 1, marginBottom: 6 } }, "PROFIT BOOKED · AFTER CHARGES"), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(2,1fr)", gap: 10 } }, P.map((p) => /* @__PURE__ */ React.createElement(
     Stat,
     {
       key: p.key,
       label: p.label,
-      value: p.n || p.div ? sgnRs(p.sum) : "₹0",
-      color: !p.n && !p.div ? T.muted : p.sum >= 0 ? T.green : T.red,
-      sub: `${p.n ? `${p.n} sale${p.n > 1 ? "s" : ""}` : "no sales"}${p.div ? ` + dividends ${rs(p.div)}` : ""} · ${p.sub}`
+      value: p.n || p.div || p.nf ? sgnRs(p.sum) : "₹0",
+      color: !p.n && !p.div && !p.nf ? T.muted : p.sum >= 0 ? T.green : T.red,
+      sub: `${p.n ? `${p.n} sale${p.n > 1 ? "s" : ""}` : "no sales"}${p.div ? ` + dividends ${rs(p.div)}` : ""}${p.nf ? ` + F&O ${sgnRs(Math.round(p.fno))}` : ""} · ${p.sub}`
     }
   ))), hasTp && Math.abs(fy.fifo - fy.tp) >= 1 && /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, fontSize: 10, marginTop: 6, lineHeight: 1.5 } }, "A sale while you keep the stock counts against the shares you bought last. For tax (FIFO, oldest shares first) the same sales come to ", sgnRs(fy.fifo), " this year (dividends not included) — 📒 Ledger has that split."));
 }
@@ -3064,7 +3065,9 @@ function AutoPortfolio({ ledger, livePrices, scanData }) {
   const fyDivs = (ledger.dividends || []).filter((d) => !d.buyback && fyOfDate(d.ex_date) === fy);
   const bookedSales = sales.reduce((a, s) => a + tradePnl(s), 0);
   const fyDiv = fyDivs.reduce((a, d) => a + (d.gross || 0), 0);
-  const booked = bookedSales + fyDiv;
+  const fnoFy = ((ledger.fno || {}).closed || []).filter((c) => c && c.fy === fy && typeof c.pnl === "number");
+  const fnoBooked = fnoFy.reduce((a, c) => a + c.pnl, 0);
+  const booked = bookedSales + fyDiv + fnoBooked;
   const bookedFifo = sales.reduce((a, s) => a + (s.pnl || 0), 0);
   const exits = sales.filter((s) => s.kind === "delivery" && !s.rebought || s.kind === "buyback" || s.kind === "write-off" || s.kind === "removed");
   const wins = exits.filter((s) => tradePnl(s) > 0), losses = exits.filter((s) => tradePnl(s) <= 0);
@@ -3099,7 +3102,7 @@ function AutoPortfolio({ ledger, livePrices, scanData }) {
       label: `Booked P&L ${fy}`,
       value: sgnRs(booked),
       color: booked >= 0 ? T.green : T.red,
-      sub: `${sales.length} sales${fyDiv ? ` + dividends ${rs(fyDiv)}` : ", after charges"}${Math.abs(bookedFifo - bookedSales) >= 1 ? ` · tax (FIFO) sales ${sgnRs(bookedFifo)}` : ""}`
+      sub: `${sales.length} sales${fyDiv ? ` + dividends ${rs(fyDiv)}` : ", after charges"}${fnoFy.length ? ` + F&O ${sgnRs(Math.round(fnoBooked))}` : ""}${Math.abs(bookedFifo - bookedSales) >= 1 ? ` · tax (FIFO) sales ${sgnRs(bookedFifo)}` : ""}`
     }
   ), /* @__PURE__ */ React.createElement(Stat, { label: `Dividends ${fy}`, value: rs(fyR.dividends_gross || 0), color: T.green, sub: [fyR.charges ? `charges ${rs(fyR.charges)}` : null, (() => {
     const bb = (ledger.dividends || []).filter((d) => d && d.buyback && fyOfDate(d.ex_date) === fy).reduce((a, d) => a + (d.gross || 0), 0);
