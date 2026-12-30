@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-29 17:46 IST",
+ "updated": "2026-12-30 17:10 IST",
  "note": "Squeezes that traded at or under their stop (entry less 7%, daily low). Each is a closed, losing signal.",
  "stopped": [
   {
@@ -309,6 +309,39 @@
    "stopped_price": 489.37,
    "result_pct": -7.0,
    "recorded": "2026-12-29"
+  },
+  {
+   "symbol": "ASIANPAINT",
+   "list": "countertrend",
+   "entry_date": "2026-12-11",
+   "entry_price": 2616.6,
+   "stop": 2433.44,
+   "stopped_date": "2026-12-30",
+   "stopped_price": 2433.44,
+   "result_pct": -7.0,
+   "recorded": "2026-12-30"
+  },
+  {
+   "symbol": "LICI",
+   "list": "countertrend",
+   "entry_date": "2026-12-15",
+   "entry_price": 416.25,
+   "stop": 387.11,
+   "stopped_date": "2026-12-30",
+   "stopped_price": 387.11,
+   "result_pct": -7.0,
+   "recorded": "2026-12-30"
+  },
+  {
+   "symbol": "TSFINV",
+   "list": "countertrend",
+   "entry_date": "2026-12-24",
+   "entry_price": 450.1,
+   "stop": 418.59,
+   "stopped_date": "2026-12-30",
+   "stopped_price": 418.59,
+   "result_pct": -7.0,
+   "recorded": "2026-12-30"
   }
  ]
 }
