@@ -363,7 +363,7 @@ const RAW_BASE    = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_R
 // instead of requiring a manual file diff to find out. This exists because
 // PWA/service-worker caching has repeatedly made "is this actually deployed
 // yet" the hardest part of diagnosing issues in this app.
-const BUILD_VERSION = "2026-12-31.2";
+const BUILD_VERSION = "2026-12-31.3";
 
 // NSE trading calendar — keep in step with scripts/market_session.py.
 // Special sessions on a weekend (Diwali Muhurat) and weekday holidays.
@@ -9054,7 +9054,7 @@ function App() {
           )}
 
           {tab === "cycles" && (
-            <CyclesPage holdings={[...holdings, ...mfFutHeld(appLedger.fno)]} positions={positions} onRecordBuy={handleConfirmInvest} livePrices={livePrices} pricesStale={pricesStale} />
+            <CyclesPage holdings={[...holdings, ...mfFutHeld(appLedger && appLedger.fno)]} positions={positions} onRecordBuy={handleConfirmInvest} livePrices={livePrices} pricesStale={pricesStale} />
           )}
 
           {tab === "guide" && (
