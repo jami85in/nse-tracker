@@ -363,7 +363,7 @@ const RAW_BASE    = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_R
 // instead of requiring a manual file diff to find out. This exists because
 // PWA/service-worker caching has repeatedly made "is this actually deployed
 // yet" the hardest part of diagnosing issues in this app.
-const BUILD_VERSION = "2026-12-30.1";
+const BUILD_VERSION = "2026-12-30.2";
 
 // NSE trading calendar — keep in step with scripts/market_session.py.
 // Special sessions on a weekend (Diwali Muhurat) and weekday holidays.
@@ -4587,6 +4587,7 @@ function AutoPortfolio({ ledger, livePrices, scanData }) {
   const fyDiv = fyDivs.reduce((a, d) => a + (d.gross || 0), 0);
   const fnoFy = (((ledger.fno || {}).closed) || []).filter(c => c && c.fy === fy && typeof c.pnl === "number");
   const fnoBooked = fnoFy.reduce((a, c) => a + c.pnl, 0);
+  const fnoOpen = fnoOpenMtm(ledger.fno, livePrices), unreal = value - invested + (fnoOpen ? fnoOpen.mtm : 0);   // open F&O counted, named beside (30 Dec 2026)
   const booked = bookedSales + fyDiv + fnoBooked;   // F&O included, as in the digest and the year table (30 Dec 2026)
   const bookedFifo = sales.reduce((a, s) => a + (s.pnl || 0), 0);
   const exits = sales.filter(s => (s.kind === "delivery" && !s.rebought) || s.kind === "buyback" || s.kind === "write-off" || s.kind === "removed");
@@ -4617,8 +4618,8 @@ function AutoPortfolio({ ledger, livePrices, scanData }) {
         <div style={{ color: T.muted, fontSize: 11, letterSpacing: 1, marginBottom: 10 }}>FROM YOUR TRADES · LEDGER {ledgerRunStamp(ledger) || (ledger.sources && ledger.sources.holdings_snapshot) || "—"}</div>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(2,1fr)", gap: 12 }}>
           <Stat label="Holdings value" value={rs(value)} sub={priced.length < H.length ? `${priced.length} of ${H.length} stocks · ${H.length - priced.length} without a price left out` : `${H.length} stocks`} />
-          <Stat label="Unrealised P&L" value={sgnRs(value - invested)} color={value - invested >= 0 ? T.green : T.red}
-            sub={invested ? `${pct((value / invested - 1) * 100)} on shares still held, vs FIFO rate` : null} />
+          <Stat label="Unrealised P&L" value={sgnRs(unreal)} color={unreal >= 0 ? T.green : T.red}
+            sub={invested || fnoOpen ? `${invested ? `shares ${fnoOpen ? `${sgnRs(Math.round(value - invested))} · ` : ""}${pct((value / invested - 1) * 100)} on shares still held, vs FIFO rate` : ""}${fnoOpen ? `${invested ? " + " : ""}open F&O ${sgnRs(Math.round(fnoOpen.mtm))}` : ""}` : null} />
           <Stat label={`Booked P&L ${fy}`} value={sgnRs(booked)} color={booked >= 0 ? T.green : T.red}
             sub={`${sales.length} sales${fyDiv ? ` + dividends ${rs(fyDiv)}` : ", after charges"}${fnoFy.length ? ` + F&O ${sgnRs(Math.round(fnoBooked))}` : ""}${Math.abs(bookedFifo - bookedSales) >= 1 ? ` · tax (FIFO) sales ${sgnRs(bookedFifo)}` : ""}`} />
           <Stat label={`Dividends ${fy}`} value={rs(fyR.dividends_gross || 0)} color={T.green} sub={[fyR.charges ? `charges ${rs(fyR.charges)}` : null, (() => { const bb = (ledger.dividends || []).filter(d => d && d.buyback && fyOfDate(d.ex_date) === fy).reduce((a, d) => a + (d.gross || 0), 0); return bb ? `incl. buyback ${rs(bb)}, not in booked` : null; })()].filter(Boolean).join(" · ") || null} />
@@ -5809,6 +5810,16 @@ function fnoLive(r, livePrices) {
   if (!(est > 0) || Math.abs(est - r.price) < 0.005) return r;
   const mtm = Math.round((est - r.avg) * r.qty * 100) / 100;
   return { ...r, ledger_price: r.price, price: est, mtm, mtm_pct: Math.round(mtm / (Math.abs(r.qty) * r.avg) * 10000) / 100, est: true, est_at: at.slice(11, 16) };
+}
+// What the open F&O positions are worth against their cost right now - the same figure the F&O card shows
+// (estimated from the live share price when it can be, else the ledger's). null when there is nothing open.
+function fnoOpenMtm(f, livePrices) {
+  if (!f || !Array.isArray(f.open)) return null;
+  const open = f.open.filter(r => r && r.c).map(r => fnoLive(r, livePrices)), rows = open.filter(r => !r.expired);
+  if (!rows.length) return null;
+  const num = v => typeof v === "number";
+  const v = open.some(r => r.est) && rows.every(r => num(r.mtm)) ? Math.round(rows.reduce((a, r) => a + r.mtm, 0) * 100) / 100 : f.open_mtm;
+  return num(v) ? { mtm: v, n: rows.length } : null;
 }
 function FnoCard({ f, livePrices }) {
   const [all, setAll] = useState(false);
