@@ -363,7 +363,7 @@ const RAW_BASE    = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_R
 // instead of requiring a manual file diff to find out. This exists because
 // PWA/service-worker caching has repeatedly made "is this actually deployed
 // yet" the hardest part of diagnosing issues in this app.
-const BUILD_VERSION = "2026-12-30.2";
+const BUILD_VERSION = "2026-12-31.1";
 
 // NSE trading calendar — keep in step with scripts/market_session.py.
 // Special sessions on a weekend (Diwali Muhurat) and weekday holidays.
@@ -4604,7 +4604,11 @@ function AutoPortfolio({ ledger, livePrices, scanData }) {
   fyDivs.forEach(d => { const m = d.ex_date.slice(0, 7); if (m in byMonth) byMonth[m] += d.gross || 0; });
   const maxAbs = Math.max(1, ...Object.values(byMonth).map(Math.abs));
 
-  const shown = showAll ? sales : sales.slice(0, 15);
+  // F&O rows sit in the same two lists as the shares (owner, 31 Dec 2026): open positions after the shares, closed trades by date among the sales.
+  const fnoOpenRows = (((ledger.fno || {}).open) || []).filter(r => r && r.c).map(r => fnoLive(r, livePrices));
+  const listed = fnoFy.length ? [...sales, ...fnoFy.filter(c => c.c && c.d).map(c => ({ ...c, _fno: true }))].sort((a, b) => String(b.d).localeCompare(String(a.d))) : sales;
+  const nFnoListed = listed.length - sales.length;
+  const shown = showAll ? listed : listed.slice(0, 15);
   return (
     <div>
       <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 12, padding: "2px 14px 14px", marginBottom: 12 }}>
@@ -4662,7 +4666,7 @@ function AutoPortfolio({ ledger, livePrices, scanData }) {
         </div>
       </div>
 
-      <div style={{ color: T.text, fontWeight: 700, marginBottom: 8, fontSize: 14 }}>Open positions ({H.length})</div>
+      <div style={{ color: T.text, fontWeight: 700, marginBottom: 8, fontSize: 14 }}>Open positions ({H.length}{fnoOpenRows.length ? ` + ${fnoOpenRows.length} F&O` : ""})</div>
       {H.map(({ h, px, r, pnl, days, sig }) => { const nv = niftyHold(h, px), nc = niftyCol(nv.k); return (
         <div key={h.symbol} data-hold-nifty={nv.k || "none"} style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", background: niftyTint(nc), borderLeft: `3px solid ${r == null ? T.border : r >= 0 ? T.green : T.red}`, borderRadius: 6, marginBottom: 6 }}>
           <div style={{ minWidth: 0, flex: 1 }}>
@@ -4683,10 +4687,49 @@ function AutoPortfolio({ ledger, livePrices, scanData }) {
           </div>
         </div>
       ); })}
+      {fnoOpenRows.map(r => { const ok = typeof r.mtm === "number", c = !ok || Math.round(r.mtm) === 0 ? T.border : r.mtm > 0 ? T.green : T.red; return (
+        <div key={`fno-${r.acct || ""}-${r.c}`} data-hold-fno={r.c} style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", borderLeft: `3px solid ${c}`, borderRadius: 6, marginBottom: 6 }}>
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+              <span style={{ fontFamily: "monospace", fontWeight: 700, fontSize: 13, color: T.text }}>{r.c}</span>
+              <Pill label="F&O" color={T.warn} />
+              {r.acct && <Pill label={String(r.acct).toUpperCase()} color={T.accent} />}
+              {r.expired && <Pill label="EXPIRED" color={T.red} />}
+            </div>
+            <div style={{ color: T.muted, fontSize: 10, marginTop: 1 }}>
+              {r.side} {Math.abs(r.qty)} · avg {rs(r.avg)} (last bought first) → {typeof r.price === "number" ? `${r.est || r.approx ? "≈ " : "now "}${rs(r.price)}` : "no price"}{r.opened ? ` · since ${r.opened}` : ""}{r.expiry ? ` · ${r.expired ? "expired" : "expires"} ${r.expiry}${r.expiry_exact ? "" : " (expected)"}` : ""}
+            </div>
+            <div style={{ color: T.muted, fontSize: 10, marginTop: 1 }}>Not booked, before charges · no bank-deposit or Nifty comparison: no shares were bought with it</div>
+          </div>
+          <div style={{ textAlign: "right", flexShrink: 0 }}>
+            <div style={{ color: ok ? (r.mtm >= 0 ? T.green : T.red) : T.muted, fontWeight: 800, fontSize: 13 }}>{typeof r.mtm_pct === "number" ? pct(r.mtm_pct) : "—"}</div>
+            <div style={{ color: T.muted, fontSize: 10 }}>{ok ? `${r.est || r.approx ? "≈ " : ""}${sgnRs(r.mtm)}` : ""}</div>
+          </div>
+        </div>
+      ); })}
 
-      <div style={{ color: T.text, fontWeight: 700, margin: "18px 0 8px", fontSize: 14 }}>Sales in {fy} ({sales.length})</div>
-      {sales.length === 0 && <div style={{ color: T.muted, fontSize: 12, padding: "6px 0" }}>No sales in this year.</div>}
-      {shown.map((s, i) => { const nv = niftyRow(s, s.pnl), nc = niftyCol(nv.k); return (
+      <div style={{ color: T.text, fontWeight: 700, margin: "18px 0 8px", fontSize: 14 }}>Sales in {fy} ({sales.length}{nFnoListed ? ` + ${nFnoListed} F&O` : ""})</div>
+      {listed.length === 0 && <div style={{ color: T.muted, fontSize: 12, padding: "6px 0" }}>No sales in this year.</div>}
+      {shown.map((s, i) => { if (s._fno) return (
+        <div key={`fno-${s.acct || ""}-${s.c}-${s.d}-${s.opened}-${i}`} data-sale-fno={s.c} style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", borderLeft: `3px solid ${s.pnl >= 0 ? T.green : T.red}`, borderRadius: 6, marginBottom: 6 }}>
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+              <span style={{ fontFamily: "monospace", fontWeight: 700, fontSize: 13, color: T.text }}>{s.c}</span>
+              <Pill label="F&O" color={T.warn} />
+              {s.acct && <Pill label={String(s.acct).toUpperCase()} color={T.accent} />}
+              {s.intraday && <Pill label="⚡ INTRADAY" color={T.warn} />}
+            </div>
+            <div style={{ color: T.muted, fontSize: 10, marginTop: 1 }}>
+              {s.d} · {s.side} {s.q} · {s.side === "short" ? `sold ${rs(s.sell)}, bought back ${rs(s.buy)}` : `${rs(s.buy)} → ${rs(s.sell)}`}{s.intraday ? "" : ` · held ${s.days}d`}
+            </div>
+            <div style={{ color: T.muted, fontSize: 10, marginTop: 1 }}>vs the lots bought last · charges {rs(Math.round(s.charges || 0))}</div>
+          </div>
+          <div style={{ textAlign: "right", flexShrink: 0 }}>
+            <div style={{ color: s.pnl >= 0 ? T.green : T.red, fontWeight: 800, fontSize: 13 }}>{sgnRs(s.pnl)}</div>
+            <div style={{ color: T.muted, fontSize: 10 }}>{s.buy > 0 && s.sell > 0 ? pct((s.side === "short" ? s.buy && (s.sell / s.buy - 1) : s.sell / s.buy - 1) * 100) : ""}</div>
+          </div>
+        </div>
+      ); const nv = niftyRow(s, s.pnl), nc = niftyCol(nv.k); return (
         <div key={`${s.d}-${s.s}-${s.kind}-${i}`} data-sale-nifty={nv.k || "none"} style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", background: niftyTint(nc), borderLeft: `3px solid ${tradePnl(s) >= 0 ? T.green : T.red}`, borderRadius: 6, marginBottom: 6 }}>
           <div style={{ minWidth: 0, flex: 1 }}>
             <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
@@ -4714,9 +4757,9 @@ function AutoPortfolio({ ledger, livePrices, scanData }) {
           </div>
         </div>
       ); })}
-      {sales.length > 15 && (
+      {listed.length > 15 && (
         <div onClick={() => setShowAll(v => !v)} style={{ color: T.accent, fontSize: 12, textAlign: "center", padding: 8, cursor: "pointer" }}>
-          {showAll ? "Show fewer" : `Show all ${sales.length} sales`}
+          {showAll ? "Show fewer" : `Show all ${sales.length} sales${nFnoListed ? ` + ${nFnoListed} F&O` : ""}`}
         </div>
       )}
       <div style={{ color: T.muted, fontSize: 10, marginTop: 12, lineHeight: 1.6 }}>
