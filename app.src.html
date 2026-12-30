@@ -363,7 +363,7 @@ const RAW_BASE    = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_R
 // instead of requiring a manual file diff to find out. This exists because
 // PWA/service-worker caching has repeatedly made "is this actually deployed
 // yet" the hardest part of diagnosing issues in this app.
-const BUILD_VERSION = "2026-12-31.3";
+const BUILD_VERSION = "2026-12-31.4";
 
 // NSE trading calendar — keep in step with scripts/market_session.py.
 // Special sessions on a weekend (Diwali Muhurat) and weekday holidays.
@@ -3112,6 +3112,38 @@ function fetchCyclesLong() {
   if (!_cyLong) _cyLong = fetch(`${RAW_BASE}/cycles_long.json?t=${Date.now()}`).then(r => (r.ok ? r.json() : null)).catch(() => null);
   return _cyLong;
 }
+// Futures and options (owner, 31 Dec 2026: "an indication ... for the stocks which has FnO"). data/fno_stocks.json is
+// refreshed by scripts/fno_stocks.py from Kite's contract list. Display and a filter only: no grade, order or count uses
+// it. No file yet (404): fno is null, so there are no tags, no filter and no legend. A file that can't be read just now
+// gives "error": the tab says so, because a stock with no tag would otherwise read as one with no F&O.
+const CY_FNO = "#A78BFA";
+async function fetchCyFno() {
+  try {
+    const res = await fetch(`${RAW_BASE}/fno_stocks.json?t=${Date.now()}`);
+    if (res.status === 404) return null;
+    const x = res.ok ? await res.json() : null;
+    if (!x || !/^\d{4}-\d{2}-\d{2}$/.test(x.as_of || "") || !x.stocks || typeof x.stocks !== "object" || !Object.keys(x.stocks).length) return "error";
+    const age = Math.round((Date.parse(istToday()) - Date.parse(x.as_of)) / 86400000);
+    return Number.isFinite(age) ? { stocks: x.stocks, asOf: x.as_of, old: age > 10 } : "error";
+  } catch { return "error"; }
+}
+const cyFno = (fno, sym) => { const r = fno && Object.prototype.hasOwnProperty.call(fno.stocks, sym) ? fno.stocks[sym] : null; return r && typeof r === "object" ? r : null; };
+function CyFnoTag({ fno, symbol, gap = 6 }) {
+  return cyFno(fno, symbol) ? <span data-fno-tag={symbol} title="Futures and options trade on this stock" style={{ whiteSpace: "nowrap", fontSize: 9, fontWeight: 800, color: CY_FNO, border: `1px solid ${CY_FNO}`, borderRadius: 0, padding: "0 4px", marginLeft: gap }}>F&O</span> : null;
+}
+// The tiny version, for calendar chips and names inside a sentence.
+function CyFnoMark({ fno, symbol }) {
+  return cyFno(fno, symbol) ? <span data-fno-mark={symbol} title="Futures and options trade on this stock" style={{ color: CY_FNO, fontSize: 9, fontWeight: 800 }}>{" "}F</span> : null;
+}
+// Lot of the nearest future x the price: the value of shares one contract stands for, not the margin.
+function CyFnoLine({ fno, symbol, livePrice, close }) {
+  const r = cyFno(fno, symbol), ok = v => typeof v === "number" && isFinite(v) && v > 0;
+  if (!r || !ok(r.lot)) return null;
+  const p = ok(livePrice) ? livePrice : ok(close) ? close : null;
+  return <div data-fno-line={symbol} style={{ color: T.muted, fontSize: 11, marginTop: 3 }}>
+    F&O{r.options === false ? " (futures only)" : ""}: lot {r.lot.toLocaleString("en-IN")}{p ? ` · one lot ≈ ${rsShort(r.lot * p).replace(/(L|Cr)$/, " $1")} of stock (contract value, not the margin)` : ""}{fno.old ? ` · list from ${cyDate(fno.asOf)}` : ""}
+  </div>;
+}
 const cyYear = d => (d ? d.slice(0, 4) : "");
 // beat_rate is counted only over seasons that have a market figure (cycles.py), so use that count, not n
 const cyMktN = lv => (Array.isArray(lv.by_year) ? lv.by_year.filter(r => Array.isArray(r) && typeof r[2] === "number").length : lv.n);
@@ -3253,7 +3285,7 @@ function cyBandReliability(stocks) {
   return out;
 }
 
-function CycleDetail({ symbol, summaryRow, held, onClose, sizeNote, onBuy, longRow, longMeta, sig, livePrice, pricesStale, oos }) {
+function CycleDetail({ symbol, summaryRow, held, onClose, sizeNote, onBuy, longRow, longMeta, sig, livePrice, pricesStale, oos, fno }) {
   const [d, setD] = useState(null);
   const [err, setErr] = useState(null);
   useEffect(() => {
@@ -3278,8 +3310,9 @@ function CycleDetail({ symbol, summaryRow, held, onClose, sizeNote, onBuy, longR
       <div style={{ position: "sticky", top: 0, background: T.surface, borderBottom: `1px solid ${T.border}`, padding: "12px 14px", display: "flex", alignItems: "center", gap: 10, zIndex: 2 }}>
         <button onClick={onClose} style={{ background: "none", border: "none", color: T.accent, fontSize: 22, cursor: "pointer", padding: 0 }}>←</button>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontWeight: 800, fontSize: 16, color: T.text }}>{symbol} {held && <span style={{ fontSize: 10, color: "#000", background: T.warn, borderRadius: 6, padding: "1px 6px", marginLeft: 4 }}>YOU HOLD</span>}</div>
+          <div style={{ fontWeight: 800, fontSize: 16, color: T.text }}>{symbol}<CyFnoTag fno={fno} symbol={symbol} /> {held && <span style={{ fontSize: 10, color: "#000", background: T.warn, borderRadius: 6, padding: "1px 6px", marginLeft: 4 }}>YOU HOLD</span>}</div>
           <div style={{ color: T.muted, fontSize: 11 }}>{summaryRow && cyCr(summaryRow.mcap_cr) ? `mcap ${cyCr(summaryRow.mcap_cr)} · ` : ""}{d ? `as of ${cyDate(d.as_of)} · ${cyRs(d.last_close)}` : "loading…"}</div>
+          <CyFnoLine fno={fno} symbol={symbol} livePrice={livePrice} close={d ? d.last_close : summaryRow && summaryRow.last_close} />
           <DeliveryLine symbol={symbol} />
           <ResearchLinks symbol={symbol} />
         </div>
@@ -3563,7 +3596,7 @@ const csHistWord = h => (!CS_STOCH_SCORE || !h || !h.n || h.n < CS_HIST_MIN ? ""
 // can find the turn of a falling stock. 2,560 combinations were tested; none was proven. The nightly file's turn block
 // lists heavily sold stocks (RSI 14 under 30, 30%+ under the 60-session high) and marks a hammer. Display only.
 const CS_TURN_NOTE = "Not a buy signal. Full pattern: RSI 14 below 30, 30% or more below the 60-session high, and a hammer (a strong recovery from the day's low). We tested 2,560 combinations of price, volume and Stoch RSI signals on 1,646 stocks (patterns picked on 2015 to 2022 prices, then judged on 2023 to 2026, after costs). None reliably found the turn. This one averaged +1.05% a trade (459 trades, +10% target or -7% stop within 20 sessions, 52% won), but without its two best days the gain was zero, and counting each day once it was about zero. Stoch RSI below 2 alone lost about 0.4% a trade under the same rule. Heavy volume alone was no better than the average stock. Checked here: stocks with a known market value of ₹1,000 crore or more (the test used turnover instead, and counted only the first signal in 20 sessions). Delisted stocks are missing from the test, which flatters it.";
-function CyTurnSection({ sig, held }) {
+function CyTurnSection({ sig, held, fno }) {
   const t = sig && !sig.loading && !sig.nokey && !sig.err && sig.nightly && sig.nightly.turn;
   if (!t || typeof t !== "object") return null;
   const box = (hot, kids) => <div data-turn-section style={{ background: T.card, border: `1px solid ${hot ? T.blast : T.border}`, borderRadius: 10, padding: 12, marginBottom: 8 }}>
@@ -3584,18 +3617,18 @@ function CyTurnSection({ sig, held }) {
       : <div style={{ color: T.text, fontSize: 12, marginTop: 6 }}>Full pattern at the {day} close ({sgAll.length} of {t.checked || 0} checked):</div>}
     {sg.map(x => (
       <div key={x.symbol} data-turn-row={x.symbol} style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "7px 0", borderTop: `1px solid ${T.border}`, marginTop: 6, alignItems: "baseline" }}>
-        <span style={{ minWidth: 0, overflowWrap: "anywhere" }}><b style={{ color: T.text, fontSize: 14 }}>{x.symbol}</b>{hold(x.symbol)}
+        <span style={{ minWidth: 0, overflowWrap: "anywhere" }}><b style={{ color: T.text, fontSize: 14 }}>{x.symbol}</b><CyFnoTag fno={fno} symbol={x.symbol} />{hold(x.symbol)}
           <span style={{ color: T.muted, fontSize: 11, display: "block" }}>RSI {fmt(x.rsi14, 1)} · {fmt(x.below_high_pct, 0)}% below its 60-session high · hammer</span></span>
         <span style={{ whiteSpace: "nowrap", color: T.muted, fontSize: 11 }}>{cyRs(x.close)}</span>
       </div>
     ))}
     {sgAll.length > sg.length && <div style={{ color: T.muted, fontSize: 11 }}>and {sgAll.length - sg.length} more</div>}
-    {show.length > 0 && <div data-turn-sold style={{ color: T.muted, fontSize: 11, marginTop: 8, lineHeight: 1.7 }}>Heavily sold, no hammer at this close ({sold.length + (t.more || 0)}): {show.map((x, i) => <span key={x.symbol}>{i ? " · " : ""}<span style={{ whiteSpace: "nowrap" }}><b style={{ color: held.has(x.symbol) ? T.warn : T.text }}>{x.symbol}</b> -{fmt(x.below_high_pct, 0)}%{held.has(x.symbol) ? " (you hold)" : ""}</span></span>)}{extra > 0 ? ` · and ${extra} more` : ""}</div>}
+    {show.length > 0 && <div data-turn-sold style={{ color: T.muted, fontSize: 11, marginTop: 8, lineHeight: 1.7 }}>Heavily sold, no hammer at this close ({sold.length + (t.more || 0)}): {show.map((x, i) => <span key={x.symbol}>{i ? " · " : ""}<span style={{ whiteSpace: "nowrap" }}><b style={{ color: held.has(x.symbol) ? T.warn : T.text }}>{x.symbol}</b><CyFnoMark fno={fno} symbol={x.symbol} /> -{fmt(x.below_high_pct, 0)}%{held.has(x.symbol) ? " (you hold)" : ""}</span></span>)}{extra > 0 ? ` · and ${extra} more` : ""}</div>}
     <div style={{ color: T.muted, fontSize: 10, marginTop: 8, lineHeight: 1.5 }}>{CS_TURN_NOTE}</div>
   </>);
 }
 
-function CyStochSection({ stocks, TL, sig, held, onOpen }) {
+function CyStochSection({ stocks, TL, sig, held, onOpen, fno }) {
   if (!sig || sig.loading || sig.nokey) return null;
   const inSeason = stocks.filter(s => s.grade === "STRONG" && TL[s.symbol] && TL[s.symbol].phase === "IN_SEASON");
   const plain = msg => <div data-stoch-section style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, padding: 12, marginBottom: 8, color: T.muted, fontSize: 12 }}>📉 Stoch RSI dips: {msg}</div>;
@@ -3608,11 +3641,11 @@ function CyStochSection({ stocks, TL, sig, held, onOpen }) {
   return (
     <div data-stoch-section style={{ background: T.card, border: `1px solid ${below.length ? T.blast : T.border}`, borderRadius: 10, padding: 12, marginBottom: 8 }}>
       <div style={{ color: below.length ? T.blast : T.muted, fontSize: 11, fontWeight: 800, letterSpacing: 0.6 }}>📉 STOCH RSI DIPS · STRONG, IN SEASON</div>
-      {below.length === 0 && <div style={{ color: T.muted, fontSize: 12, marginTop: 6 }}>No in-season STRONG stock is below {CS_ST_LINE} on Stoch RSI (40/60). {rows.length} checked.{near.length ? ` Lowest: ${near.map(r => `${r.s.symbol} ${csStK(r.x.k)}`).join(" · ")}.` : ""}</div>}
+      {below.length === 0 && <div style={{ color: T.muted, fontSize: 12, marginTop: 6 }}>No in-season STRONG stock is below {CS_ST_LINE} on Stoch RSI (40/60). {rows.length} checked.{near.length ? <> Lowest: {near.map((r, i) => <React.Fragment key={r.s.symbol}>{i ? " · " : ""}{r.s.symbol}<CyFnoMark fno={fno} symbol={r.s.symbol} /> {csStK(r.x.k)}</React.Fragment>)}.</> : ""}</div>}
       {(old > 0 || none > 0) && <div style={{ color: T.warn, fontSize: 11, marginTop: 6 }}>⚠ {[old > 0 ? `${old} of ${rows.length} readings are out of date` : "", none > 0 ? `${none} stock${none === 1 ? " has" : "s have"} no reading` : ""].filter(Boolean).join(" · ")}</div>}
       {below.map(({ s, x }) => (
         <div key={s.symbol} data-stoch-row={s.symbol} onClick={() => onOpen(s.symbol)} style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "7px 0", borderTop: `1px solid ${T.border}`, marginTop: 6, cursor: "pointer", alignItems: "baseline" }}>
-          <span style={{ minWidth: 0, overflowWrap: "anywhere" }}><b style={{ color: T.text, fontSize: 14 }}>{s.symbol}</b>{held.has(s.symbol) ? <span style={{ whiteSpace: "nowrap", fontSize: 9, fontWeight: 800, color: "#000", background: T.warn, borderRadius: 5, padding: "1px 5px", marginLeft: 6 }}>YOU HOLD</span> : null}
+          <span style={{ minWidth: 0, overflowWrap: "anywhere" }}><b style={{ color: T.text, fontSize: 14 }}>{s.symbol}</b><CyFnoTag fno={fno} symbol={s.symbol} />{held.has(s.symbol) ? <span style={{ whiteSpace: "nowrap", fontSize: 9, fontWeight: 800, color: "#000", background: T.warn, borderRadius: 5, padding: "1px 5px", marginLeft: 6 }}>YOU HOLD</span> : null}
             <span style={{ color: T.muted, fontSize: 11, display: "block" }}>{csStochTxt(x)} · <b style={{ color: x.belowNow && !x.old ? T.blast : T.muted }}>{csStochState(x)}</b></span>
             {x.first.length > 0 && <span style={{ color: T.warn, fontSize: 11, display: "block" }}>🔔 {csStochSeen(x)}</span>}
             <span data-stoch-hist={s.symbol} style={{ color: T.muted, fontSize: 11, display: "block" }}>Own record: {csHistTxt(x.hist)}{csHistWord(x.hist) ? ` · ${csHistWord(x.hist)}` : ""}</span>
@@ -3677,7 +3710,7 @@ const rgHold = <span style={{ whiteSpace: "nowrap", fontSize: 9, fontWeight: 800
 // In-season STRONG stocks, plus every cycle stock the owner holds whatever its grade, season or the filters above.
 const RG_GROUPS = [["up", `Broke up in the last ${RG_RECENT} sessions`, 3], ["top", "Near the top of the range", 3], ["bottom", "Near the bottom of the range", 3],
   ["down", `Broke down in the last ${RG_RECENT} sessions`, 3], ["mid", "In the middle of the range", 0], ["gone", "Left a range earlier, no new one yet", 0], ["none", "No range to show", 0]];
-function CyRangeSection({ stocks, TL, sig, held, onOpen, livePrices, pricesStale }) {
+function CyRangeSection({ stocks, TL, sig, held, onOpen, livePrices, pricesStale, fno }) {
   const [all, setAll] = useState({});
   if (!sig || sig.loading || sig.nokey) return null;
   const box = kids => <div data-range-section style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, padding: 12, marginBottom: 8, overflowWrap: "anywhere" }}>
@@ -3706,7 +3739,7 @@ function CyRangeSection({ stocks, TL, sig, held, onOpen, livePrices, pricesStale
           {show.map(({ s, h, x }) => (
             <div key={s.symbol} data-range-row={s.symbol} onClick={() => onOpen(s.symbol)} style={{ padding: "7px 0", borderTop: `1px solid ${T.border}`, marginTop: 5, cursor: "pointer", fontSize: 11, color: T.muted, lineHeight: 1.5 }}>
               <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "baseline" }}>
-                <span style={{ minWidth: 0 }}><b style={{ color: T.text, fontSize: 14 }}>{s.symbol}</b>{h ? rgHold : null}{s.grade !== "STRONG" ? <span style={{ marginLeft: 6 }}>{String(s.grade || "").toLowerCase()}</span> : null}{season(s) ? null : <span style={{ marginLeft: 6 }}>{({ BUY_WINDOW: "in its buy month", BUY_SOON: "buy month is next", SELL_WINDOW: "in its sell month" })[(TL[s.symbol] || {}).phase] || "out of season"}</span>}</span>
+                <span style={{ minWidth: 0 }}><b style={{ color: T.text, fontSize: 14 }}>{s.symbol}</b><CyFnoTag fno={fno} symbol={s.symbol} />{h ? rgHold : null}{s.grade !== "STRONG" ? <span style={{ marginLeft: 6 }}>{String(s.grade || "").toLowerCase()}</span> : null}{season(s) ? null : <span style={{ marginLeft: 6 }}>{({ BUY_WINDOW: "in its buy month", BUY_SOON: "buy month is next", SELL_WINDOW: "in its sell month" })[(TL[s.symbol] || {}).phase] || "out of season"}</span>}</span>
                 <span style={{ whiteSpace: "nowrap" }}>{rgN(x.close) ? cyRs(x.close) : ""} <span style={{ color: x.old ? T.warn : T.muted }}>{rgDay(x.date)} close</span></span>
               </div>
               {x.state !== "none" && !x.moved && <div>{x.state === "inside" ? "Range" : "Old range"} <b style={{ color: T.text }}>{rgSpan(x)}</b> · {rgSess(x.n)}</div>}
@@ -4337,18 +4370,21 @@ function pfFnoFills(f) {
 }
 // ── F&O inside Picks (owner, 31 Dec 2026) ── One account's F&O shared out over its own picks. A trade belongs to the
 // pick of the same stock whose dates (first buy to last sale, or still open) hold the day the lot was OPENED: at most
-// one pick (the later one if two share a day). An open contract is never split: it goes whole to the pick holding its
+// one pick (the later one if two share a day). fp: the account's futures-only picks (pfFnoOnly): a share pick wins a day
+// they share; one that joins a share pick (he bought the shares later) hands its F&O to it. An open contract is never split: it goes whole to the pick holding its
 // earliest lot that is inside a pick. Shares and F&O stay apart on the pick: p.pnl is the shares part, as the ledger
 // has it (FD, Nifty, XIRR, capital and % use only that); p.fno is this; p.tot (set by the screen) is the two together.
 // Returns { by: Map(pick -> { booked, n, open (null when an open contract has no price), nOpen, approx, rows }),
 // outside: { closed, open } (stock has a pick, opened outside its dates), none: { closed, open } (no pick on it) }.
-function pfPickFno(f, picks, livePrices) {
+function pfPickFno(f, picks, livePrices, fp) {
   const out = { by: new Map(), outside: { closed: [], open: [] }, none: { closed: [], open: [] } };
   const num = Number.isFinite, day = d => (typeof d === "string" && d.length >= 10 ? d.slice(0, 10) : "");
-  const list = (picks || []).filter(p => p && p.symbol && p.start);
-  const at = (u, d) => (!d ? null : list.filter(p => p.symbol === u && p.start <= d && d <= (p.end || "9999-12-31")).sort((a, b) => b.start.localeCompare(a.start))[0] || null);
+  const list = (picks || []).filter(p => p && p.symbol && p.start), fl = fp || { cards: [], joins: [] };
+  const on = (l, u, d) => l.filter(p => p.symbol === u && p.start <= d && d <= (p.end || "9999-12-31")).sort((a, b) => b.start.localeCompare(a.start))[0] || null;
+  const joined = (u, d) => { const j = fl.joins.find(x => x.symbol === u && x.start <= d && (!x.end || d <= x.end || d <= x.joins)); return (j && list.find(p => p.symbol === u && p.start === j.joins)) || null; };
+  const at = (u, d) => (!d ? null : on(list, u, d) || joined(u, d) || on(fl.cards, u, d));
   const put = (p, r, k) => {
-    if (!p) { out[list.some(q => q.symbol === r.u) ? "outside" : "none"][k].push(r); return; }
+    if (!p) { out[list.some(q => q.symbol === r.u) || fl.cards.some(q => q.symbol === r.u) ? "outside" : "none"][k].push(r); return; }
     const x = out.by.get(p) || { booked: 0, n: 0, open: 0, nOpen: 0, approx: false, rows: [] };
     out.by.set(p, x);
     let c = x.rows.find(q => q.c === r.c);
@@ -4367,6 +4403,18 @@ function pfPickFno(f, picks, livePrices) {
   });
   return out;
 }
+// Futures-only picks (owner, 31 Dec 2026: a 🔄 Cycles stock traded only as a future counts as a pick), from the ledger's
+// returns.picks.fno_picks (older ledgers have none). cards: as pick objects with no shares in them (_fo: no capital, no
+// Nifty figure, so no comparison counts them). joins: began with a future, shares bought later: that F&O goes to the
+// share pick, which stays one card.
+function pfFnoOnly(P) {
+  const l = ((P && Array.isArray(P.fno_picks) && P.fno_picks) || []).filter(p => p && p.symbol && p.start);
+  return { joins: l.filter(p => p.joins), cards: l.filter(p => !p.joins).map(p => ({ symbol: p.symbol, source: p.source || "cycles", signal: p.signal || null, start: p.start, end: p.end || null,
+    days: p.days, first_fut_price: p.entry_price, open: false, qty_now: 0, value: 0, money_in: 0, money_out: 0, dividends: 0, capital: 0, pnl: 0, pnl_pct: null, nifty_pnl: null, nifty_pnl_pct: null, nifty_value: null,
+    flows: [], divs: [], booked: { sales: 0, sales_pnl: 0, dividends: 0, pnl: 0, cost: 0, fd: 0, nifty: 0 }, _fo: true, _asOf: P.as_of || "" })) };
+}
+// The same for the cards that only need stock, account, source and season (their own open future decides the rest).
+const pfFnoOnlyRows = P => ((P && Array.isArray(P.fno_picks) && P.fno_picks) || []).filter(p => p && p.symbol && !p.joins).map(p => ({ ...p, open: false }));
 // Booked and open of a list of F&O rows in words: "booked +₹x, open -₹y not booked".
 function pfFnoSum(x) {
   const t = [], op = x.open;
@@ -4465,7 +4513,7 @@ function PwLongTermFno({ ledger, livePrices, scanData }) {
 // Scanner flags on stocks held only as F&O, for the two alert counts on Long-term.
 const pwAlertSub = (ledger, test) => { const n = pwFnoOpen(ledger, {}).filter(x => !x.held && x.up && test(x.u)).length; return n ? `+${n} held only as F&O` : undefined; };
 // Guide: the F&O rules in plain words.
-const pfGuideFno = { title: "📈 Futures and options (F&O)", color: T.accent, body: "Futures and options are read from the same tradebooks and the evening Kite capture as your shares.\nBooked: a closed F&O trade counts in every booked-profit figure, after charges, and is named beside the shares figure ('+ F&O').\nNot booked: what an open position has gained or lost so far counts in the unrealised figures, again named beside the shares figure. It is before charges, its % is of the contract value, and between ledger runs a future's price is estimated from the share's live price (marked ≈). If any open position has no price yet, open F&O is left out of that total and the screen says so.\nFD, Nifty and XIRR: F&O is left out of these comparisons, because no money is paid for a future, only margin. The F&O figure is shown next to them. Win rate and hold time are for shares.\nA stock held only in F&O: Long-tab cards, Monitor's signal alerts, the GTT check and the Portfolio badge name or count it. Monitor's swing levels and price alerts, and the YOU HOLD marks in 🔄 Cycles, look at shares only.\nPicks: F&O on a pick's stock counts in that pick when you opened it while the pick was running. It is named beside the shares figure on the card.\nTax: F&O profit is business income, not a capital gain. It stays out of the short-term and long-term figures and the tax estimate, and has its own line. Not tax advice.\nMatching: for booked profit a closing trade is matched against the lots opened last, as for shares; the tax line matches the oldest lots first. Booked and open added together are the same either way." };
+const pfGuideFno = { title: "📈 Futures and options (F&O)", color: T.accent, body: "Futures and options are read from the same tradebooks and the evening Kite capture as your shares.\nBooked: a closed F&O trade counts in every booked-profit figure, after charges, and is named beside the shares figure ('+ F&O').\nNot booked: what an open position has gained or lost so far counts in the unrealised figures, again named beside the shares figure. It is before charges, its % is of the contract value, and between ledger runs a future's price is estimated from the share's live price (marked ≈). If any open position has no price yet, open F&O is left out of that total and the screen says so.\nFD, Nifty and XIRR: F&O is left out of these comparisons, because no money is paid for a future, only margin. The F&O figure is shown next to them. Win rate and hold time are for shares.\nA stock held only in F&O: Long-tab cards, Monitor's signal alerts, the GTT check and the Portfolio badge name or count it. Monitor's swing levels and price alerts, and the YOU HOLD marks in 🔄 Cycles, look at shares only.\nPicks: F&O on a pick's stock counts in that pick when you opened it while the pick was running. It is named beside the shares figure on the card. A 🔄 Cycles stock you trade only as a future is a pick too, tagged Futures only, with no FD or Nifty comparison.\nTax: F&O profit is business income, not a capital gain. It stays out of the short-term and long-term figures and the tax estimate, and has its own line. Not tax advice.\nMatching: for booked profit a closing trade is matched against the lots opened last, as for shares; the tax line matches the oldest lots first. Booked and open added together are the same either way." };
 // Target / exit levels for recent buys (swing trades). The ledger works them
 // out nightly (swing field on a holding); this shows how far the live price is
 // from each, nearest first. Reminders only: nothing is sold automatically.
@@ -5094,6 +5142,7 @@ function AutoTrades({ ledger }) {
 // you bought it within a week of the stock showing on the long, countertrend or watch list, or when
 // ledger/picks.csv adds it by hand (DAVANGERE, AKASH), or you bought it in its buy window on the Cycles tab.
 // F&O opened on the stock while the pick runs counts in its P&L (pfPickFno); every comparison stays shares only.
+// A Cycles stock traded only as a future is a pick too (pfFnoOnly), tagged "Futures only".
 function xirrPct(cfs) {
   // cfs: [[ISO date, amount]] from the investor's side (money in negative, money back positive)
   const f = cfs.filter(c => c[1] && isFinite(c[1])).map(([d, a]) => [Date.parse(d) / 86400000, a]).sort((a, b) => a[0] - b[0]);
@@ -5128,9 +5177,10 @@ function picksSummary(list, asOf) {
   const capital = list.reduce((a, p) => a + (p.capital || 0), 0);
   const value = list.reduce((a, p) => a + (p.value || 0), 0);
   const pnl = list.reduce((a, p) => a + (p.pnl || 0), 0);
-  const withN = list.filter(p => p.nifty_pnl != null);
-  const npnl = withN.length === list.length ? withN.reduce((a, p) => a + p.nifty_pnl, 0) : null;
-  const nvalue = withN.length === list.length ? withN.reduce((a, p) => a + (p.nifty_value || 0), 0) : null;
+  const nSh = list.filter(p => !p._fo).length, withN = list.filter(p => p.nifty_pnl != null);   // futures-only picks have no Nifty side
+  const allN = withN.length === nSh && (nSh > 0 || !list.length);
+  const npnl = allN ? withN.reduce((a, p) => a + p.nifty_pnl, 0) : null;
+  const nvalue = allN ? withN.reduce((a, p) => a + (p.nifty_value || 0), 0) : null;
   const mine = [], nifty = [];
   list.forEach(p => {
     // Nifty earns only while the pick's money was invested (the ledger's nifty_flows); older ledgers: the same flows
@@ -5330,22 +5380,30 @@ function PickCard({ p, added, acct }) {
         <div style={{ minWidth: 0 }}>
           <span style={{ fontFamily: "monospace", fontWeight: 800, fontSize: 14, color: T.text }}>{p.symbol}</span>
           <span style={{ marginLeft: 8, fontSize: 10, fontWeight: 700, color: src.color, border: `1px solid ${src.color}66`, borderRadius: 10, padding: "1px 7px", whiteSpace: "nowrap" }}>{src.label}{added && p.source !== "manual" ? " · ✋ added" : ""}</span>
+          {p._fo && <span data-pick-fo style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: T.text, border: `1px solid ${T.border}`, borderRadius: 10, padding: "1px 7px", whiteSpace: "nowrap" }}>Futures only</span>}
           {acct && <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: T.text, border: `1px solid ${T.border}`, borderRadius: 10, padding: "1px 7px", whiteSpace: "nowrap" }}>{acct}</span>}
         </div>
         <span style={{ fontSize: 10, color: pfPickOpen(p) ? T.green : T.muted, fontWeight: 700, whiteSpace: "nowrap" }}>{p.open ? "● OPEN" : pfPickOpen(p) ? "● F&O OPEN" : "CLOSED"}</span>
       </div>
-      <div style={{ marginTop: 6 }}>{p._bk && !p._bkSales
+      <div style={{ marginTop: 6 }}>{p._fo
+        ? <span style={{ display: "inline-block", fontSize: 11, fontWeight: 700, color: T.muted, border: `1px solid ${T.border}`, borderRadius: 12, padding: "2px 9px" }}>{p._bk && !(f && f.n) ? "Nothing booked yet" : "No Nifty comparison: shares only"}</span>
+        : p._bk && !p._bkSales
         ? <span data-pick-booked="none" style={{ display: "inline-block", fontSize: 11, fontWeight: 700, color: T.muted, border: `1px solid ${T.border}`, borderRadius: 12, padding: "2px 9px" }}>{p._bkHarv ? "Loss sale bought back: not booked here" : f && f.n ? (p.dividends > 0 ? "Only F&O and dividends booked so far" : "Only F&O booked so far") : p.dividends > 0 ? "Only dividends booked so far" : "Nothing booked yet"}</span>
-        : <NiftyChip v={nv} final={!!p._bk} />}{f && !(p._bk && !p._bkSales) ? <span data-pick-so style={{ color: T.muted, fontSize: 10, marginLeft: 6 }}>shares only</span> : null}</div>
+        : <NiftyChip v={nv} final={!!p._bk} />}{f && !p._fo && !(p._bk && !p._bkSales) ? <span data-pick-so style={{ color: T.muted, fontSize: 10, marginLeft: 6 }}>shares only</span> : null}</div>
       <div style={{ color: T.muted, fontSize: 11, marginTop: 4, lineHeight: 1.5 }}>
         {p.start}{p.end ? ` → ${p.end}` : ""} · {p.days} day{p.days === 1 ? "" : "s"}
         {p.open && p.qty_now ? ` · ${p.qty_now} sh @ ${rs(p.price)}${p._live ? ` live ${p._live.slice(11, 16)}` : p._gapLike ? ` (ledger price${p.price_date ? ` of ${p.price_date}` : ""}: today's price is far from it, split or bonus? re-priced after the evening ledger run)` : p._noLive ? ` (ledger price${p.price_date ? ` of ${p.price_date}` : ""}, no live price)` : ""}` : ""}
-        {s && s.list === "cycles" ? <><br />Cycles: {s.grade ? `${s.grade.toLowerCase()} pattern · ` : ""}buy month {CY_MONTHS[(s.buy_month || 1) - 1]}{s.hold_months ? `, hold ~${s.hold_months} mo` : ""}{s.entry_price ? ` · usual low ${rs(s.entry_price)}` : ""}{p.first_buy_price ? ` · your first buy ${rs(p.first_buy_price)}` : ""}{s.in_window === false ? " · bought outside the buy window" : ""}</>
+        {s && s.list === "cycles" ? <><br />Cycles: {s.grade ? `${s.grade.toLowerCase()} pattern · ` : ""}buy month {CY_MONTHS[(s.buy_month || 1) - 1]}{s.hold_months ? `, hold ~${s.hold_months} mo` : ""}{s.entry_price ? ` · usual low ${rs(s.entry_price)}` : ""}{p.first_buy_price ? ` · your first buy ${rs(p.first_buy_price)}` : ""}{p.first_fut_price ? ` · your first future ${rs(p.first_fut_price)}` : ""}{s.in_window === false ? " · bought outside the buy window" : ""}</>
          : s ? <><br />On the {LIST_NAME[s.list] || s.list} {s.seen}{s.entry_price ? ` · dashboard entry ${rs(s.entry_price)}` : ""}{p.first_buy_price ? ` · your first buy ${rs(p.first_buy_price)}` : ""}</>
            : <><br />{p.note || "added by you"}{p.first_buy_price ? ` · first buy ${rs(p.first_buy_price)}` : ""}</>}
+        {p._futFrom && <span data-pick-futfrom><br />Started with a future on {p._futFrom}, shares bought later: one pick.</span>}
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6, marginTop: 8 }}>
-        {p._bk ? <>
+        {p._fo ? <>
+          <Stat label={p._bk ? "Booked P&L" : "Your P&L"} value={sgnRs(tot)} color={tot > 0 ? T.green : tot < 0 ? T.red : T.muted} sub={p._bk ? (f && f.n ? "F&O closed" : "F&O still open") : `F&O${f && f.approx && !noPx ? ", ≈" : ""}`} />
+          <Stat label="FD 7%" value="—" color={T.muted} sub="shares only" />
+          <Stat label="Nifty" value="—" color={T.muted} sub="shares only" />
+        </> : p._bk ? <>
           <Stat label="Booked P&L" value={sgnRs(tot)} color={tot > 0 ? T.green : tot < 0 ? T.red : T.muted} sub={f && f.n ? `${p._bkSales || Math.abs(p.pnl) >= 0.5 ? `${p._bkSales ? "shares" : "dividends"} ${sgnRs(p.pnl)} + ` : ""}F&O ${sgnRs(f.booked)}${p._bkSales ? ` · ${p._bkSales} share sale${p._bkSales === 1 ? "" : "s"}${p._cost > 1 ? ` on ${lakhs(p._cost)}` : ""}` : p._bkHarv ? " · share loss moved to the buy-back" : " · no share sales yet"}` : p._bkSales ? `${p._bkSales} sale${p._bkSales === 1 ? "" : "s"}${p._cost > 1 ? ` · on ${lakhs(p._cost)}` : ""}` : p._bkHarv ? "loss moved to the buy-back" : "no sales yet"} />
           <Stat label="FD 7%, same ₹" value={p._fd != null ? sgnRs(p._fd) : "—"} color={p._fd == null ? T.muted : T.text} sub={p._fd != null ? `${p.pnl - p._fd >= 0 ? "▲ ahead" : "▼ behind"} by ${rsW(p.pnl - p._fd)}${so}` : ""} />
           <Stat label="Nifty, same ₹" value={p.nifty_pnl != null ? sgnRs(p.nifty_pnl) : "—"} color={p.nifty_pnl == null ? T.muted : p.nifty_pnl >= 0 ? T.green : T.red} sub={edge != null ? `${edge >= 0 ? "▲ ahead" : "▼ behind"} by ${rsW(edge)}${so}` : ""} />
@@ -5430,15 +5488,16 @@ function DashboardPicks({ ledger, livePrices }) {
     not_counted: parts.flatMap(x => (x.P.not_counted || []).map(n => (x.acct ? { ...n, symbol: `${n.symbol} · ${x.acct}` } : n))),
   };
   // F&O: each account's own ledger over its own picks (never the family roll-up as well), before any filter
-  parts.forEach(x => { x.fx = pfPickFno(x.led && x.led.fno, x.run.picks, livePrices); });
-  const withFno = (x, p) => { const f = x.fx.by.get(p); return f ? { ...p, fno: f } : p; };
-  const all00 = parts.flatMap(x => x.run.picks.map(p => (x.acct ? { ...withFno(x, p), _acct: x.acct } : withFno(x, p))));
+  // plus its futures-only picks (none on an older ledger); one whose F&O is not in this ledger's F&O list is not shown
+  parts.forEach(x => { x.fo = pfFnoOnly(x.P); x.fx = pfPickFno(x.led && x.led.fno, x.run.picks, livePrices, x.fo); });
+  const withFno = (x, p) => { const f = x.fx.by.get(p), j = f && x.fo.joins.find(q => q.symbol === p.symbol && q.joins === p.start); return f ? { ...p, fno: f, ...(j ? { _futFrom: j.start } : {}) } : p; };
+  const all00 = parts.flatMap(x => x.run.picks.concat(x.fo.cards.filter(p => x.fx.by.has(p))).map(p => (x.acct ? { ...withFno(x, p), _acct: x.acct } : withFno(x, p))));
   // Family view (23 Dec 2026): shares moved between family accounts are not a sale. The family ledger's pick_moves
   // say what each such move changes in a pick's booked figures (the move itself comes out; a later sale of the
   // moved shares is measured from what the giving account paid), as the month and year cards already do.
   const moves = family && Array.isArray(ledger.pick_moves) ? ledger.pick_moves.filter(m => m && typeof m.d === "string") : [];
   const all0 = !moves.length ? all00 : all00.map(p => {
-    if (!p.booked || typeof p.booked.pnl !== "number") return p;
+    if (p._fo || !p.booked || typeof p.booked.pnl !== "number") return p;
     const ms = moves.filter(m => (m.acct === p._acct || (m.acct_id && acctShort(m.acct_id) === p._acct)) && String(m.s || "").split("#")[0] === p.symbol && p.start <= m.d && m.d <= (p.end || "9999-12-31"));
     if (!ms.length) return p;
     const b = { ...p.booked };
@@ -5475,8 +5534,9 @@ function DashboardPicks({ ledger, livePrices }) {
     .sort((a, b) => (pfPickOpen(b) - pfPickOpen(a)) || b.start.localeCompare(a.start) || String(a._acct || "").localeCompare(String(b._acct || "")));
   // Sales of the picked stocks made outside every pick's dates (23 Dec 2026: an intraday trade after a pick had closed
   // was in the ledger's booked profit but in no pick): named apart under the booked total, never added into it.
+  // (inFo: a share sale inside a futures-only pick's dates is not in that pick, so it is named here too)
   const outside = (() => {
-    let v = 0, n = 0; const by = {}, used = new Set(), fo = { closed: [], open: [] };   // fo: F&O opened outside the picks' dates
+    let v = 0, n = 0, inFo = false; const by = {}, used = new Set(), fo = { closed: [], open: [] };   // fo: F&O opened outside the picks' dates
     parts.forEach(x => {
       const same = p => (p._acct || null) === (x.acct || null), mine = shown.filter(same), every = all.filter(same), since = String(x.P.since || "");
       if (mine.length) {
@@ -5488,17 +5548,18 @@ function DashboardPicks({ ledger, livePrices }) {
       ((x.led && x.led.sales) || []).forEach(sl => {
         if (!sl || sl.kind === "moved" || !sl.d || sl.d < since) return;
         const b = String(sl.s || "").split("#")[0];
-        if (!mine.some(p => p.symbol === b) || every.some(p => p.symbol === b && p.start <= sl.d && sl.d <= (p.end || "9999-12-31"))) return;   // inside any pick, also one the filters hide
+        if (!mine.some(p => p.symbol === b) || every.some(p => !p._fo && p.symbol === b && p.start <= sl.d && sl.d <= (p.end || "9999-12-31"))) return;   // inside any pick, also one the filters hide
         // Family view: a move between family accounts is not a sale, and a later sale of the moved shares takes its correction (as in the picks)
         const ms = moves.filter(m => (m.acct === x.acct || (m.acct_id && acctShort(m.acct_id) === x.acct)) && m.d === sl.d && m.s === sl.s);
         if (sl.kind === "removed" && ms.some(m => m.moved)) return;
         let t = typeof sl.tp === "number" ? sl.tp : (typeof sl.pnl === "number" ? sl.pnl : 0);
         if (sl.kind !== "intraday" && sl.kind !== "removed") ms.forEach(m => { if (!m.moved && !used.has(m)) { used.add(m); t += m.d_pnl || 0; } });
         v += t; n += 1; by[b] = (by[b] || 0) + t;
+        if (every.some(p => p._fo && p.symbol === b && p.start <= sl.d && sl.d <= (p.end || "9999-12-31"))) inFo = true;
       });
     });
     const z = t => (Math.abs(t) < 0.5 ? 0 : t);   // never "-₹0"
-    return { fo, v: z(v), n, stocks: Object.keys(by).length, top: Object.entries(by).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 4).map(([k, t]) => [k, z(t)]) };
+    return { fo, inFo, v: z(v), n, stocks: Object.keys(by).length, top: Object.entries(by).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 4).map(([k, t]) => [k, z(t)]) };
   })();
   const nBeat = shown.filter(p => nk(p) === "beat").length, nBehind = shown.filter(p => nk(p) === "behind").length;
   const list = shown.filter(p => nf === "all" || nk(p) === nf);
@@ -5534,6 +5595,7 @@ function DashboardPicks({ ledger, livePrices }) {
   const withF = shown.filter(p => p.fno), boxF = withF.length > 0, boxTot = sumTot(shown), soT = boxF ? " (shares only)" : "";
   const fB = withF.reduce((a, p) => a + p.fno.booked, 0), fO = withF.reduce((a, p) => a + (p.fno.open || 0), 0), fApx = withF.some(p => p.fno.approx && p.fno.open != null);
   const fHasB = withF.some(p => p.fno.n > 0), fHasO = withF.some(p => p.fno.nOpen > 0 && p.fno.open != null), fNoPx = withF.filter(p => p.fno.open == null).map(p => (p._acct ? `${p.symbol} (${p._acct})` : p.symbol));
+  const onlyFo = shown.length > 0 && shown.every(p => p._fo), openFo = shown.some(pfPickOpen) && shown.filter(pfPickOpen).every(p => p._fo);   // no shares in what is shown / in what is open
   const anyPickF = all.some(p => p.fno), nBooked = shown.filter(p => p._bkSales > 0 || (p.fno && p.fno.n > 0)).length;
   const bTone = B && typeof B.fd === "number" && typeof B.nifty === "number" && sold.length ? [T.red, T.warn, T.green][(B.pnl > B.fd) + (B.pnl > B.nifty)] : null;
   const bLine = (label, them, col) => {
@@ -5559,7 +5621,7 @@ function DashboardPicks({ ledger, livePrices }) {
   return (
     <div>
       <div style={{ color: T.muted, fontSize: 11, marginBottom: 10, lineHeight: 1.5 }}>
-        Stocks you bought on the dashboard's signals since {P.since} or from 🔄 Cycles{P.cycles_rule === "any-buy" ? "" : " in their buy window"}, plus the ones you added — each compared with the same rupees in Nifty 50 for exactly the days they were invested (buy to sale; a same-day trade counts one day). {isBk ? `Booked figures are from the ledger run of ${asOf || "—"} and do not move with prices` : priceLabel}.
+        Stocks you bought on the dashboard's signals since {P.since} or from 🔄 Cycles{P.cycles_rule === "any-buy" ? "" : " in their buy window"}, plus the ones you added — each compared with the same rupees in Nifty 50 for exactly the days they were invested (buy to sale; a same-day trade counts one day).{all.some(p => p._fo) ? " Picks tagged Futures only are not compared." : ""} {isBk ? `Booked figures are from the ledger run of ${asOf || "—"} and do not move with prices` : priceLabel}.
         {!isBk && runs.some(r => r.live > 0) ? " The Nifty 50 side stays at the ledger's last close (there's no live Nifty price)." : ""}
         {!isBk && missing.length ? ` No live price for ${missing.join(", ")}: shown at the ledger's price.` : ""}
         {family ? ` Family: ${parts.map(x => x.acct).join(" + ")} added together${none.length ? `; no picks yet for ${none.join(", ")}` : ""}.` : ""}
@@ -5595,16 +5657,16 @@ function DashboardPicks({ ledger, livePrices }) {
             <span style={{ color: T.muted, fontSize: 11 }}>🎯 Booked on dashboard picks</span>
             <span data-picks-total={boxF ? "" : undefined} style={{ fontWeight: 800, fontSize: 18, color: boxTot > 0 ? T.green : boxTot < 0 ? T.red : T.muted }}>{sgnRs(boxTot)}</span>
           </div>
-          {fHasB && <div data-picks-fnopart style={{ color: T.muted, fontSize: 11, textAlign: "right", paddingBottom: 5 }}>shares {sgnRs(B.pnl)} + F&O {sgnRs(fB)}</div>}
+          {fHasB && <div data-picks-fnopart style={{ color: T.muted, fontSize: 11, textAlign: "right", paddingBottom: 5 }}>{onlyFo ? "F&O closed" : <>shares {sgnRs(B.pnl)} + F&O {sgnRs(fB)}</>}</div>}
           {B.sold > 0 ? <>{bLine("FD 7%", B.fd, T.warn)}{bLine("Nifty 50", B.nifty, "#8B9CFF")}</>
             : <div style={{ fontSize: 12, padding: "5px 0", borderTop: `1px solid ${T.border}`, color: T.muted }}>No pick here has a booked {boxF ? "share " : ""}sale yet, so there is nothing to set against the FD or Nifty.</div>}
           <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 8, marginTop: 10 }}>
             <Stat label="Picks booked" value={`${nBooked} of ${S.n}`} sub={`${S.open} still open`} />
-            <Stat label="Beat FD" value={`${B.beatFd} of ${B.cmpFd}`} sub={`${B.div > 0 ? `div ${rs(Math.round(B.div))} included` : ""}${boxF ? `${B.div > 0 ? " · " : ""}shares only` : ""}`} />
-            <Stat label="Beat Nifty" value={`${B.beatN} of ${B.cmpN}`} sub={boxF ? "shares only" : ""} />
+            <Stat label="Beat FD" value={onlyFo ? "—" : `${B.beatFd} of ${B.cmpFd}`} sub={`${B.div > 0 ? `div ${rs(Math.round(B.div))} included` : ""}${boxF ? `${B.div > 0 ? " · " : ""}shares only` : ""}`} />
+            <Stat label="Beat Nifty" value={onlyFo ? "—" : `${B.beatN} of ${B.cmpN}`} sub={boxF ? "shares only" : ""} />
           </div>
           {outside.n > 0 && <div data-picks-outside style={{ fontSize: 11.5, color: T.text, marginTop: 10, paddingTop: 8, borderTop: `1px solid ${T.border}`, lineHeight: 1.5 }}>
-            Also booked on these stocks outside the picks' dates: <b style={{ color: outside.v > 0 ? T.green : outside.v < 0 ? T.red : T.muted }}>{sgnRs(outside.v)}</b> from {outside.n} trade{outside.n === 1 ? "" : "s"}{outside.fo.closed.length ? `, F&O ${sgnRs(outside.fo.closed.reduce((a, r) => a + r.pnl, 0))} of it` : ""} ({outside.top.map(([k, t]) => `${k} ${sgnRs(t)}`).join(", ")}{outside.stocks > outside.top.length ? ", …" : ""}). Not in the total above{src === "all" && st === "all" ? `: together, all the picks and these trades have booked ${sgnRs(boxTot + outside.v)}` : ""}.
+            Also booked on these stocks outside the picks{outside.inFo ? "" : "' dates"}: <b style={{ color: outside.v > 0 ? T.green : outside.v < 0 ? T.red : T.muted }}>{sgnRs(outside.v)}</b> from {outside.n} trade{outside.n === 1 ? "" : "s"}{outside.fo.closed.length ? `, F&O ${sgnRs(outside.fo.closed.reduce((a, r) => a + r.pnl, 0))} of it` : ""} ({outside.top.map(([k, t]) => `${k} ${sgnRs(t)}`).join(", ")}{outside.stocks > outside.top.length ? ", …" : ""}). Not in the total above{src === "all" && st === "all" ? `: together, all the picks and these trades have booked ${sgnRs(boxTot + outside.v)}` : ""}.
           </div>}
           {outside.fo.open.length > 0 && <div data-picks-outside-open style={{ fontSize: 11.5, color: T.text, marginTop: outside.n > 0 ? 4 : 10, lineHeight: 1.5 }}>
             Open F&O started outside the picks' dates: {outside.fo.open.map(r => pfPickFnoLine({ c: r.c, isOpen: true, open: Number.isFinite(r.mtm) ? r.mtm : null, approx: r.est || r.approx })).join("; ")}. Not in the total above.
@@ -5626,18 +5688,18 @@ function DashboardPicks({ ledger, livePrices }) {
               <span style={{ color: T.muted, fontSize: 11 }}>Your P&L on these picks</span>
               <span data-picks-total style={{ fontWeight: 800, fontSize: 18, color: boxTot >= 0 ? T.green : T.red }}>{sgnRs(boxTot)}</span>
             </div>
-            <div style={{ color: T.muted, fontSize: 11, textAlign: "right" }}>{fHasB || fHasO ? `shares ${sgnRs(S.pnl)} + F&O ${fApx ? "≈ " : ""}${sgnRs(fB + fO)}${fHasB && fHasO ? ` (booked ${sgnRs(fB)}, open ${fApx ? "≈ " : ""}${sgnRs(fO)})` : fHasB ? " booked" : " open"}` : "shares only"}{fNoPx.length ? ` · open F&O with no price yet, not counted: ${fNoPx.join(", ")}` : ""}</div>
+            <div style={{ color: T.muted, fontSize: 11, textAlign: "right" }}>{fHasB || fHasO ? `${onlyFo ? "" : `shares ${sgnRs(S.pnl)} + `}F&O ${fApx ? "≈ " : ""}${sgnRs(fB + fO)}${fHasB && fHasO ? ` (booked ${sgnRs(fB)}, open ${fApx ? "≈ " : ""}${sgnRs(fO)})` : fHasB ? " booked" : " open"}` : onlyFo ? "F&O" : "shares only"}{fNoPx.length ? ` · open F&O with no price yet, not counted: ${fNoPx.join(", ")}` : ""}</div>
           </div>}
-          <div style={{ display: "grid", gridTemplateColumns: "1.3fr 1fr 1fr", gap: 6, fontSize: 9, color: T.muted, letterSpacing: 0.5, marginTop: 8 }}>
+          {onlyFo ? <div style={{ color: T.muted, fontSize: 11, marginTop: 6 }}>No Nifty comparison here: it is for shares only.</div> : <><div style={{ display: "grid", gridTemplateColumns: "1.3fr 1fr 1fr", gap: 6, fontSize: 9, color: T.muted, letterSpacing: 0.5, marginTop: 8 }}>
             <span></span><span style={{ textAlign: "right" }}>PICKS</span><span style={{ textAlign: "right" }}>NIFTY 50</span>
           </div>
           {row(`Profit / loss${soT}`, S.pnl, S.npnl, sgnRs)}
-          {row(`Return a year (XIRR)${soT}`, S.xirr, S.nxirr, pcTxt)}
+          {row(`Return a year (XIRR)${soT}`, S.xirr, S.nxirr, pcTxt)}</>}
           {shown.some(p => p.open) && row(`Open value today${soT}`, S.value, S.nvalue, rs)}
           <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 8, marginTop: 10 }}>
             <Stat label="Picks" value={`${S.n}`} sub={`${S.open} open`} />
             <Stat label="In profit" value={`${S.wins} of ${S.n}`} sub={S.closedN ? `${S.closedWins}/${S.closedN} closed` : "none closed"} />
-            <Stat label="Beat Nifty" value={`${S.beat} of ${S.compared}`} sub={`capital ${rs(S.capital)}${boxF ? " · shares only" : ""}`} />
+            <Stat label="Beat Nifty" value={onlyFo ? "—" : `${S.beat} of ${S.compared}`} sub={onlyFo ? "shares only" : `capital ${rs(S.capital)}${boxF ? " · shares only" : ""}`} />
           </div>
           <div style={{ color: T.muted, fontSize: 10, marginTop: 8, lineHeight: 1.5 }}>
             P&L is after brokerage and charges and includes dividends{fHasO ? " (open F&O: before charges)" : ""}; tax is not deducted. Capital is the most each pick had tied up. XIRR shows once the money has been in for a month, and still swings a lot until picks have run for a few months.
@@ -5668,7 +5730,7 @@ function DashboardPicks({ ledger, livePrices }) {
       )}
       <div style={{ color: T.muted, fontSize: 10, marginTop: 12, lineHeight: 1.6 }}>
         How a pick is found: a buy on or after {P.since} within {P.window_days} days of the stock showing on the dashboard's squeeze, countertrend or watch list
-        (from the saved daily scans), or {P.cycles_rule === "any-buy" ? `any buy from ${P.cycles_since || "2026-11-03"} of a 🔄 Cycles stock (any month; the card says when it was outside the buy window)` : `a buy from ${P.cycles_since || "2026-11-03"} of a 🔄 Cycles stock in its buy window (the month before its buy month, the buy month, or the first 10 days after)`}. A pick runs from the first buy until you've sold every share; selling out and buying back within 5 days (tax harvesting) doesn't end it.
+        (from the saved daily scans), or {P.cycles_rule === "any-buy" ? `any buy from ${P.cycles_since || "2026-11-03"} of a 🔄 Cycles stock (any month; the card says when it was outside the buy window)` : `a buy from ${P.cycles_since || "2026-11-03"} of a 🔄 Cycles stock in its buy window (the month before its buy month, the buy month, or the first 10 days after)`}. A pick runs from the first buy until you've sold every share; selling out and buying back within 5 days (tax harvesting) doesn't end it.{parts.some(x => Array.isArray(x.P.fno_picks)) ? ` A 🔄 Cycles stock you trade only as a future counts too, tagged Futures only: from the day you buy the future (from ${P.cycles_since || "2026-11-03"}) until all F&O on it is closed; opening again within 5 days doesn't end it. A short future or an option alone doesn't start a pick. If you buy the shares later, it stays one pick.` : ""}{" "}
         Added by hand: {(P.manual || []).join(", ") || "none"}{(P.excluded || []).length ? ` · left out: ${P.excluded.join(", ")}` : ""} — edit ledger/picks.csv in your private repo to add or drop a stock.
       </div>
       {fnoNote && !fnoOut && <div data-picks-fno style={{ color: T.muted, fontSize: 10, marginTop: 6, lineHeight: 1.6 }}>{fnoNote}</div>}
@@ -6316,7 +6378,8 @@ function NeedsActionCard({ data, H, livePrices }) {
   const mNow = +today.slice(5, 7);
   // a Cycles stock whose shares are sold but whose bought future is still open is held outside its season just the same
   const futOn = p => (((data || {}).fno || {}).open || []).some(r => r && r.c && r.kind === "fut" && r.qty > 0 && !r.expired && !(r.expiry && r.expiry < today) && r.u === p.symbol && (!p.acct || !r.acct || p.acct === r.acct));
-  const picks = ((((data || {}).returns || {}).picks || {}).picks || []).filter(p => p && (p.open || futOn(p)) && p.source === "cycles" && p.signal && lgNum(p.signal.buy_month) && lgNum(p.signal.hold_months)).sort((a, b) => (b.open ? 1 : 0) - (a.open ? 1 : 0));
+  const lpk = ((data || {}).returns || {}).picks || {};
+  const picks = (lpk.picks || []).concat(pfFnoOnlyRows(lpk)).filter(p => p && (p.open || futOn(p)) && p.source === "cycles" && p.signal && lgNum(p.signal.buy_month) && lgNum(p.signal.hold_months)).sort((a, b) => (b.open ? 1 : 0) - (a.open ? 1 : 0));
   const seen = new Set();
   picks.forEach(p => {
     const key = `${p.acct || ""}:${p.symbol}`;
@@ -6429,7 +6492,8 @@ function ExposureCard({ data, H, livePrices }) {
 // Booked and unrealised profit stock by stock (owner asked three times on 23 Dec for "how much have we made in X").
 // Booked = the ledger's sale rows on the booked basis (shares bought last, after charges) + dividends + closed F&O on
 // that stock; moves between family accounts are not sales. Unrealised = shares held now against what they cost, plus
-// open F&O on that stock at the F&O card's figure. The Cycles picks filter keeps every trade in those stocks, F&O included.
+// open F&O on that stock at the F&O card's figure. The Cycles picks filter keeps every trade in those stocks, F&O included;
+// a stock traded only as a future is one of them.
 function StockProfitCard({ data, H, livePrices }) {
   const [scope, setScope] = useState("fy");
   const [q, setQ] = useState("");
@@ -6462,7 +6526,7 @@ function StockProfitCard({ data, H, livePrices }) {
     const r = get(lgBase(h.symbol)); r.held = true;
     if (h.px != null && lgNum(h.held_cost)) r.un = (r.un || 0) + (h.px - h.held_cost) * h.qty; else r.noPx = true;
   });
-  const cySet = new Set(((((data.returns || {}).picks || {}).picks) || []).filter(p => p && p.source === "cycles").map(p => p.symbol));
+  const lpk = (data.returns || {}).picks || {}, cySet = new Set((lpk.picks || []).concat(pfFnoOnlyRows(lpk)).filter(p => p && p.source === "cycles").map(p => p.symbol));
   const cyc = cycOn && cySet.size > 0;   // the button goes away on an account with no Cycles picks: its filter must too
   const sg = v => sgnRs(Math.abs(v) < 0.5 ? 0 : v);   // never "-₹0"
   const noPx = Object.values(by).filter(r => r.noPx).length;
@@ -7513,6 +7577,9 @@ function CyclesPage({ holdings, positions, onRecordBuy, livePrices, pricesStale 
   const [grades, setGradesState] = useState(cyGradesSaved);
   const setGrades = g => { setGradesState(g); lsSet("cy_grades", g); };
   const [onlyHeld, setOnlyHeld] = useState(false);
+  const [onlyFno, setOnlyFno] = useState(false);
+  const [fno, setFno] = useState(null);        // data/fno_stocks.json, optional
+  const [fnoErr, setFnoErr] = useState(false); // the list is there but could not be read
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(null);
   const [buying, setBuying] = useState(null);   // summary row being recorded
@@ -7525,6 +7592,7 @@ function CyclesPage({ holdings, positions, onRecordBuy, livePrices, pricesStale 
   useEffect(() => {
     fetchCycles("summary.json").then(setData).catch(e => setErr(e.message));
     fetchCyclesLong().then(x => setLong(x && x.stocks ? x : null));
+    fetchCyFno().then(x => (x === "error" ? setFnoErr(true) : setFno(x)));
   }, []);
   const sig = useCycleSignals();               // private levels / volume / today's WATCH alerts (optional)
   const lp = sym => (livePrices && typeof livePrices[sym] === "number" ? livePrices[sym] : null);
@@ -7570,11 +7638,12 @@ function CyclesPage({ holdings, positions, onRecordBuy, livePrices, pricesStale 
     const r = bandRel[`${b}|${s.grade}`];
     return r && r.tested ? `Smaller company (${b}): ${s.grade.toLowerCase()} patterns in this size band held ${r.held}/${r.tested} times in the latest-year test` : `Smaller company (${b}): patterns are less reliable than for large caps`;
   };
-  const base = inSize.filter(s => gradeOk(s.grade) && (!onlyHeld || held.has(s.symbol)) && (!q || s.symbol.includes(q.toUpperCase())));
+  const fnoOn = onlyFno && !!fno, fnoOk = s => !fnoOn || !!cyFno(fno, s.symbol);
+  const base = inSize.filter(s => gradeOk(s.grade) && (!onlyHeld || held.has(s.symbol)) && fnoOk(s) && (!q || s.symbol.includes(q.toUpperCase())));
   const count = v => v.calendar ? null : base.filter(s => !v.phases || v.phases.includes(phaseOf(s))).length;
   const cur = VIEWS.find(v => v.id === view);
   const heldAny = new Set([...held, ...Object.values(lsFamilySyms()).filter(Array.isArray).flat()]);   // range map and the note below: every account
-  const heldHidden = inSize.filter(s => heldAny.has(s.symbol) && !gradeOk(s.grade) && (!q || s.symbol.includes(q.toUpperCase())) && (!cur.phases || cur.phases.includes(phaseOf(s))));
+  const heldHidden = inSize.filter(s => heldAny.has(s.symbol) && !gradeOk(s.grade) && fnoOk(s) && (!q || s.symbol.includes(q.toUpperCase())) && (!cur.phases || cur.phases.includes(phaseOf(s))));
   let list = cur.calendar ? [] : base.filter(s => !cur.phases || cur.phases.includes(phaseOf(s)));
   // Sequence by what happens first: buys by entry month, in-season by exit
   // month, off-season by next entry; strongest pattern first within a month.
@@ -7651,16 +7720,24 @@ function CyclesPage({ holdings, positions, onRecordBuy, livePrices, pricesStale 
         ))}
         <button onClick={() => setOnlyHeld(!onlyHeld)}
           style={{ background: onlyHeld ? T.warnDim : "none", color: onlyHeld ? T.warn : T.muted, border: `1px solid ${onlyHeld ? T.warn : T.border}`, borderRadius: 6, padding: "4px 8px", fontSize: 11, cursor: "pointer" }}>My holdings</button>
+        {fno && <button data-fno-filter aria-pressed={onlyFno} onClick={() => setOnlyFno(!onlyFno)}
+          style={{ background: onlyFno ? `${CY_FNO}22` : "none", color: onlyFno ? CY_FNO : T.muted, border: `1px solid ${onlyFno ? CY_FNO : T.border}`, borderRadius: 6, padding: "4px 8px", fontSize: 11, cursor: "pointer" }}>F&O only</button>}
         <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search symbol"
           style={{ flex: 1, minWidth: 110, background: T.card, border: `1px solid ${T.border}`, borderRadius: 6, color: T.text, padding: "5px 8px", fontSize: 12 }} />
       </div>
 
+      {fnoErr && <div data-fno-err style={{ color: T.warn, fontSize: 11, marginBottom: 8 }}>⚠ The F&O list could not be read just now, so no stock is tagged. Any of them may still have futures and options.</div>}
+      {fno && <div data-fno-legend style={{ color: T.muted, fontSize: 11, marginBottom: 8, lineHeight: 1.6 }}>
+        {cur.calendar ? <span style={{ color: CY_FNO, fontSize: 9, fontWeight: 800 }}>F</span> : <span style={{ fontSize: 9, fontWeight: 800, color: CY_FNO, border: `1px solid ${CY_FNO}`, padding: "0 4px" }}>F&O</span>} = futures and options trade on this stock; no {cur.calendar ? "F" : "tag"} = not on Kite's F&O list of {cyDate(fno.asOf)}.
+        {fno.old && <span style={{ color: T.warn }}> ⚠ That list is more than 10 days old, so a recent change may be missing.</span>}
+        {fnoOn && !cur.calendar && <> "F&O only" filters the stock list and its counts, not the boxes above it.</>}
+      </div>}
       <CyHeldHidden hidden={heldHidden} onShow={setGrades} />
-      {!cur.calendar && <CyTurnSection sig={sig} held={held} />}
-      {!cur.calendar && <CyStochSection stocks={data.stocks} TL={TL} sig={sig} held={held} onOpen={setOpen} />}
-      {!cur.calendar && <CyRangeSection stocks={data.stocks} TL={TL} sig={sig} held={heldAny} onOpen={setOpen} livePrices={livePrices} pricesStale={pricesStale} />}
+      {!cur.calendar && <CyTurnSection sig={sig} held={held} fno={fno} />}
+      {!cur.calendar && <CyStochSection stocks={data.stocks} TL={TL} sig={sig} held={held} onOpen={setOpen} fno={fno} />}
+      {!cur.calendar && <CyRangeSection stocks={data.stocks} TL={TL} sig={sig} held={heldAny} onOpen={setOpen} livePrices={livePrices} pricesStale={pricesStale} fno={fno} />}
       {!cur.calendar && <CyAlertRecord sig={sig} />}
-      {!cur.calendar && list.length === 0 && <div style={{ color: T.muted, textAlign: "center", padding: 30, fontSize: 13 }}>No stocks match. Try another tab or include more grades.</div>}
+      {!cur.calendar && list.length === 0 && <div style={{ color: T.muted, textAlign: "center", padding: 30, fontSize: 13 }}>No stocks match. Try another tab or include more grades{fnoOn ? ", or turn off “F&O only”" : ""}.</div>}
 
       {cur.calendar && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -7679,7 +7756,7 @@ function CyclesPage({ holdings, positions, onRecordBuy, livePrices, pricesStale 
                     {c[kind].map(({ s, note }) => (
                       <button key={s.symbol + note} onClick={() => setOpen(s.symbol)}
                         style={{ background: held.has(s.symbol) ? T.warnDim : T.surface, border: `1px solid ${held.has(s.symbol) ? T.warn : T.border}`, borderRadius: 6, padding: "3px 7px", fontSize: 11, color: T.text, cursor: "pointer" }}>
-                        <span style={{ color: CY_GRADE[s.grade], fontWeight: 900 }}>●</span> {s.symbol}
+                        <span style={{ color: CY_GRADE[s.grade], fontWeight: 900 }}>●</span> {s.symbol}<CyFnoMark fno={fno} symbol={s.symbol} />
                         {kind === "buys" && <span style={{ color: T.muted }}> →{CY_MONTHS[(s.exit - 1)]}</span>}
                         {note === "next cycle" && <span style={{ color: T.muted }}> (next)</span>}
                       </button>
@@ -7690,7 +7767,7 @@ function CyclesPage({ holdings, positions, onRecordBuy, livePrices, pricesStale 
               {c.buys.length + c.sells.length === 0 && <div style={{ color: T.muted, fontSize: 12 }}>Nothing scheduled.</div>}
             </div>
           ))}
-          <div style={{ color: T.muted, fontSize: 11 }}><span style={{ color: T.accent }}>●</span> strong <span style={{ color: T.warn, marginLeft: 8 }}>●</span> moderate · highlighted = you hold it · "→Jun" = its usual sell month</div>
+          <div style={{ color: T.muted, fontSize: 11 }}><span style={{ color: T.accent }}>●</span> strong <span style={{ color: T.warn, marginLeft: 8 }}>●</span> moderate · highlighted = you hold it · "→Jun" = its usual sell month{fno && <span data-fno-key> · <span style={{ color: CY_FNO, fontSize: 9, fontWeight: 800 }}>F</span> = has futures and options</span>}</div>
         </div>
       )}
 
@@ -7706,6 +7783,7 @@ function CyclesPage({ holdings, positions, onRecordBuy, livePrices, pricesStale 
               style={{ background: T.card, border: `1px solid ${T.border}`, borderLeft: `3px solid ${ph.color}`, borderRadius: 10, padding: 12, cursor: "pointer" }}>
               <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                 <span style={{ fontWeight: 800, fontSize: 15, color: T.text }}>{s.symbol}</span>
+                <CyFnoTag fno={fno} symbol={s.symbol} gap={0} />
                 <span style={{ fontSize: 9, fontWeight: 800, color: CY_GRADE[s.grade], border: `1px solid ${CY_GRADE[s.grade]}`, borderRadius: 5, padding: "1px 5px" }}>{s.grade}</span>
                 {held.has(s.symbol) && <span style={{ fontSize: 9, fontWeight: 800, color: "#000", background: T.warn, borderRadius: 5, padding: "1px 5px" }}>YOU HOLD</span>}
                 {s.grade === "STRONG" && tl.phase === "IN_SEASON" && (() => { const x = csStoch(sig, s.symbol); return x && x.dip && !x.old ? <span data-stoch-badge={s.symbol} style={{ fontSize: 9, fontWeight: 800, color: x.belowNow ? T.blast : T.muted, border: `1px solid ${x.belowNow ? T.blast : T.muted}`, borderRadius: 5, padding: "1px 5px" }}>📉 STOCH RSI {x.belowNow ? csStK(x.k) : x.lost ? `WENT BELOW ${CS_ST_LINE}` : `BACK ABOVE ${CS_ST_LINE}`}</span> : null; })()}
@@ -7733,6 +7811,7 @@ function CyclesPage({ holdings, positions, onRecordBuy, livePrices, pricesStale 
                 {(() => { const tg = tl.phase !== "OFF_SEASON" && cyTarget(s.median, s.cycle_return, s.last_close, s.as_of, tl.phase === "IN_SEASON" || tl.phase === "SELL_WINDOW" ? s.phase : null); return tg ? <> · median seasonal target ≈ {cyRs(tg.price)} {tg.room >= 0 ? `(+${tg.room.toFixed(0)}% to go from the ${tg.asof} close)` : `(already ${(-tg.room).toFixed(0)}% past it at the ${tg.asof} close)`}</> : null; })()}
                 {low && <> · <span style={{ color: low.color }}>{low.text}</span></>}
               </div>
+              <CyFnoLine fno={fno} symbol={s.symbol} livePrice={lp(s.symbol)} close={s.last_close} />
               {s.grade === "STRONG" && <CySignalsLine symbol={s.symbol} sig={sig} livePrice={lp(s.symbol)} pricesStale={pricesStale} />}
               <CyRangeLine symbol={s.symbol} sig={sig} livePrice={lp(s.symbol)} pricesStale={pricesStale} />
               {smallNote(s) && <div style={{ color: T.warn, fontSize: 11, marginTop: 3 }}>⚠ {smallNote(s)}</div>}
@@ -7756,7 +7835,7 @@ function CyclesPage({ holdings, positions, onRecordBuy, livePrices, pricesStale 
       {open && <CycleDetail symbol={open} summaryRow={rowFor(open)} held={held.has(open)} sizeNote={rowFor(open) ? smallNote(rowFor(open)) : null}
         onBuy={onRecordBuy && rowFor(open) ? () => setBuying(rowFor(open)) : null} onClose={() => setOpen(null)}
         longRow={long ? long.stocks[open] || null : null} longMeta={long}
-        sig={sig} livePrice={lp(open)} pricesStale={pricesStale} oos={data.out_of_sample} />}
+        sig={sig} livePrice={lp(open)} pricesStale={pricesStale} oos={data.out_of_sample} fno={fno} />}
       {buying && <CycleBuyModal row={buying} sizeNote={smallNote(buying)} onClose={() => setBuying(null)}
         onConfirm={pos => { setBuying(null); setOpen(null); onRecordBuy(pos); }} />}
     </div>
@@ -9068,7 +9147,7 @@ function App() {
                 { title: "👀 What is the Watchlist?", color: T.warn, body: "A looser, earlier tier for stocks that are visibly tightening (BB width under 9%) and turning up, but haven't yet cleared the strict 4.5% squeeze threshold or the 15% return target. Nothing here is a confirmed signal — it's a heads-up that a stock is forming. When a watchlist stock later earns a real squeeze signal, it's marked 'GRADUATED' with its full history." },
                 { title: "⛔ Below the −7% stop", color: T.red, body: "Every In Play card now measures its GTT target and −7% stop from the ENTRY price — the way the strategy was backtested. Once a day's low has touched the stop, the nightly scan takes the stock off In Play / Countertrend and counts it in the line 'hit its stop this week' (tap it for the list: stock, entry date, stop date, result). A stock you hold as shares keeps a red STOP HIT mark in your holdings; one you hold only in F&O gets a Monitor alert. During the session, a stock at or under its stop at the latest price is shown with a red banner under 'Below the −7% stop' until that night's scan confirms it, and is left out of the tab badges, 3%+ and H+S." },
                 { title: "📈 Returns, 🧾 tax and ⚠️ corporate actions", color: T.accent, body: "Ledger → Returns: each financial year values your holdings at NSE's 31 March closing prices and counts every buy, sale, buyback and dividend on its date. 'Your return a year (XIRR)' is the yearly rate your money actually grew at since the first trade; 'time-weighted' ignores when money was added, so compare that with Nifty.\n7% FD check: each holding, each account and the whole portfolio is compared with a fixed deposit at 7% a year (effective). It is an opportunity cost, what the same money could have earned safely, not interest anyone paid you. The FD earns only while your money is invested: each buy's cost from its buy day to the day those shares were sold (shares still held: to today on a holding card, to the ledger's last update in account and family totals); the days between selling and buying again earn nothing, and a same-day trade counts one day. Every place shows the same three figures: what a 7% FD would have earned, your P&L (after charges, with dividends), and your P&L minus that interest: 'ahead of the FD by ₹X' if positive, 'behind the FD by ₹X' if negative. 'From your first buy on <date>, N days' is the calendar time since the first buy counted; with several buys each earns only for its own days. 'Current round' counts only since you last bought after selling out; 'all rounds' includes the earlier rounds, because their loss is in the effective cost. On a holding card the interest runs to today and the difference uses the live price; account and family totals are as at the ledger's last update.\nTax estimate: capital gains so far this year at 20% (short-term) and 12.5% above ₹1.25 lakh (long-term), and how much booking unrealised losses before 31 March would save. Cess, surcharge and brought-forward losses aren't included.\nCorporate actions: rights entitlements sitting in your demat are flagged on Monitor and Ledger automatically. Upcoming rights issues, buybacks, tender offers, OFS and call money show on the Ledger card when the daily corporate-actions check finds them; also check Kite → Bids → Corporate actions." },
-                { title: "💼 Portfolio, 🎯 Picks, 📦 Long-Term — automatic", color: T.accent, body: "All three are built from your trade ledger (Zerodha tradebooks + the evening Kite capture), so there is nothing to add or remove by hand and every device with your read-only key shows the same thing.\nPortfolio: holdings value, unrealised P&L (shares held plus open F&O), booked P&L by month (shares, dividends and closed F&O), win rate and hold time on share exits (tax-harvest sell-and-rebuys aren't counted as exits), every sale and closed F&O trade in the year. 📜 All trades at the bottom lists every buy, sell and corporate action — search, filter by side or year.\nPicks: only the stocks you bought on the dashboard's signals (a buy within a week of the stock showing on the squeeze, countertrend or watch list, or any buy of a 🔄 Cycles stock), plus the ones added in ledger/picks.csv (DAVANGERE, AKASH) — each against the same money in Nifty 50 for exactly the days it was invested, with total P&L, XIRR, win rate and how many beat Nifty. F&O you opened on a pick's stock while the pick was running counts in its P&L; Nifty, FD and XIRR are for the shares only. Holdings from before the dashboard started aren't counted.\nRanges: how far each holding typically moves in a day and a week, and tested levels to trade around it to bring the cost down — ⚡ 1–3 day orders (fresh every evening) or 📅 weekly ones; 🔼 sell the rise and buy back lower (uses your shares) or 🔽 buy the dip and sell higher (needs cash). Each level is shown only if it made money after charges over the whole history AND lately, with its fill rate, win rate, average, worst trade and the rupees a week on your chosen trade size.\nLong-Term: each holding with the scanner's exit / re-entry / forming read." },
+                { title: "💼 Portfolio, 🎯 Picks, 📦 Long-Term — automatic", color: T.accent, body: "All three are built from your trade ledger (Zerodha tradebooks + the evening Kite capture), so there is nothing to add or remove by hand and every device with your read-only key shows the same thing.\nPortfolio: holdings value, unrealised P&L (shares held plus open F&O), booked P&L by month (shares, dividends and closed F&O), win rate and hold time on share exits (tax-harvest sell-and-rebuys aren't counted as exits), every sale and closed F&O trade in the year. 📜 All trades at the bottom lists every buy, sell and corporate action — search, filter by side or year.\nPicks: only the stocks you bought on the dashboard's signals (a buy within a week of the stock showing on the squeeze, countertrend or watch list, or any buy of a 🔄 Cycles stock, also as a future only), plus the ones added in ledger/picks.csv (DAVANGERE, AKASH) — each against the same money in Nifty 50 for exactly the days it was invested, with total P&L, XIRR, win rate and how many beat Nifty. F&O you opened on a pick's stock while the pick was running counts in its P&L; Nifty, FD and XIRR are for the shares only. Holdings from before the dashboard started aren't counted.\nRanges: how far each holding typically moves in a day and a week, and tested levels to trade around it to bring the cost down — ⚡ 1–3 day orders (fresh every evening) or 📅 weekly ones; 🔼 sell the rise and buy back lower (uses your shares) or 🔽 buy the dip and sell higher (needs cash). Each level is shown only if it made money after charges over the whole history AND lately, with its fill rate, win rate, average, worst trade and the rupees a week on your chosen trade size.\nLong-Term: each holding with the scanner's exit / re-entry / forming read." },
                 pfGuideFno,
                 { title: "🧭 Reading the Long tab order", color: T.accent, body: "Live cards are ordered by how well they fit the rule, which is not proven to do better: full matches first (STRONG + weekly trend confirmed), then conviction and confidence, with a bonus for still being near entry. A card within 2% of its −7% stop shows an amber warning and drops to the bottom. If you already own the stock, the card shows your quantity and what the shares you still hold cost (from the ledger). An open future or option on the stock is shown there too, even if you hold no shares of it.\nA scan that finishes after midnight belongs to the previous session — the header shows it as e.g. “scan 11-05 close (ran 11-06 00:57)”." },
                 { title: "🔻 Short tab", color: T.red, body: "Short Entries are bearish squeezes. Breaking Down lists stocks already falling — ranked by how much fall is left to the cover level. A short whose price has climbed back above its stop is marked STOP HIT (and hidden from Breaking Down), because the setup has failed." },
