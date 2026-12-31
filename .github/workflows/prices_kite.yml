@@ -13,8 +13,8 @@ name: NSE Live Price Update (Kite Connect)
 #     rounds start on that beat: the sleep is the interval minus the round's own time;
 #   - if today's Kite token isn't refreshed yet it simply waits and re-checks,
 #     so prices start flowing within minutes of your daily login, unattended;
-#   - it stops 5 minutes after today's close, or earlier at its own limit:
-#     340 min (GitHub's cap is 6 h); a limit falling between 14:40 and 15:40 IST
+#   - it stops at 15:50 (5 minutes after the F&O close), or earlier at its own limit:
+#     340 min (GitHub's cap is 6 h); a limit falling between 14:40 and 15:50 IST
 #     moves to 14:40, so the hand-over to a successor run happens before the
 #     15:10-15:30 buy-at-close rounds (review 24 Nov 2026). The close comes from scripts/market_session.py, which also knows
 #     special sessions such as Diwali Muhurat trading on a Sunday and weekday
@@ -42,7 +42,7 @@ name: NSE Live Price Update (Kite Connect)
 # its Cloudflare cron every 15 minutes from 30 min before the open to the close
 # (skipped if a loop is running or queued), which also restarts a stopped loop.
 # GitHub's schedules below often arrive hours late (Nov 2026: 5-16 h), so they
-# are only backups; a start after 15:35 exits at once. The older manual "Kite
+# are only backups; a start after 15:50 exits at once. The older manual "Kite
 # Daily Token Refresh" workflow also starts this run when a token is saved.
 
 on:
@@ -144,8 +144,8 @@ jobs:
           fi
           LIMIT=$(( $(now) + 340*60 ))          # stay inside GitHub's 6-hour cap (job timeout 360 min)
           # Hand over BEFORE the 15:10-15:30 buy-at-close rounds, not during them: a limit landing
-          # between 14:40 and 15:40 IST moves to 14:40, and the successor run covers the close.
-          Q1=$(TZ=Asia/Kolkata date -d "today 14:40" +%s); Q2=$(TZ=Asia/Kolkata date -d "today 15:40" +%s)
+          # between 14:40 and 15:50 IST moves to 14:40, and the successor run covers the close.
+          Q1=$(TZ=Asia/Kolkata date -d "today 14:40" +%s); Q2=$(TZ=Asia/Kolkata date -d "today 15:50" +%s)
           if [ "$LIMIT" -gt "$Q1" ] && [ "$LIMIT" -lt "$Q2" ] && [ "$(now)" -lt "$Q1" ]; then LIMIT=$Q1; fi
           [ "$LIMIT" -lt "$END" ] && END=$LIMIT
 
