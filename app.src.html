@@ -363,7 +363,7 @@ const RAW_BASE    = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_R
 // instead of requiring a manual file diff to find out. This exists because
 // PWA/service-worker caching has repeatedly made "is this actually deployed
 // yet" the hardest part of diagnosing issues in this app.
-const BUILD_VERSION = "2026-12-31.6";
+const BUILD_VERSION = "2026-12-31.7";
 
 // NSE trading calendar — keep in step with scripts/market_session.py.
 // Special sessions on a weekend (Diwali Muhurat) and weekday holidays.
@@ -6379,6 +6379,8 @@ function FnoCard({ f, livePrices }) {
   const num = v => typeof v === "number";
   const liveRows = open.filter(r => !r.expired), anyEst = open.some(r => r.est);
   const openMtm = anyEst && liveRows.every(r => num(r.mtm)) ? Math.round(liveRows.reduce((a, r) => a + r.mtm, 0) * 100) / 100 : f.open_mtm;
+  // booked + open, for F&O alone; no figure while an open position has no price
+  const bookedAll = closed.length ? f.booked : 0, openAll = liveRows.length ? openMtm : 0, total = num(bookedAll) && num(openAll) ? bookedAll + openAll : null;
   const col = v => (!num(v) || Math.round(v) === 0 ? T.muted : v > 0 ? T.green : T.red);
   const dm = d => (typeof d === "string" && d.length >= 10 ? `${+d.slice(8, 10)} ${CY_MONTHS[+d.slice(5, 7) - 1]}` : "");
   const cell = { background: T.bg, border: `1px solid ${T.border}`, borderRadius: 10, padding: "8px 10px", minWidth: 0 };
@@ -6397,6 +6399,11 @@ function FnoCard({ f, livePrices }) {
           <div style={{ color: T.muted, fontSize: 10 }}>Open positions</div>
           <div data-fno-mtm style={{ fontWeight: 800, fontSize: 17, color: col(openMtm) }}>{num(openMtm) ? `${open.some(r => r.approx || r.est) ? "≈ " : ""}${sgnRs(openMtm)}` : "—"}</div>
           <div style={{ color: T.muted, fontSize: 10 }}>{!open.length ? "none" : num(openMtm) ? `not booked, before charges${anyEst ? " · estimated live" : ""}` : "no price for all of them yet"}</div>
+        </div>
+        <div style={{ ...cell, gridColumn: "1 / -1" }}>
+          <div style={{ color: T.muted, fontSize: 10 }}>Total F&O profit or loss</div>
+          <div data-fno-total style={{ fontWeight: 800, fontSize: 20, color: col(total) }}>{num(total) ? `${liveRows.some(r => r.approx || r.est) ? "≈ " : ""}${sgnRs(total)}` : "—"}</div>
+          <div style={{ color: T.muted, fontSize: 10 }}>{!num(total) ? "waiting for a price on an open position" : `${closed.length ? "booked, after charges" : "nothing booked yet"}${liveRows.length ? " + open, before the charges still to come" : ""}`}{liveRows.length < open.length ? " · expired contracts with no closing trade are left out" : ""}</div>
         </div>
       </div>
       {open.length > 0 && (
