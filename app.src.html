@@ -363,7 +363,7 @@ const RAW_BASE    = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_R
 // instead of requiring a manual file diff to find out. This exists because
 // PWA/service-worker caching has repeatedly made "is this actually deployed
 // yet" the hardest part of diagnosing issues in this app.
-const BUILD_VERSION = "2026-12-31.5";
+const BUILD_VERSION = "2026-12-31.6";
 
 // NSE trading calendar — keep in step with scripts/market_session.py.
 // Special sessions on a weekend (Diwali Muhurat) and weekday holidays.
@@ -3986,12 +3986,23 @@ async function fetchLedger(repo, pat, acct = _acct) {
   try {
     const d = await readLedger(repo, pat, acct);
     if (acct === _acct) ledgerHealth(null);
+    saveHeldSyms(acct, d);
     return d;
   } catch (e) { if (acct === _acct) ledgerHealth(String(e.message || e)); throw e; }
+}
+// The symbols held in each account, kept on this phone for the Cycles tab: shares, and stocks held only as a long future.
+// Saved on every read of a ledger, whichever tab asked for it, so a stock sold or a future closed since leaves the list.
+function saveHeldSyms(acct, d) {
+  try {
+    const syms = [...new Set([...(Array.isArray(d.holdings) ? d.holdings : []), ...mfFutHeld(d.fno)].map(h => h.symbol))];
+    if (acct === "huf") lsSet("ledger_symbols", JSON.stringify(syms));
+    else lsSet("ledger_symbols_family", JSON.stringify({ ...lsFamilySyms(), [acct]: syms }));   // for the range map
+  } catch {}
 }
 async function readLedger(repo, pat, acct) {
   try {
     const d = await ghGet(repo, pat, ledgerPathFor(acct));
+    if (!d || typeof d !== "object" || Array.isArray(d) || (!Array.isArray(d.holdings) && !d.generated_at)) throw new Error("The ledger file is empty or damaged. Run the “Trade Ledger” workflow again; nothing here was read from it.");
     for (const k of ["holdings", "sales", "dividends"]) if (Array.isArray(d[k])) { const n = d[k].length; d[k] = d[k].filter(x => x && (k !== "holdings" || typeof x.symbol === "string")); if (d[k].length < n) d._skipped = (d._skipped || 0) + n - d[k].length; }
     for (const k of ["open", "closed"]) if (d.fno && Array.isArray(d.fno[k])) { const n = d.fno[k].filter(x => !(x && x.c)).length; if (n) d._skipped = (d._skipped || 0) + n; }   // every reader leaves these out
     return d;
@@ -4563,7 +4574,7 @@ function PwLongTermFno({ ledger, livePrices, scanData }) {
           {!x.held && <ExitWatchBanner symbol={x.u} scanData={scanData} />}
         </div>
       ); })}
-      <div style={{ color: T.muted, fontSize: 10, marginTop: 8, lineHeight: 1.5 }}>Not booked, before charges. Holdings, Invested, Current Value and Gain/Loss on this page are for shares only: no money is paid for a future, only margin.</div>
+      <div style={{ color: T.muted, fontSize: 10, marginTop: 8, lineHeight: 1.5 }}>Not booked, before charges. Holdings, Invested, Current Value and Gain/Loss on this page are for shares only: F&O takes margin, or the premium of an option you bought, not the price of the shares.</div>
     </div>
   );
 }
@@ -5150,7 +5161,7 @@ function AutoTrades({ ledger }) {
         {["all", ...fys].map(f => <span key={f} onClick={() => { setFy(f); setLimit(80); }} style={chipStyle(fy === f)}>{f === "all" ? "All years" : f}</span>)}
       </div>
       <div style={{ color: T.muted, fontSize: 11, marginBottom: 10 }}>
-        {filtered.length} entries · bought {rs(buys)} · sold {rs(sells)}{nFnoShown > 0 ? ` · shares only: the ${nFnoShown} F&O trade${nFnoShown > 1 ? "s" : ""} listed ${nFnoShown > 1 ? "are" : "is"} not in these two sums` : ""}
+        {nFnoShown > 0 && nFnoShown === filtered.length ? `${nFnoShown} F&O trade${nFnoShown > 1 ? "s" : ""} · not added up here; the booked result is in the F&O card (📒 Ledger)` : `${filtered.length} entries · bought ${rs(buys)} · sold ${rs(sells)}`}{nFnoShown > 0 && nFnoShown < filtered.length ? ` · shares only: the ${nFnoShown} F&O trade${nFnoShown > 1 ? "s" : ""} listed ${nFnoShown > 1 ? "are" : "is"} not in these two sums` : ""}
       </div>
       {shown.map((t, i) => {
         const header = t.d !== lastDate ? (lastDate = t.d) : null;
@@ -5373,7 +5384,7 @@ function niftyHold(h, px) {
 }
 const niftyRow = (r, mine) => (r && typeof r.nifty_pnl === "number" ? niftyVs(mine, r.nifty_pnl) : { k: null, edge: null });
 const niftyTint = nc => (nc ? `linear-gradient(270deg, ${nc}17, ${T.card} 60%)` : T.card);
-// "How Nifty was worked out" (owner, 18 Dec 2026: he read "on ₹10,02,037" as ₹10 lakh held for the whole pick). The
+// "How Nifty was worked out" (owner, 18 Dec 2026: he read "on ₹X" as that sum held for the whole pick). The
 // ledger's nifty_lots: each buy's own rupees in Nifty 50 for that buy's own days, from the same stretches and level
 // as nifty_pnl, so the lines add up to "Nifty, same ₹". Collapsed by default; old ledgers without the field show nothing.
 // a pick's % is on its capital (the most in at once), so it says so: "+4.2% of ₹10.0 lakh"
@@ -6335,6 +6346,14 @@ function fmRet(ret, f) {
     est: !!om.est, noPx: om.open_counted === false, days: om.first && om.as_of ? Math.round((Date.parse(om.as_of) - Date.parse(om.first)) / 864e5) : null, margin: om.margin_open,
     fy: by(om.by_fy, "fy"), month: by(om.by_month, "month") };
 }
+// an account with F&O and no share trade: the ledger has no returns block, only fno.on_margin. A shares part of nil, for the Returns card
+function fmSolo(ret, f) {
+  const om = f && f.on_margin, s = om && om.since, l = x => (Array.isArray(x) ? x : []).filter(y => y && y.fy);
+  if (ret || !s || typeof s.from !== "string" || !fmRet({ since_first_trade: {} }, f)) return ret;
+  const fys = l(om.by_fy), over = fy => `${Number(String(fy).slice(2, 6)) + 1}-03-31` <= String(s.to || "");   // that year had ended by the ledger's last run
+  return { solo: true, since_first_trade: { from: s.from, to: s.to, gain: 0, current_value: 0, bench_basis: "invested" },
+    by_fy: fys.map(y => ({ fy: y.fy, from: s.from, complete: over(y.fy), partial: s.from > `${String(y.fy).slice(2, 6)}-04-01`, gain: null })) };
+}
 const fmOpenMargin = f => { const o = ((f && f.open) || []).filter(r => r && r.c && !r.expired); return o.length && o.every(r => fmN(r.margin)) ? { m: o.reduce((a, r) => a + r.margin, 0), est: o.some(r => r.margin_est) } : null; };
 // F&O by underlying share: { [symbol]: { booked, n, open, nOpen, unpriced, contracts[] } }. booked: closed trades after
 // charges (one FY when fy is given, else all); open: what the open positions are worth against cost (live estimate
@@ -6675,7 +6694,7 @@ function StockProfitCard({ data, H, livePrices }) {
       )}
       {!q && rows.length > 10 && <button type="button" onClick={() => setAll(v => !v)} style={{ background: "transparent", color: T.accent, border: 0, padding: "6px 0", fontSize: 11, cursor: "pointer", minHeight: 32 }}>{all ? "Show fewer" : `Show all ${rows.length}`}</button>}
       <div style={{ color: T.muted, fontSize: 10, marginTop: 8, lineHeight: 1.5 }}>
-        Booked: sales against the shares bought last, after charges (the same figure as the booked cards), plus dividends and closed F&O on that stock{scope === "fy" ? `, ${fyNow} so far` : ", every year on record"}. Not booked: shares held now at the latest price against what those shares cost when the ones bought last count as sold first (Monitor and Portfolio use FIFO, so they can differ), since they were bought{scope === "fy" ? " (not this year's change)" : ""}{anyFo ? ", plus open F&O on that stock at its latest price, before charges (the F&O card's figure)" : ", open F&O not included"}.{foNoPx ? ` ${foNoPx} stock${foNoPx === 1 ? " has" : "s have"} open F&O with no price yet: not counted.` : ""}{cyc && rows.some(r => r.nf || r.nfo) ? " Cycles picks: every trade in these stocks, F&O included, also outside a pick's own dates (the Picks tab counts only what is inside them)." : ""}{noPx ? ` ${noPx} stock${noPx === 1 ? "" : "s"} held with no price yet: the unrealised part is missing from the totals.` : ""} {data.account && data.account.family ? "Shares moved between family accounts are not sales. " : ""}The tax (FIFO) figure for a part sale can differ: see the tax card.
+        Booked: sales against the shares bought last, after charges (the same figure as the booked cards), plus dividends{data.fno ? " and closed F&O on that stock" : ""}{scope === "fy" ? `, ${fyNow} so far` : ", every year on record"}. Not booked: shares held now at the latest price against what those shares cost when the ones bought last count as sold first (Monitor and Portfolio use FIFO, so they can differ), since they were bought{scope === "fy" ? " (not this year's change)" : ""}{anyFo ? ", plus open F&O on that stock at its latest price, before charges (the F&O card's figure)" : data.fno ? ", no F&O open on these stocks" : ""}.{foNoPx ? ` ${foNoPx} stock${foNoPx === 1 ? " has" : "s have"} open F&O with no price yet: not counted.` : ""}{cyc && rows.some(r => r.nf || r.nfo) ? " Cycles picks: every trade in these stocks, F&O included, also outside a pick's own dates (the Picks tab counts only what is inside them)." : ""}{noPx ? ` ${noPx} stock${noPx === 1 ? "" : "s"} held with no price yet: the unrealised part is missing from the totals.` : ""} {data.account && data.account.family ? "Shares moved between family accounts are not sales. " : ""}The tax (FIFO) figure for a part sale can differ: see the tax card.
       </div>
     </div>
   );
@@ -6696,7 +6715,7 @@ function TodayCard({ t, fnoOpen, fnoRows }) {
   const shown = all ? rows : rows.slice(0, 6);
   const accts = Array.isArray(t.accounts) ? t.accounts : [];
   const fr = (Array.isArray(t.fno_rows) ? t.fno_rows : []).filter(r => r && r.c && num(r.change)).slice().sort((a, b) => Math.abs(b.change) - Math.abs(a.change));   // each F&O position's own move that day
-  const frNo = typeof t.fno_change === "number" ? (fnoRows || []).filter(r => !fr.some(x => x.c === r.c && (x.acct || "") === (r.acct || ""))).map(r => r.c) : [];   // open, but with no figure for that day
+  const frNo = typeof t.fno_change === "number" ? (fnoRows || []).filter(r => !fr.some(x => x.c === r.c && (x.acct || "") === (r.acct || ""))).map(r => r.c + (r.acct ? ` ${r.acct}` : "")) : [];   // open, but with no figure for that day
   const col = v => (!num(v) || Math.round(v) === 0 ? T.muted : v > 0 ? T.green : T.red);
   const cell = { background: T.bg, border: `1px solid ${T.border}`, borderRadius: 10, padding: "8px 10px", minWidth: 0 };
   return (
@@ -6943,7 +6962,7 @@ function MonthlyCard({ r, booked, fno, livePrices }) {
       <div style={{ color: T.muted, fontSize: 11, letterSpacing: 1 }}>📅 MONTH BY MONTH · {isBk ? "BOOKED PROFIT" : "YOU"} vs 7% FD vs NIFTY 50</div>
       {bk.length > 0 && port.length > 0 && (
         <div role="group" aria-label="What to count" data-monthly-view={isBk ? "booked" : "portfolio"} style={{ display: "flex", marginTop: 10, border: `1px solid ${T.border}`, borderRadius: 10, overflow: "hidden" }}>
-          {[["booked", "Booked profit", anyF ? "sales closed + dividends + F&O" : "sales closed + dividends"], ["portfolio", "Portfolio value", "includes shares still held"]].map(([k, a, b]) => (
+          {[["booked", "Booked profit", anyF ? "sales closed + dividends + F&O" : "sales closed + dividends"], ["portfolio", "Portfolio value", PM && !PM.noPx && fo.anyOpen && port.length > 0 && port[port.length - 1]._fm ? "includes shares still held and open F&O" : "includes shares still held"]].map(([k, a, b]) => (
             <button key={k} type="button" onClick={() => setView(k)} aria-pressed={isBk === (k === "booked")}
               style={{ flex: 1, background: isBk === (k === "booked") ? T.accent : "transparent", color: isBk === (k === "booked") ? "#000" : T.text, border: 0, padding: "7px 6px", fontSize: 12, fontWeight: 800, cursor: "pointer", minHeight: 40 }}>
               {a}<span style={{ display: "block", fontSize: 9, fontWeight: 400, opacity: 0.8 }}>{b}</span>
@@ -7016,7 +7035,7 @@ function MonthlyCard({ r, booked, fno, livePrices }) {
         {shown.length > 12 && <button type="button" onClick={() => setOpen(v => !v)} aria-expanded={open} style={{ background: "transparent", border: 0, color: T.accent, fontSize: 11, fontWeight: 700, padding: "8px 0", cursor: "pointer", minHeight: 32 }}>{open ? "▲ Show fewer" : `▼ Show all ${shown.length} months`}</button>}
         {isBk ? <div style={{ color: T.muted, fontSize: 10, marginTop: 8, lineHeight: 1.5 }}>
           Booked profit for a month: every sale closed that month (delivery and intraday, after all charges) plus dividends received. Shares you still hold are not counted, whatever their price. A sale while you keep holding the stock is measured against the shares bought last; a loss sale bought back within 30 days books nothing until those shares are sold. These are the same figures as the booked-profit rows by year.
-          FD and Nifty: the money behind each sale, from the day it was bought to the day it was sold, earning 7% a year, or in Nifty 50 with its dividends{r && typeof r.nifty_dividend_yield === "number" ? ` (${(r.nifty_dividend_yield * 100).toFixed(1)}% a year)` : ""}. All of it is counted in the month of the sale, so a stock held for a year and sold in one month brings a year of FD interest into that month. The % are on the money behind the period's sales; dividends are in the rupees, not in the %.{fmOn ? ` F&O: a closed trade's result, after charges, counts in its month, and is set against the FD and Nifty on its margin${bk.some(x => x._est) ? " (estimated)" : ""}: what was blocked for each lot on the day it was opened, until the day it was closed. The % count that margin as money put in, so they can move a lot on a short trade.` : anyF ? " F&O: a closed trade's result, after charges, counts in the period total and in its month's figure, and is named beneath. It is left out of the FD and Nifty comparison and the %: no money is paid for a future, only margin." : fo.has ? " No F&O trade was closed in these months." : " F&O trades are not in the ledger."}
+          FD and Nifty: the money behind each sale, from the day it was bought to the day it was sold, earning 7% a year, or in Nifty 50 with its dividends{r && typeof r.nifty_dividend_yield === "number" ? ` (${(r.nifty_dividend_yield * 100).toFixed(1)}% a year)` : ""}. All of it is counted in the month of the sale, so a stock held for a year and sold in one month brings a year of FD interest into that month. The % are on the money behind the period's sales; dividends are in the rupees, not in the %.{fmOn ? ` F&O: a closed trade's result, after charges, counts in its month, and is set against the FD and Nifty on its margin${bk.some(x => x._est) ? " (estimated)" : ""}: what was blocked for each lot on the day it was opened, until the day it was closed. The % count that margin as money put in, so they can move a lot on a short trade.` : anyF ? " F&O: a closed trade's result, after charges, counts in the period total and in its month's figure, and is named beneath. It is left out of the FD and Nifty comparison and the %: no money is paid for a future, only margin." : fo.has ? " No F&O trade was closed in these months." : ""}
         </div> : <div style={{ color: T.muted, fontSize: 10, marginTop: 8, lineHeight: 1.5 }}>
           Your gain for a month: sales booked that month, the change in your holdings' value from one month-end NSE close to the next, and dividends, after charges. Its % is on the money you had in stocks that month (Modified Dietz, like the year rows above).
           FD and Nifty: the same rupees you had invested, for the same days only (from each buy to its sale), earning 7% a year, or in Nifty 50 with its dividends{typeof r.nifty_dividend_yield === "number" ? ` (${(r.nifty_dividend_yield * 100).toFixed(1)}% a year)` : ""}. A period's rupees add up; its % compounds the months.
@@ -7034,14 +7053,17 @@ function ReturnsCard({ r, fno, livePrices }) {
   const fo = lgFno(fno, livePrices);   // without M the rates and comparisons below stay shares only and F&O is named beside them
   const rows = [...(r.by_fy || [])].reverse();
   const approxN = new Set(rows.flatMap(x => x.approx_prices || [])).size;
+  // year rows the ledger could not put F&O into (a position open across 31 March with no closing price on record) stay
+  // shares only, and so does that part of the time-weighted rate: say so wherever the year figures are named
+  const fyM = M ? rows.map(x => M.fy[x.fy]).filter(Boolean) : [], fyIn = fyM.some(m => fmN(m.gain)), fyOut = fyM.filter(m => !fmN(m.gain)).length;
   return (
     <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 12, padding: 16, marginBottom: 12 }}>
       <div style={{ color: T.muted, fontSize: 11, letterSpacing: 1 }}>📈 RETURNS SINCE YOUR FIRST TRADE · {s.from}{fo.has && !M ? " · SHARES ONLY" : ""}</div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(2,1fr)", gap: 12, marginTop: 10 }}>
-        <Stat label="Your return a year (XIRR)" value={pcTxt(s.xirr_pct)} color={pcCol(s.xirr_pct)} sub={M ? `with F&O ${fmTag(M.est)} · shares only ${pcTxt(s0.xirr_pct)}` : fo.has ? "on the money you put into shares" : "on the money you actually put in"} />
+        <Stat label="Your return a year (XIRR)" value={pcTxt(s.xirr_pct)} color={pcCol(s.xirr_pct)} sub={r.solo ? `F&O only, ${fmTag(M.est)}` : M ? `with F&O ${fmTag(M.est)} · shares only ${pcTxt(s0.xirr_pct)}` : fo.has ? "on the money you put into shares" : "on the money you actually put in"} />
         <Stat label="Average yearly return" value={pcTxt(s.avg_fy_pct)} color={pcCol(s.avg_fy_pct)} sub={`${s.full_years ? `of ${s.full_years} full year${s.full_years > 1 ? "s" : ""}` : "no full year yet"}${M && s0.avg_fy_pct != null ? ` · shares only ${pcTxt(s0.avg_fy_pct)}` : ""}`} />
-        <Stat label="Time-weighted, a year" value={pcTxt(s.twr_annual_pct)} color={pcCol(s.twr_annual_pct)} sub={`${pcTxt(s.twr_total_pct)} in total${M ? ` · shares only ${pcTxt(s0.twr_annual_pct)}${s0.twr_annual_pct == null ? ` (${pcTxt(s0.twr_total_pct)} in total)` : ""}` : ""}`} />
-        <Stat label="Nifty 50, a year" value={pcTxt(s.nifty_annual_pct)} color={pcCol(s.nifty_annual_pct)} sub={`${pcTxt(s.nifty_total_pct)} in total`} />
+        <Stat label="Time-weighted, a year" value={pcTxt(s.twr_annual_pct)} color={pcCol(s.twr_annual_pct)} sub={`${pcTxt(s.twr_total_pct)} in total${r.solo ? (fyOut > 0 ? ` · ${fyOut} year${fyOut === 1 ? "" : "s"} below without a figure` : "") : M && fyOut > 0 && !fyIn ? " · shares only: F&O is in none of the years below" : M ? ` · shares only ${pcTxt(s0.twr_annual_pct)}${s0.twr_annual_pct == null ? ` (${pcTxt(s0.twr_total_pct)} in total)` : ""}${fyOut > 0 ? ` · ${fyOut} year${fyOut === 1 ? "" : "s"} below without F&O` : ""}` : ""}`} />
+        <Stat label="Nifty 50, a year" value={pcTxt(s.nifty_annual_pct)} color={pcCol(s.nifty_annual_pct)} sub={s.nifty_total_pct == null ? `Nifty 50's close on ${s0.from || "the first day"} or on the last day is not on record` : `${pcTxt(s.nifty_total_pct)} in total${s.nifty_annual_pct == null ? " · a yearly rate needs a full year" : ""}`} />
       </div>
       {s.nifty_same_money_value != null && (() => {
         const dv = s.current_value - s.nifty_same_money_value;
@@ -7062,7 +7084,7 @@ function ReturnsCard({ r, fno, livePrices }) {
             <div style={{ display: "grid", gridTemplateColumns: "1.2fr 1fr 1fr", gap: 6, fontSize: 9, color: T.muted, letterSpacing: 0.5, marginTop: 8 }}>
               <span></span><span style={{ textAlign: "right" }}>YOU</span><span style={{ textAlign: "right" }}>NIFTY 50</span>
             </div>
-            {cell(`${s.to ? `Value on ${s.to}` : "Value today"}${M && M.margin > 0 ? ", with F&O margin" : ""}`, s.current_value, s.nifty_same_money_value, rs)}
+            {!(r.solo && !s.current_value) && cell(`${s.to ? `Value on ${s.to}` : "Value today"}${M && M.margin > 0 ? ", with F&O margin" : ""}`, s.current_value, s.nifty_same_money_value, rs)}
             {cell("Gain", s.gain, s.nifty_same_money_gain, sgnRs)}
             {cell("Return a year (XIRR)", s.xirr_pct, s.nifty_same_money_xirr_pct, pcTxt)}
             <div style={{ color: T.muted, fontSize: 10, marginTop: 6, lineHeight: 1.5 }}>
@@ -7085,7 +7107,7 @@ function ReturnsCard({ r, fno, livePrices }) {
             </div>
             {b.bank_gain != null ? <>
               {[[`Interest a ${b.rate_pct}% FD would have earned`, rsW(b.bank_gain)],
-                [M ? "Your P&L on shares and F&O (after charges, with dividends)" : fo.has ? "Your P&L on shares (after charges, with dividends)" : "Your P&L (after charges, with dividends)", sgnRs(bankPL(b))],
+                [r.solo ? `Your P&L on F&O (closed trades after charges${!M.noPx && fo.anyOpen ? ", plus open" : ""})` : M ? "Your P&L on shares and F&O (after charges, with dividends)" : fo.has ? "Your P&L on shares (after charges, with dividends)" : "Your P&L (after charges, with dividends)", sgnRs(bankPL(b))],
                 [`Your P&L − FD interest (${ahead ? "ahead" : "behind"})`, sgnRs(Math.round(b.vs_bank))]].map(([k, v], i) => (
                 <div key={k} style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 12, padding: "4px 0", borderTop: `1px solid ${T.border}`, color: i === 2 ? (ahead ? T.green : T.red) : T.text, fontWeight: i === 2 ? 800 : 400 }}>
                   <span>{k}</span><span>{v}</span>
@@ -7104,17 +7126,17 @@ function ReturnsCard({ r, fno, livePrices }) {
       })()}
       {fo.has && (
         <div data-returns-fno style={{ color: T.muted, fontSize: 11, marginTop: 10, lineHeight: 1.6, padding: "6px 8px", border: `1px solid ${T.border}`, borderRadius: 8 }}>
-          F&O{fo.first ? ` since ${fo.first}` : ""}: {fo.nClosed ? `booked ${sgnRs(fo.booked)} after charges` : "nothing booked"}{fo.anyOpen ? (fo.open ? ` + open ${fo.openTxt} not booked` : ` · ${fo.noPx}, not counted`) : ""}{fo.open && fo.nClosed ? <> = <b style={{ color: fo.booked + fo.open.mtm >= 0 ? T.green : T.red }}>{sgnRs(fo.booked + fo.open.mtm)}</b></> : null}. {M ? <span data-returns-fm>Counted above {fmTag(M.est)}, as at the ledger's last run{M.noPx ? " (closed trades only)" : ""}{M.margin > 0 ? `; ${rs(M.margin)} is blocked for what is open` : ""}. A yearly rate treats that margin as money you put in, and F&O holds it for days or weeks at a time{M.days != null && M.days < 180 ? ` (first trade ${M.days} day${M.days === 1 ? "" : "s"} ago)` : ""}, so it can swing XIRR widely: read the shares-only rate beside it.{M.est ? " A different margin would change the FD, Nifty and % figures, not the profit or loss." : ""}</span> : "Not in these rates or in the Nifty and FD comparisons: no money is paid for a future, only margin."}
+          F&O{fo.first ? ` since ${fo.first}` : ""}: {fo.nClosed ? `booked ${sgnRs(fo.booked)} after charges` : "nothing booked"}{fo.anyOpen ? (fo.open ? ` + open ${fo.openTxt} not booked` : ` · ${fo.noPx}, not counted`) : ""}{fo.open && fo.nClosed ? <> = <b style={{ color: fo.booked + fo.open.mtm >= 0 ? T.green : T.red }}>{sgnRs(fo.booked + fo.open.mtm)}</b></> : null}. {M ? <span data-returns-fm>Counted above {fmTag(M.est)}, as at the ledger's last run{M.noPx ? " (closed trades only)" : ""}{M.margin > 0 ? `; ${rs(M.margin)} is blocked for what is open` : ""}. A yearly rate treats that margin as money you put in, and F&O holds it for days or weeks at a time{M.days != null && M.days < 180 ? ` (first trade ${M.days} day${M.days === 1 ? "" : "s"} ago)` : ""}, so it can swing XIRR widely{r.solo ? "" : ": read the shares-only rate beside it"}.{M.est ? " A different margin would change the FD, Nifty and % figures, not the profit or loss." : ""}</span> : "Not in these rates or in the Nifty and FD comparisons: no money is paid for a future, only margin."}
         </div>
       )}
-      <div style={{ color: T.muted, fontSize: 11, marginTop: 10, lineHeight: 1.6 }}>
+      {!r.solo && <div style={{ color: T.muted, fontSize: 11, marginTop: 10, lineHeight: 1.6 }}>
         {M ? "Shares: gain " : "Gain "}<b style={{ color: s0.gain >= 0 ? T.green : T.red }}>{sgnRs(s0.gain)}</b>: you put in {rs(s.money_in)}, took out {rs(s.money_out)},
         received {rs(s.dividends)} in dividends, and held {rs(s0.current_value)}{s.to ? ` on ${s.to}` : " now"} (the ledger's last update).
         {fo.has && (() => { const om = !fo.anyOpen ? 0 : lgNum(fno.open_mtm) ? fno.open_mtm : null; return (
-          <span data-returns-gain-fno> {M ? "F&O: " : "F&O is apart: "}{fo.nClosed ? `booked ${sgnRs(fo.booked)} after charges` : "nothing booked"}{fo.anyOpen ? (om != null ? `, open ${sgnRs(om)} not booked at that update` : `, ${fo.noPx}`) : ""}.{om != null && lgNum(s0.gain) ? ` With F&O: ${sgnRs(s0.gain + fo.booked + om)}.` : ""}</span>
+          <span data-returns-gain-fno> {M ? "F&O: " : "F&O is apart: "}{fo.nClosed ? `booked ${sgnRs(fo.booked)} after charges` : "nothing booked"}{fo.anyOpen ? (om != null ? `, open ${sgnRs(om)} not booked at that update` : `, ${fo.noPx}`) : ""}.{om != null && lgNum(s0.gain) ? ` With F&O: ${sgnRs(M && s.bank && s.bank.bank_gain != null && Math.abs(bankPL(s.bank) - (s0.gain + fo.booked + om)) < 1.5 ? bankPL(s.bank) : s0.gain + fo.booked + om)}.` : ""}</span>
         ); })()}
-      </div>
-      <div onClick={() => setOpen(v => !v)} style={{ color: T.muted, fontSize: 10, letterSpacing: 0.6, margin: "12px 0 4px", cursor: "pointer" }}>MARKET VALUE, YEAR BY YEAR — includes paper gains on shares still held{M ? " and open F&O" : fo.has ? " · shares only" : ""} {open ? "▲" : "▼"}</div>
+      </div>}
+      <div onClick={() => setOpen(v => !v)} style={{ color: T.muted, fontSize: 10, letterSpacing: 0.6, margin: "12px 0 4px", cursor: "pointer" }}>{r.solo ? "F&O ON ITS MARGIN, YEAR BY YEAR" : "MARKET VALUE, YEAR BY YEAR — includes paper gains on shares still held"}{r.solo ? (M.noPx ? " · closed trades only" : fo.anyOpen ? " — includes open F&O" : "") : M ? (fyIn ? (M.noPx ? " · F&O: closed trades only" : fo.anyOpen ? " and open F&O" : " · with F&O") : fyOut > 0 ? " · shares only" : "") : fo.has ? " · shares only" : ""} {open ? "▲" : "▼"}</div>
       {open && (
         <div>
           <div style={{ display: "grid", gridTemplateColumns: "1.3fr 0.9fr 0.9fr 1.2fr", gap: 6, color: T.muted, fontSize: 9, letterSpacing: 0.5, padding: "2px 0" }}>
@@ -7133,7 +7155,7 @@ function ReturnsCard({ r, fno, livePrices }) {
               <span style={{ textAlign: "right", color: x.gain >= 0 ? T.green : T.red }}>{sgnRs(x.gain)}
                 {x.nifty_same_money_gain != null && <span style={{ color: T.muted, fontSize: 9, display: "block" }}>Nifty {sgnRs(x.nifty_same_money_gain)}</span>}
                 {nc && <span style={{ color: nc, fontSize: 9, fontWeight: 700, display: "block" }}>{nv.k === "beat" ? "▲ beat" : "▼ behind"} {niftyBy(nv.edge)}</span>}
-                {m && <span data-fy-fm style={{ color: T.muted, fontSize: 9, display: "block" }}>{mi ? `incl. F&O ${sgnRs(m.fno_gain)} ${fmTag(M.est)} · shares only ${pcTxt(x0.return_pct)}` : `shares only: an F&O position was open across the start or end of this year, with no closing price of that day on record${(() => { const b = fnoFyRow(fno, x.fy), t = [b && lgNum(b.pnl) ? `booked ${sgnRs(b.pnl)}` : "", !x.complete && fo.anyOpen ? (fo.open ? `open ${fo.openTxt}` : "open, no price yet") : ""].filter(Boolean).join(" · "); return t ? `. F&O not counted: ${t}` : ""; })()}`}</span>}
+                {m && <span data-fy-fm style={{ color: T.muted, fontSize: 9, display: "block" }}>{mi ? (r.solo ? fmTag(M.est) : `incl. F&O ${sgnRs(m.fno_gain)} ${fmTag(M.est)} · shares only ${pcTxt(x0.return_pct)}`) : `${r.solo ? "no figure" : "shares only"}: an F&O position was open across the start or end of this year, with no closing price of that day on record${(() => { const b = fnoFyRow(fno, x.fy), t = [b && lgNum(b.pnl) ? `booked ${sgnRs(b.pnl)}` : "", !x.complete && fo.anyOpen ? (fo.open ? `open ${fo.openTxt}` : "open, no price yet") : ""].filter(Boolean).join(" · "); return t ? `. F&O not counted: ${t}` : ""; })()}`}</span>}
                 {(fbOk || fOp) && <span data-fy-fno-apart style={{ color: T.muted, fontSize: 9, display: "block" }}>F&O apart: {[fbOk ? `booked ${sgnRs(fb.pnl)}` : "", fOp ? (fo.open ? `open ${fo.openTxt}` : "open, no price yet") : ""].filter(Boolean).join(" · ")}</span>}
               </span>
             </div>
@@ -7145,7 +7167,7 @@ function ReturnsCard({ r, fno, livePrices }) {
         (Modified Dietz). XIRR is the yearly rate your money grew at; time-weighted ignores when you added money. "Nifty" under each year's gain is what the same money would have made in Nifty 50 that year, counting only the days it was invested.
         {approxN > 0 && ` ${approxN} stock(s) had no NSE price on a year-end and were valued at their last trade price.`}
         {r.share_log_mismatch ? ` ⚠ ${r.share_log_mismatch} stock(s) didn't reconcile — treat these figures as approximate.` : ""}
-        {M ? " F&O is in these returns on the margin blocked for it. A position open on 31 March is valued at Kite's closing price of that day; with no such price on record, that year and the next stay shares only." : fo.has ? " F&O is not in these returns or in the Nifty and FD figures: no year-end F&O values are kept." : ""}
+        {r.solo ? " This account has no share trades: every figure is F&O on the margin blocked for it. A position open on 31 March is valued at Kite's closing price of that day; with no such price on record, that year and the next have no figure." : M ? (fyIn || !fyOut ? " F&O is in these returns on the margin blocked for it. A position open on 31 March is valued at Kite's closing price of that day; with no such price on record, that year and the next stay shares only." : " F&O is in the XIRR, FD and Nifty figures above on the margin blocked for it, but not in the year rows or the time-weighted rate: an F&O position was open on 31 March with no Kite closing price of that day on record, so that year and the next stay shares only.") : fo.has ? " F&O is not in these returns or in the Nifty and FD figures: no year-end F&O values are kept." : ""}
       </div>
     </div>
   );
@@ -7309,8 +7331,6 @@ function LedgerPanel({ livePrices }) {
       if (_acct !== acct) return;
       setLedgerCache(d);
       setData(d);
-      if (acct === "huf") lsSet("ledger_symbols", JSON.stringify((d.holdings || []).map(h => h.symbol)));
-      else lsSet("ledger_symbols_family", JSON.stringify({ ...lsFamilySyms(), [acct]: (d.holdings || []).map(h => h.symbol) }));   // for the range map
     }).catch(e => { if (_acct === acct) setErr(e.message); }).finally(() => setLoading(false));
   }, [pat, repo, acct]);
   useEffect(() => { load(); }, [load]);
@@ -7433,7 +7453,8 @@ function LedgerPanel({ livePrices }) {
           <ExposureCard data={data} H={H} livePrices={livePrices} />
           <BookedCard rows={data.booked_by_fy} />
           <StockProfitCard data={data} H={H} livePrices={livePrices} />
-          <ReturnsCard r={data.returns} fno={fno} livePrices={livePrices} />
+          <ReturnsCard r={fmSolo(data.returns, fno)} fno={fno} livePrices={livePrices} />
+          {fo.has && !(fmSolo(data.returns, fno) || {}).since_first_trade && !H.length && !(data.sales || []).length && <div data-returns-none style={{ color: T.muted, fontSize: 11, lineHeight: 1.6, marginBottom: 12, padding: "8px 10px", border: `1px solid ${T.border}`, borderRadius: 8 }}>No yearly return (XIRR), time-weighted rate or Nifty comparison for this account yet: its ledger has no share trade, and no F&O figures it could work them out from. Booked F&O is set against the 7% FD on its margin in the cards on this tab; a dash under Nifty means no figure, not a loss to it.</div>}
           <MonthlyCard r={data.returns} booked={data.booked_by_month} fno={fno} livePrices={livePrices} />
           <TaxCard data={data} H={H} fy={fy} livePrices={livePrices} />
 
