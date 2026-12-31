@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-30 17:10 IST",
+ "updated": "2026-12-31 17:18 IST",
  "note": "Squeezes that traded at or under their stop (entry less 7%, daily low). Each is a closed, losing signal.",
  "stopped": [
   {
@@ -342,6 +342,28 @@
    "stopped_price": 418.59,
    "result_pct": -7.0,
    "recorded": "2026-12-30"
+  },
+  {
+   "symbol": "ADVENTHTL",
+   "list": "countertrend",
+   "entry_date": "2026-12-10",
+   "entry_price": 117.94,
+   "stop": 109.68,
+   "stopped_date": "2026-12-31",
+   "stopped_price": 109.68,
+   "result_pct": -7.0,
+   "recorded": "2026-12-31"
+  },
+  {
+   "symbol": "NAGREEKEXP",
+   "list": "countertrend",
+   "entry_date": "2026-12-02",
+   "entry_price": 21.25,
+   "stop": 19.76,
+   "stopped_date": "2026-12-31",
+   "stopped_price": 19.76,
+   "result_pct": -7.01,
+   "recorded": "2026-12-31"
   }
  ]
 }
