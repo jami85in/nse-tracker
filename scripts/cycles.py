@@ -112,6 +112,7 @@ MARKET_DAYS = None      # filled lazily from NIFTY_FILE; main() adds breadth day
 KNOWN_CA = {
     "ASTRAL": (("2021-03-18", 3 / 4),),       # 1:3 bonus
     "AXITA": (("2024-09-20", 3 / 4),),        # 1:3 bonus
+    "BOSCHLTD": (("2026-12-23", 1 / 20),),    # 1:5 split + 3:1 bonus
     "BRIGADE": (("2026-06-17", 3 / 4),),      # 1:3 bonus
     "CUPID": (("2024-04-04", 1 / 20),),       # 1:10 split + 1:1 bonus (no bar on the ex-date; opened 0.052 next day)
     "ECLERX": (("2022-09-21", 2 / 3),),       # 1:2 bonus
