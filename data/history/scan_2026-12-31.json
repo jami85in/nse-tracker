@@ -1,5 +1,5 @@
 {
-  "scan_time": "2026-12-31 17:18 IST",
+  "scan_time": "2027-01-01 02:12 IST",
   "data_date": "2026-12-31",
   "market_mood": "CAUTIOUS \u2014 15 clean squeeze entries (In Play) and 70 blast exit signals across 85 tracked setups. 15 lower-conviction countertrend signals held separately.",
   "squeeze_stocks": [
@@ -14116,7 +14116,7 @@
       "ema30": 52.65
     }
   ],
-  "scanned_count": 1349,
+  "scanned_count": 1346,
   "candidates_found": 118,
   "ledger_squeeze_total": 30,
   "clean_squeeze_total": 15,
@@ -15606,6 +15606,14 @@
       "any": true,
       "bb_width": 10.62,
       "recent_min_bb_width": 9.86
+    },
+    "BOSCHLTD": {
+      "failed_squeeze": false,
+      "trend_flip": false,
+      "momentum_down": false,
+      "any": false,
+      "bb_width": 17.04,
+      "recent_min_bb_width": 17.83
     },
     "BPCL": {
       "failed_squeeze": false,
@@ -24487,14 +24495,6 @@
       "bb_width": 32.91,
       "recent_min_bb_width": 18.14
     },
-    "ADVENTHTL": {
-      "failed_squeeze": false,
-      "trend_flip": true,
-      "momentum_down": true,
-      "any": true,
-      "bb_width": 7.78,
-      "recent_min_bb_width": 4.31
-    },
     "ATULAUTO": {
       "failed_squeeze": true,
       "trend_flip": true,
@@ -24543,14 +24543,6 @@
       "bb_width": 4.86,
       "recent_min_bb_width": 3.25
     },
-    "NAGREEKEXP": {
-      "failed_squeeze": false,
-      "trend_flip": true,
-      "momentum_down": true,
-      "any": true,
-      "bb_width": 8.82,
-      "recent_min_bb_width": 5.36
-    },
     "PARKHOTELS": {
       "failed_squeeze": false,
       "trend_flip": true,
@@ -24574,14 +24566,6 @@
       "any": false,
       "bb_width": 3.56,
       "recent_min_bb_width": 3.63
-    },
-    "SRD": {
-      "failed_squeeze": false,
-      "trend_flip": false,
-      "momentum_down": true,
-      "any": true,
-      "bb_width": 47.12,
-      "recent_min_bb_width": 25.64
     },
     "SYSTMTXC": {
       "failed_squeeze": false,
@@ -24767,6 +24751,7 @@
     "BOROLTD": true,
     "BORORENEW": false,
     "BOSCH-HCIL": false,
+    "BOSCHLTD": true,
     "BPCL": false,
     "BRIGADE": false,
     "BRITANNIA": false,
@@ -25804,18 +25789,15 @@
     "ZYDUSLIFE": true,
     "ZYDUSWELL": false,
     "UEL": false,
-    "ADVENTHTL": false,
     "ATULAUTO": false,
     "BLIL": false,
     "COMPUSOFT": false,
     "DLINKINDIA": false,
     "GMBREW": false,
     "GTPL": false,
-    "NAGREEKEXP": false,
     "PARKHOTELS": false,
     "PLASTIBLEN": false,
     "RUBFILA": false,
-    "SRD": true,
     "SYSTMTXC": true
   },
   "trend_quality": {
@@ -26733,6 +26715,11 @@
       "adx14": 26.0,
       "pct_below_52wh": 20.2,
       "trend_quality_ok": false
+    },
+    "BOSCHLTD": {
+      "adx14": 56.1,
+      "pct_below_52wh": 12.7,
+      "trend_quality_ok": true
     },
     "BPCL": {
       "adx14": 14.2,
@@ -32209,11 +32196,6 @@
       "pct_below_52wh": 45.4,
       "trend_quality_ok": false
     },
-    "ADVENTHTL": {
-      "adx14": 20.3,
-      "pct_below_52wh": 54.3,
-      "trend_quality_ok": false
-    },
     "ATULAUTO": {
       "adx14": 24.8,
       "pct_below_52wh": 36.4,
@@ -32244,11 +32226,6 @@
       "pct_below_52wh": 49.0,
       "trend_quality_ok": false
     },
-    "NAGREEKEXP": {
-      "adx14": 36.1,
-      "pct_below_52wh": 33.2,
-      "trend_quality_ok": false
-    },
     "PARKHOTELS": {
       "adx14": 19.9,
       "pct_below_52wh": 28.8,
@@ -32262,11 +32239,6 @@
     "RUBFILA": {
       "adx14": 32.0,
       "pct_below_52wh": 23.9,
-      "trend_quality_ok": false
-    },
-    "SRD": {
-      "adx14": 35.9,
-      "pct_below_52wh": 21.2,
       "trend_quality_ok": false
     },
     "SYSTMTXC": {
