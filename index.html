@@ -356,7 +356,7 @@ const GITHUB_USER = "jami85in";
 const GITHUB_REPO = "nse-tracker";
 const GITHUB_API = `https://api.github.com/repos/${GITHUB_USER}/${GITHUB_REPO}/contents/data`;
 const RAW_BASE = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_REPO}/main/data`;
-const BUILD_VERSION = "2026-12-31.7";
+const BUILD_VERSION = "2026-12-31.8";
 const NSE_SPECIAL_SESSIONS = { "2026-11-08": [14 * 60 + 20, 15 * 60 + 30, "Muhurat trading"] };
 const NSE_HOLIDAYS = { "2026-11-10": "Diwali Balipratipada", "2026-11-24": "Guru Nanak Jayanti", "2026-12-25": "Christmas", "2027-01-26": "Republic Day", "2027-03-10": "Id-Ul-Fitr (Ramadan Eid)", "2027-03-22": "Holi", "2027-03-26": "Good Friday", "2027-04-14": "Dr. Baba Saheb Ambedkar Jayanti", "2027-04-15": "Shri Ram Navami", "2027-04-19": "Shri Mahavir Jayanti", "2027-05-17": "Bakri Id", "2027-06-16": "Muharram", "2027-10-29": "Diwali Laxmi Pujan" };
 function nseMarketOpenNow() {
@@ -862,7 +862,7 @@ function SqueezeCard({ stock, onInvest, rank, livePrice, zoneStats, relStrength,
   const nearEntry = stillNearEntry(stock, price);
   const plan = tradePlan(stock, price);
   const ledgerShared = useSharedLedger();
-  const daysTracked = stock.entry_date ? Math.max(0, Math.round((/* @__PURE__ */ new Date() - new Date(stock.entry_date)) / 864e5)) : null;
+  const daysTracked = stock.entry_date ? Math.max(0, Math.round((new Date(istToday()) - new Date(stock.entry_date)) / 864e5)) : null;
   const liveReturn = stock.entry_price && price ? (price - stock.entry_price) / stock.entry_price * 100 : null;
   return /* @__PURE__ */ React.createElement(
     "div",
@@ -957,7 +957,7 @@ function SqueezeCard({ stock, onInvest, rank, livePrice, zoneStats, relStrength,
   );
 }
 function WatchlistCard({ stock, rank }) {
-  const daysWatching = stock.watchlist_first_seen ? Math.max(0, Math.round((/* @__PURE__ */ new Date() - new Date(stock.watchlist_first_seen)) / 864e5)) : null;
+  const daysWatching = stock.watchlist_first_seen ? Math.max(0, Math.round((new Date(istToday()) - new Date(stock.watchlist_first_seen)) / 864e5)) : null;
   return /* @__PURE__ */ React.createElement("div", { style: { background: T.card, border: `1px solid ${T.warn}33`, borderLeft: `3px solid ${T.warn}`, borderRadius: 10, padding: 12 } }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 } }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 6, minWidth: 0 } }, rank && /* @__PURE__ */ React.createElement("span", { style: { color: T.muted, fontSize: 11, fontWeight: 700, fontFamily: "monospace", minWidth: 18 } }, "#", rank), /* @__PURE__ */ React.createElement("span", { style: { color: T.warn, fontWeight: 700, fontSize: 14, fontFamily: "monospace" } }, stock.symbol), /* @__PURE__ */ React.createElement(Pill, { label: "NOT A SIGNAL", color: T.muted })), /* @__PURE__ */ React.createElement("div", { style: { textAlign: "right", flexShrink: 0 } }, /* @__PURE__ */ React.createElement("span", { style: { color: T.text, fontWeight: 600, fontSize: 13 } }, curr(stock.price)))), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 12, marginTop: 5, flexWrap: "wrap" } }, /* @__PURE__ */ React.createElement("span", { style: { color: T.muted, fontSize: 11 } }, "BB ", fmt(stock.bb_width), "%"), /* @__PURE__ */ React.createElement("span", { style: { color: T.muted, fontSize: 11 } }, "Stoch ", fmt(stock.stoch_k)), /* @__PURE__ */ React.createElement("span", { style: { color: T.muted, fontSize: 11 } }, "needs <4.5% BB + Stoch turning up to confirm")), stock.watchlist_first_seen && /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, fontSize: 10, marginTop: 4 } }, "👀 First spotted: ", /* @__PURE__ */ React.createElement("span", { style: { color: T.warn } }, stock.watchlist_first_seen), daysWatching != null && daysWatching > 0 && /* @__PURE__ */ React.createElement("span", null, " (", daysWatching, "d ago)")));
 }
 function BlastCard({ stock, rank, livePrice, stale }) {
@@ -2552,7 +2552,7 @@ async function ghGet(repo, pat, path) {
 }
 async function fetchLedger(repo, pat, acct = _acct) {
   try {
-    const d = await readLedger(repo, pat, acct);
+    const [d] = await Promise.all([readLedger(repo, pat, acct), loadAccounts()]);
     if (acct === _acct) ledgerHealth(null);
     saveHeldSyms(acct, d);
     return d;
@@ -2597,9 +2597,9 @@ function loadAccounts() {
   _accountsPromise = ghGet(repo, pat, "ledger/accounts.json").then((d) => {
     _accounts = d && d.accounts || [];
     return _accounts;
-  }).catch(() => {
-    _accounts = [];
-    return _accounts;
+  }).catch((e) => {
+    if (e.notFound) _accounts = [];
+    return [];
   }).finally(() => {
     _accountsPromise = null;
   });
@@ -2664,7 +2664,7 @@ function setLedgerAccount(id) {
 }
 function actionsFor(ledger) {
   const ua = ledger && ledger.upcoming_actions;
-  if (!ua || !ledger.account || ledger.account.family) return ua;
+  if (!ua || !ledger.account || ledger.account.family || !_accounts && ledger.account.id !== "huf") return ua;
   const me = acctShort(ledger.account.id);
   return { ...ua, items: (ua.items || []).filter((i) => !i.accounts || i.accounts[me] != null).map((i) => i.accounts && i.accounts[me] != null ? { ...i, qty: i.accounts[me], entitlement: i.entitlement && i.entitlement[me] ? { [me]: i.entitlement[me] } : i.entitlement } : i) };
 }
@@ -4018,7 +4018,7 @@ function rangePlan(stock, mode, side) {
 }
 function RangePlanText({ p, mode, side, wref, tick: tick0 }) {
   const short = mode === "short";
-  const when = short ? "next session" : wref ? `for ${wref.for}` : "for the week";
+  const when = short ? "next session" : wref ? `for ${istWeekStart() > wref.date ? "this week" : "next week"}` : "for the week";
   const dShort = (d) => (/* @__PURE__ */ new Date(d + "T00:00:00")).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
   const base = short ? "the latest close" : wref ? `the ${dShort(wref.date)} close of ${rs(wref.close)}` : "last week's close";
   const out = short ? `within ${p.hold} session${p.hold > 1 ? "s" : ""} after the fill, else at that day's close` : "by Friday, else at Friday's close";
@@ -4936,6 +4936,18 @@ function LedgerPanel({ livePrices }) {
   useEffect(() => {
     load();
   }, [load]);
+  useEffect(() => {
+    const sub = (d) => {
+      if (d) {
+        setData(d);
+        setErr(null);
+      }
+    };
+    _ledgerSubs.add(sub);
+    return () => {
+      _ledgerSubs.delete(sub);
+    };
+  }, []);
   if (!pat) {
     return /* @__PURE__ */ React.createElement("div", { style: { background: T.card, border: `1px solid ${T.border}`, borderRadius: 12, padding: 16 } }, /* @__PURE__ */ React.createElement("div", { style: { color: T.accent, fontWeight: 800, fontSize: 15, marginBottom: 6 } }, "📒 Connect your trade ledger"), /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, fontSize: 12, lineHeight: 1.6, marginBottom: 12 } }, "Your holdings, original costs, gains and dividends are calculated automatically from your Zerodha trades in the private", /* @__PURE__ */ React.createElement("b", { style: { color: T.text } }, " nse-tracker-secrets"), " repo. To show them here, paste a ", /* @__PURE__ */ React.createElement("b", { style: { color: T.text } }, "read-only"), " GitHub key (fine-grained token → only that repo → Contents: Read-only). It's stored on this phone only."), /* @__PURE__ */ React.createElement(
       "input",
