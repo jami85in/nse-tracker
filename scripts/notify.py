@@ -396,7 +396,7 @@ def order_alerts(priv, prices, today):
             kite = _kite(priv, tok_path, os.environ.get(key_env, ""))
             if kite is None:
                 continue
-            orders = [o for o in (kite.orders() or []) if o.get("exchange") in ("NSE", "BSE")]
+            orders = [o for o in (kite.orders() or []) if o.get("exchange") in ("NSE", "BSE", "NFO")]
             slim = [{"id": o.get("order_id"), "symbol": o.get("tradingsymbol"), "exchange": o.get("exchange"),
                      "side": o.get("transaction_type"), "type": o.get("order_type"), "product": o.get("product"),
                      "variety": o.get("variety"), "status": o.get("status"), "qty": o.get("quantity"),

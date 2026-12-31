@@ -77,6 +77,13 @@ def get_symbols():
     except Exception as e:
         print(f"  Warning reading zerodha_holdings.json: {e}")
     print(f"  +{len(symbols) - n_before} symbols added from Zerodha holdings.")
+    # Every stock with futures: an open future is valued from its share's live price, also when no shares are held.
+    # The whole public list, so the public price file never shows which futures are held.
+    try:
+        with open("data/fno_stocks.json") as f:
+            symbols.update(json.load(f)["stocks"])
+    except Exception as e:
+        print(f"  Warning reading fno_stocks.json: {e}")
     # STRONG seasonal-cycle stocks from the month before their buy month through their sell month: the
     # cycle-dip alerts (buy month and up-season) and the level/volume WATCH alerts (all of it) in scripts/notify.py.
     n_before = len(symbols)

@@ -21,7 +21,8 @@ missed, the price workflow can also be run by hand with force=true.
 
 CLI (used by the workflow):
   python scripts/market_session.py end   -> epoch seconds the price loop should
-                                             stop at today (session close + 5 min),
+                                             stop at today (5 min after the F&O close at
+                                             15:45, or after the close of a special session),
                                              or 0 if there is no session today
   python scripts/market_session.py info  -> human-readable summary
 """
@@ -158,7 +159,10 @@ if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "info"
     s = session()
     if cmd == "end":
-        print(int((s[1] + datetime.timedelta(minutes=5)).timestamp()) if s else 0)
+        # F&O trades until 15:45 since 7 Dec 2026, 5 minutes past the closing auction: 5 more after that
+        ca = closing_auction(datetime.datetime.now(IST).date())
+        end = ca[1] + datetime.timedelta(minutes=10) if ca else s and s[1] + datetime.timedelta(minutes=5)
+        print(int(end.timestamp()) if s else 0)
     else:
         print(f"{datetime.datetime.now(IST):%Y-%m-%d %H:%M IST}: "
               + (f"{s[2]} {s[0]:%H:%M}–{s[1]:%H:%M}" if s else "no trading session today"))

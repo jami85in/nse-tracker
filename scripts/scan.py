@@ -2537,8 +2537,10 @@ def update_ledger(ledger: dict, all_candidates: list, scan_date: str, scan_indic
                 # signal first fired, not today's find_blast_entry() guess.
                 cand_dict["first_seen"] = existing.get("first_seen", scan_date)
                 cand_dict["blast_triggered_date"] = existing.get("blast_triggered_date", scan_date)
-                cand_dict["blast_entry_price"] = existing.get("blast_entry_price", cand_dict.get("blast_entry_price"))
-                cand_dict["blast_entry_date"] = existing.get("blast_entry_date", cand_dict.get("blast_entry_date"))
+                # An undated entry is only classify()'s EMA30 stand-in: a real, dated one replaces it.
+                if existing.get("blast_entry_date") or not cand_dict.get("blast_entry_date"):
+                    cand_dict["blast_entry_price"] = existing.get("blast_entry_price", cand_dict.get("blast_entry_price"))
+                    cand_dict["blast_entry_date"] = existing.get("blast_entry_date", cand_dict.get("blast_entry_date"))
                 # the return must follow the kept entry price, not today's guess (it drives the list order
                 # and the card's "Up X%" - review E4)
                 bep = cand_dict.get("blast_entry_price")
