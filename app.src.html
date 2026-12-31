@@ -363,7 +363,7 @@ const RAW_BASE    = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_R
 // instead of requiring a manual file diff to find out. This exists because
 // PWA/service-worker caching has repeatedly made "is this actually deployed
 // yet" the hardest part of diagnosing issues in this app.
-const BUILD_VERSION = "2026-12-31.7";
+const BUILD_VERSION = "2026-12-31.8";
 
 // NSE trading calendar — keep in step with scripts/market_session.py.
 // Special sessions on a weekend (Diwali Muhurat) and weekday holidays.
@@ -1111,7 +1111,7 @@ function SqueezeCard({ stock, onInvest, rank, livePrice, zoneStats, relStrength,
   const nearEntry = stillNearEntry(stock, price);
   const plan = tradePlan(stock, price);
   const ledgerShared = useSharedLedger();
-  const daysTracked = stock.entry_date ? Math.max(0, Math.round((new Date() - new Date(stock.entry_date)) / 86400000)) : null;
+  const daysTracked = stock.entry_date ? Math.max(0, Math.round((new Date(istToday()) - new Date(stock.entry_date)) / 86400000)) : null;
   const liveReturn = (stock.entry_price && price) ? ((price - stock.entry_price) / stock.entry_price) * 100 : null;
   return (
     <div style={{ background: T.card, border: `1px solid ${T.accent}44`, borderLeft: `3px solid ${T.accent}`, borderRadius: 10, padding: 14, cursor: "pointer" }}
@@ -1356,7 +1356,7 @@ function SqueezeCard({ stock, onInvest, rank, livePrice, zoneStats, relStrength,
 }
 
 function WatchlistCard({ stock, rank }) {
-  const daysWatching = stock.watchlist_first_seen ? Math.max(0, Math.round((new Date() - new Date(stock.watchlist_first_seen)) / 86400000)) : null;
+  const daysWatching = stock.watchlist_first_seen ? Math.max(0, Math.round((new Date(istToday()) - new Date(stock.watchlist_first_seen)) / 86400000)) : null;
   return (
     <div style={{ background: T.card, border: `1px solid ${T.warn}33`, borderLeft: `3px solid ${T.warn}`, borderRadius: 10, padding: 12 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
@@ -3984,7 +3984,7 @@ async function ghGet(repo, pat, path) {
 }
 async function fetchLedger(repo, pat, acct = _acct) {
   try {
-    const d = await readLedger(repo, pat, acct);
+    const [d] = await Promise.all([readLedger(repo, pat, acct), loadAccounts()]);   // actionsFor needs the account names
     if (acct === _acct) ledgerHealth(null);
     saveHeldSyms(acct, d);
     return d;
@@ -4021,7 +4021,7 @@ function loadAccounts() {
   const repo = lsGet("ledger_repo", "jami85in/nse-tracker-secrets");
   _accountsPromise = ghGet(repo, pat, "ledger/accounts.json")
     .then(d => { _accounts = (d && d.accounts) || []; return _accounts; })
-    .catch(() => { _accounts = []; return _accounts; })
+    .catch(e => { if (e.notFound) _accounts = []; return []; })   // any other failure is tried again at the next read
     .finally(() => { _accountsPromise = null; });
   return _accountsPromise;
 }
@@ -4067,7 +4067,7 @@ function setLedgerAccount(id) {
 // for every account's stocks, each item naming the accounts that hold it.
 function actionsFor(ledger) {
   const ua = ledger && ledger.upcoming_actions;
-  if (!ua || !ledger.account || ledger.account.family) return ua;
+  if (!ua || !ledger.account || ledger.account.family || (!_accounts && ledger.account.id !== "huf")) return ua;   // name not known: show every account's, never hide one
   const me = acctShort(ledger.account.id);
   return { ...ua, items: (ua.items || []).filter(i => !i.accounts || i.accounts[me] != null)
     .map(i => (i.accounts && i.accounts[me] != null
@@ -5857,7 +5857,7 @@ function rangePlan(stock, mode, side) {
 
 function RangePlanText({ p, mode, side, wref, tick: tick0 }) {
   const short = mode === "short";
-  const when = short ? "next session" : (wref ? `for ${wref.for}` : "for the week");
+  const when = short ? "next session" : (wref ? `for ${istWeekStart() > wref.date ? "this week" : "next week"}` : "for the week");   // by today's date: Friday's file still says "next week" on Monday
   const dShort = d => new Date(d + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" });
   const base = short ? "the latest close" : (wref ? `the ${dShort(wref.date)} close of ${rs(wref.close)}` : "last week's close");
   const out = short ? `within ${p.hold} session${p.hold > 1 ? "s" : ""} after the fill, else at that day's close` : "by Friday, else at Friday's close";
@@ -7341,6 +7341,11 @@ function LedgerPanel({ livePrices }) {
     }).catch(e => { if (_acct === acct) setErr(e.message); }).finally(() => setLoading(false));
   }, [pat, repo, acct]);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {   // a newer copy read in the background (30-min reload, back on screen, "Try again")
+    const sub = d => { if (d) { setData(d); setErr(null); } };
+    _ledgerSubs.add(sub);
+    return () => { _ledgerSubs.delete(sub); };
+  }, []);
 
   if (!pat) {
     return (

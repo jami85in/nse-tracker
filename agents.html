@@ -197,7 +197,7 @@ const AGENTS = [
     how: "You tap the login link; the Cloudflare worker saves today's session in the private repo and starts the price loop. Family accounts log in the same way on the days they trade. The key itself is never shown here: this page only reads when it was last saved." },
   { id: "prices", g: "day", name: "Live prices & alerts", short: "Prices", file: "prices_kite.yml", repo: "pub",
     crons: ["38 3 * * 1-5", "13 5 * * 1-5", "47 6 * * 1-5", "7 9 * * 1-5"],
-    when: "08:45–15:35 on trading days, every 2 minutes",
+    when: "08:45–15:50 on trading days, every 2 minutes",
     what: "Fetches Kite prices every 2 minutes and checks dip, swing, GTT and level/volume WATCH alerts in the same round.",
     how: "Started by your login or by the Cloudflare worker's 15-minute check from 08:45, which also restarts a stopped loop (GitHub backups at 09:08, 10:43, 12:17 and 14:37). Each run lasts up to 340 minutes and hands over to a fresh one before the 15:10 buy-at-close rounds. No dip alert goes out on prices more than 10 minutes old." },
   { id: "morning", g: "day", name: "Morning summary", short: "Morning", repo: "priv", when: "At your Kite login, or 09:05 if not logged in yet (trading days, inside the price loop)",
