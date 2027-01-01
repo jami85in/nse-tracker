@@ -48,6 +48,7 @@ section[hidden]{display:none}
 .chip[aria-pressed=true]{color:var(--ink);border-color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,var(--card))}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
 label.f{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--muted)}
+label.f[hidden]{display:none}
 input,select{background:var(--bg);color:var(--ink);border:1px solid var(--border);border-radius:10px;padding:10px 12px;font:inherit;font-size:16px;min-height:44px;width:100%}
 .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 /* odds list */
@@ -171,8 +172,11 @@ summary{cursor:pointer;color:var(--accent);font-size:14px;padding:6px 0}
         <label class="f">Stop ₹<input id="sz-stop" type="number" inputmode="decimal" step="0.05" min="0" /></label>
         <label class="f">Target ₹<input id="sz-tgt" type="number" inputmode="decimal" step="0.05" min="0" /></label>
         <label class="f">Exchange<select id="sz-ex"><option>NSE</option><option>BSE</option></select></label>
+        <label class="f">Trade as<select id="sz-as"><option value="shares">Shares</option><option value="fut">Futures</option></select></label>
+        <label class="f" id="sz-mg-box" hidden>Margin %<input id="sz-mg" type="number" inputmode="decimal" step="0.01" min="1" max="100" /></label>
       </div>
       <div class="acts"><button class="btn primary" id="sz-run">Size and check</button><span class="note" id="sz-tm-note"></span></div>
+      <p class="note" id="sz-fut-note" hidden></p>
       <details id="limits">
         <summary>Your limits (kept on this device only)</summary>
         <div id="limits-form"></div>
@@ -205,7 +209,7 @@ summary{cursor:pointer;color:var(--accent);font-size:14px;padding:6px 0}
   </section>
 </div>
 
-<script src="lab/engine.js"></script>
+<script src="lab/engine.js?v=2027-01-01"></script>
 <script>
 "use strict";
 const E = window.LabEngine;
@@ -525,7 +529,7 @@ function limitsForm() {
     <h3>${k}</h3><div class="grid">
       <label class="f">Capital for trading ₹<input data-a="${k}" data-k="capital" type="number" inputmode="numeric" min="0" step="1000" value="${esc(a[k].capital)}"/></label>
       <label class="f">Max loss a trade, % of capital<input data-a="${k}" data-k="riskPct" type="number" inputmode="decimal" min="0.1" step="0.1" value="${esc(a[k].riskPct)}"/></label>
-      <label class="f">Max position, % of capital<input data-a="${k}" data-k="maxPosPct" type="number" inputmode="decimal" min="1" step="1" value="${esc(a[k].maxPosPct)}"/></label>
+      <label class="f">Max position, % of capital (futures: margin)<input data-a="${k}" data-k="maxPosPct" type="number" inputmode="decimal" min="1" step="1" value="${esc(a[k].maxPosPct)}"/></label>
     </div>`).join("") + `
     <h3>Rules for every account</h3><div class="grid">
       <label class="f">Min reward to risk, after charges<input data-r="minRR" type="number" inputmode="decimal" min="0.5" step="0.1" value="${esc(r.minRR)}"/></label>
@@ -542,19 +546,38 @@ $("limits-save").onclick = () => {
   runSize();
 };
 $("sz-run").onclick = runSize;
+// Futures: lot size and expiry from data/fno_stocks.json, margin % from data/fut_margins.json (can be typed over)
+let futFor = null;
+async function futInfo(sym) {
+  const on = $("sz-as").value === "fut";
+  $("sz-mg-box").hidden = $("sz-fut-note").hidden = !on;
+  $("sz-ex").disabled = on;
+  if (!on) return null;
+  const [list, mg] = await Promise.all([getJSON("data/fno_stocks.json"), getJSON("data/fut_margins.json")]);
+  const c = (list && list.stocks && list.stocks[sym]) || null, m = (mg && mg.pct && mg.pct[sym]) || null;
+  if (futFor !== sym || !$("sz-mg").value) { $("sz-mg").value = m || ""; futFor = sym; }
+  $("sz-fut-note").textContent = !list ? "Could not load the list of futures. Check your connection and try again."
+    : !c || !c.lot ? `${sym || "This stock"} has no stock future with a clear lot size on the list.`
+    : `Lot ${c.lot} · nearest contract to ${c.expiry}. ` + (m ? `Margin ${m}% as of ${mg.as_of}; it changes daily, so check your Kite order window.` : "No margin on file: type it from your Kite order window.") + " Use the future's price, not the share's. Buy side only.";
+  return { lot: c ? c.lot : null, expiry: c ? c.expiry : null };
+}
+$("sz-as").onchange = () => { if ($("sz-sym").value.trim()) runSize(); else futInfo(""); };
 async function runSize() {
   const sym = $("sz-sym").value.trim().toUpperCase(); $("sz-sym").value = sym;
   const plan = { entry: +$("sz-entry").value, stop: +$("sz-stop").value, target: +$("sz-tgt").value, exch: $("sz-ex").value };
+  const fut = await futInfo(sym);
+  if (fut) Object.assign(plan, { exch: "NFO", lot: fut.lot, marginPct: +$("sz-mg").value });
+  const sizeOf = (a) => fut ? E.sizeFut(plan, a) : E.size(plan, a);
   const accts = getAccts(), rules = getRules();
   const needLimits = ACCTS.every((k) => !(+accts[k].capital > 0));
   if (needLimits) $("limits").open = true;
   // Time Machine for exactly this plan, if one was run
   let mc = null, hist = null;
-  if (LAST && LAST.sym === sym && Math.abs(LAST.plan.entry - plan.entry) < 0.005 && Math.abs(LAST.mc.stop - plan.stop) < 0.005 && Math.abs(LAST.mc.target - plan.target) < 0.005) { mc = LAST.mc; hist = LAST.hist; }
+  if (!fut && LAST && LAST.sym === sym && Math.abs(LAST.plan.entry - plan.entry) < 0.005 && Math.abs(LAST.mc.stop - plan.stop) < 0.005 && Math.abs(LAST.mc.target - plan.target) < 0.005) { mc = LAST.mc; hist = LAST.hist; }
   else if (sym && plan.entry > 0 && plan.stop > 0 && plan.target > plan.entry && plan.stop < plan.entry) {
     const st = await loadStock(sym);
     if (!st.error) {
-      const p = { entry: plan.entry, targetPct: (plan.target / plan.entry - 1) * 100, stopPct: (1 - plan.stop / plan.entry) * 100, horizon: +$("tm-n").value || 5, replays: 10000, seed: 19, lookback: 250, costFraction: E.costFraction(100000) };
+      const p = { entry: plan.entry, targetPct: (plan.target / plan.entry - 1) * 100, stopPct: (1 - plan.stop / plan.entry) * 100, horizon: +$("tm-n").value || 5, replays: 10000, seed: 19, lookback: 250, costFraction: fut && fut.lot ? E.roundTrip(plan.entry, plan.entry, fut.lot, "NFO").total / (fut.lot * plan.entry) : E.costFraction(100000) };
       mc = E.simulate(st.prep, p); hist = E.history(st.prep, Object.assign({ rule: "any" }, p));
       if (mc.error) mc = null;
     }
@@ -563,24 +586,28 @@ async function runSize() {
   const paper = lsGet("lab_paper", []);
   await loadPaperBars(paper);
   const cyc = D.cycles && D.cycles.get(sym);
+  const planEnd = new Date(Date.parse(istToday()) + Math.ceil((+$("tm-n").value || 5) * 7 / 5) * 864e5).toISOString().slice(0, 10);   // sessions as calendar days
   $("sz-out").innerHTML = ACCTS.map((k) => {
     const a = accts[k];
     if (!(+a.capital > 0)) return `<div class="acct"><h3>${k}</h3><p class="note">Set this account's capital under “Your limits”.</p></div>`;
-    const z = E.size(plan, a);
+    const z = sizeOf(a);
     const held = k === "HUF" ? (D.huf.has(sym) ? "HUF" : null) : (D.fam.has(sym) ? "a family account" : null);
     const openCount = paper.filter((p) => p.acct === k && evalPaper(p).state === "open").length;
-    const rc = E.riskCheck({ sizing: z, mc, hist, settings: rules, openCount, held, cycle: cyc, regime: D.odds ? D.odds.regime : null, mcapCr: mcapOf(sym) });
+    const rc = E.riskCheck({ sizing: z, mc, hist, settings: rules, openCount, held, cycle: cyc, regime: D.odds ? D.odds.regime : null, mcapCr: mcapOf(sym), expiry: fut && fut.expiry, planEnd });
     return `<div class="acct">
       <h3>${k} <span class="badge v-${rc.result}">${rc.result}</span></h3>
       ${z.qty > 0 ? `<div class="kv">
-        <div><span>Buy</span><b>${z.qty.toLocaleString("en-IN")} sh</b></div>
-        <div><span>Position</span><b>${rs(z.value)}</b><span>${z.positionPct.toFixed(1)}% of capital</span></div>
+        ${z.fut ? `<div><span>Buy at most</span><b>${z.lots} lot${z.lots > 1 ? "s" : ""}</b><span>${z.qty.toLocaleString("en-IN")} shares</span></div>
+        <div><span>Margin blocked</span><b>${rs(z.margin)}</b><span>${z.positionPct.toFixed(1)}% of capital</span></div>
+        <div><span>Contract value</span><b>${rs(z.value)}</b></div>` : `<div><span>Buy</span><b>${z.qty.toLocaleString("en-IN")} sh</b></div>
+        <div><span>Position</span><b>${rs(z.value)}</b><span>${z.positionPct.toFixed(1)}% of capital</span></div>`}
         <div><span>Loss at stop, with charges</span><b class="neg">${rs(-z.lossAtStop)}</b></div>
         <div><span>Gain at target, after charges</span><b class="pos">${rs(z.gainAtTarget)}</b></div>
         <div><span>Reward to risk</span><b>${z.rr == null ? "–" : z.rr.toFixed(2)}</b></div>
+        ${z.fut ? `<div><span>Loss if it opens 10% lower</span><b class="neg">${rs(-z.gapLoss)}</b></div>` : ""}
       </div>` : ""}
       <ul class="checks">${rc.checks.map((c) => `<li><span class="st ${c.status}">${c.status}</span><span>${esc(c.text)}</span></li>`).join("")}</ul>
-      ${z.qty > 0 && rc.result !== "BLOCK" ? `<div class="acts"><button class="btn small" data-paper="${k}">Log as paper trade</button></div>` : ""}
+      ${z.qty > 0 && !z.fut && rc.result !== "BLOCK" ? `<div class="acts"><button class="btn small" data-paper="${k}">Log as paper trade</button></div>` : ""}
     </div>`;
   }).join("");
   $("sz-out").onclick = (e) => {
