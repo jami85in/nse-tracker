@@ -363,7 +363,7 @@ const RAW_BASE    = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_R
 // instead of requiring a manual file diff to find out. This exists because
 // PWA/service-worker caching has repeatedly made "is this actually deployed
 // yet" the hardest part of diagnosing issues in this app.
-const BUILD_VERSION = "2027-01-01.2";
+const BUILD_VERSION = "2027-01-01.3";
 
 // NSE trading calendar — keep in step with scripts/market_session.py.
 // Special sessions on a weekend (Diwali Muhurat) and weekday holidays.
@@ -5728,7 +5728,7 @@ function DashboardPicks({ ledger, livePrices }) {
   // F&O counts here as on the cards (pfPickTot); a pick with only F&O booked is ranked too.
   // A stock picked more than once is one line, its rounds added up, as on its card (1 Jan 2027).
   const ranked = pfPickGroups(shown.filter(p => typeof p.pnl === "number")).filter(ps => !isBk || ps.some(p => p._bkSales > 0 || (p.fno && p.fno.n > 0)))
-    .map(ps => { if (ps.length < 2) return ps[0]; const g = pfGroupSum(ps); return { symbol: ps[0].symbol, _acct: pfAccts(ps).join(" + "), start: g.start, pnl: g.pnl, tot: g.tot, nifty_pnl: g.nifty, open: g.open, fno: g.hasF ? { nOpen: 0 } : null, _inc: g.so ? null : ps.find(p => p._inc) }; })
+    .map(ps => { if (ps.length < 2) return ps[0]; const g = pfGroupSum(ps); return { symbol: ps[0].symbol, _acct: pfAccts(ps).join(" + "), start: g.start, pnl: g.pnl, tot: g.tot, _sh: g.sh, nifty_pnl: g.nifty, open: g.open, fno: g.hasF ? { nOpen: 0 } : null, _inc: g.so ? null : ps.find(p => p._inc) }; })
     .filter(p => Math.round(pfPickTot(p)) !== 0);
   const TOPN = 3;
   const sumTot = xs => xs.reduce((a, p) => a + (pfPickTot(p) || 0), 0);
@@ -5737,11 +5737,14 @@ function DashboardPicks({ ledger, livePrices }) {
   const restPnl = sumTot(ranked) - sumTot(winners.concat(losers));
   const topRow = p => {
     const e = typeof p.nifty_pnl === "number" ? p.pnl - p.nifty_pnl : null;
+    const sh = typeof p._sh === "number" ? p._sh : pfPickSh(p), fo = p.fno ? pfPickTot(p) - sh : 0;   // Equity and F&O apart, as on the stock's card
     return (
-      <div key={`${p._acct || ""}-${p.symbol}-${p.start}`} data-top-pick={p.symbol} style={{ display: "flex", justifyContent: "space-between", gap: 6, fontSize: 11.5, padding: "3px 0" }}>
+      <div key={`${p._acct || ""}-${p.symbol}-${p.start}`} data-top-pick={p.symbol} style={{ fontSize: 11.5, padding: "3px 0" }}><div style={{ display: "flex", justifyContent: "space-between", gap: 6 }}>
         <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}><b style={{ color: T.text }}>{p.symbol}</b>{p._acct ? <span style={{ color: T.muted, fontSize: 9 }}> {p._acct}</span> : null}{pfPickOpen(p) ? <span style={{ color: T.muted, fontSize: 9 }}> · open</span> : null}</span>
-        <span style={{ textAlign: "right", whiteSpace: "nowrap" }}><b style={{ color: pfPickTot(p) >= 0 ? T.green : T.red }}>{sgnRs(pfPickTot(p))}</b>
-          {e != null && <span style={{ color: T.muted, fontSize: 9, display: "block" }}>{Math.round(e) === 0 ? "level with Nifty" : `${e > 0 ? "▲" : "▼"} ${rsW(e)} vs Nifty`}{p.fno && !p._inc ? ", shares only" : ""}</span>}</span>
+        <span style={{ textAlign: "right", whiteSpace: "nowrap" }}><b style={{ color: pfPickTot(p) >= 0 ? T.green : T.red }}>{sgnRs(pfPickTot(p))}</b></span>
+        </div>
+        {e != null && <div style={{ color: T.muted, fontSize: 9, textAlign: "right" }}>{Math.round(e) === 0 ? "level with Nifty" : `${e > 0 ? "▲" : "▼"} ${rsW(e)} vs Nifty`}{p.fno && !p._inc ? ", shares only" : ""}</div>}
+        {Math.abs(fo) >= 0.5 && <div data-top-split style={{ fontSize: 10, color: T.text, lineHeight: 1.5 }}>{!p._fo && <div style={segRow}><span style={{ color: EQ_COL }}>Equity</span><span>{sgZ(sh)}</span></div>}<div style={segRow}><span style={{ color: FO_COL }}>F&O</span><span>{sgZ(fo)}</span></div></div>}
       </div>
     );
   };
@@ -6785,6 +6788,20 @@ function StockFolder({ r, approx, onStock }) {
     </div>
   );
 }
+// Booked profit on a holding's card (owner, 1 Jan 2027: "only booked profits"): what was booked on the stock since this
+// holding's first buy, Equity and F&O apart; all years beside it when earlier rounds booked something too.
+function HoldBooked({ data, h, onStock }) {
+  const s = lgBase(h.symbol), D = { ...data, sales: Array.isArray(data.sales) ? data.sales : [], fno: { ...(data.fno || {}), open: [] } }, at = inP => stockBook(D, [], {}, inP)[s];
+  const from = typeof h.first_buy === "string" ? h.first_buy : "", r = at(d => String(d || "") >= from), A = at(() => true);
+  const part = (f, v, n) => <span><b style={{ color: f ? FO_COL : EQ_COL }}>{f ? "F&O" : "Equity"}</b> <span style={{ color: colZ(v) }}>{sgZ(v)}</span> <span style={{ color: T.muted }}>{n}</span></span>;
+  return (
+    <button type="button" data-hold-booked={h.symbol} onClick={() => onStock(s)} style={{ display: "block", width: "100%", textAlign: "left", font: "inherit", cursor: "pointer", marginTop: 8, padding: "7px 10px", borderRadius: 8, border: `1px solid ${T.border}`, background: T.bg, color: T.text }}>
+      <span style={{ ...segRow }}><span style={{ color: T.muted, fontSize: 11 }}>Booked profit{from ? ` since ${lgDm(from)} ${from.slice(0, 4)}` : ""}</span><b data-hold-booked-total style={{ fontSize: 15, whiteSpace: "nowrap", color: r ? colZ(r.booked) : T.muted }}>{r ? sgZ(r.booked) : "none yet"} <span aria-hidden="true" style={{ color: T.accent, fontSize: 12 }}>→</span></b></span>
+      {r && <span style={{ display: "flex", flexWrap: "wrap", gap: "2px 14px", fontSize: 11, marginTop: 3 }}>{r.hasE && part(0, r.sales + r.div, [r.n ? nOf(r.n, "sale") : "", r.div ? "dividends" : ""].filter(Boolean).join(" + "))}{r.nf > 0 && part(1, r.fno, nOf(r.nf, "trade"))}</span>}
+      {A && Math.abs(A.booked - (r ? r.booked : 0)) >= 1 && <span style={{ display: "block", color: T.muted, fontSize: 10, marginTop: 3 }}>All years, earlier rounds included: {sgZ(A.booked)}</span>}
+    </button>
+  );
+}
 // Full history of one stock: booked by period in Equity and F&O columns, what is open, and every trade.
 function StockHistory({ symbol, data, livePrices, onClose }) {
   useEffect(() => { window.history.pushState({ stock: symbol }, ""); window.addEventListener("popstate", onClose); return () => window.removeEventListener("popstate", onClose); }, []);   // the phone's own Back closes this page, not the app
@@ -7716,6 +7733,7 @@ function LedgerPanel({ livePrices }) {
                   <Stat label="Tax cost (FIFO)" value={rs(h.tax_cost)} sub={pctTxt(pt)} />
                   <Stat label="Value" value={rs(h.value)} sub={h.value != null ? `P&L ${sgnRs(h.value - effTot(h))}` : null} />
                 </div>
+                <HoldBooked data={data} h={h} onStock={setHist} />
                 {h.bank && (() => { const b = liveBank(h.bank, h.px, h.qty); return (
                   <div style={{ marginTop: 8, padding: "6px 8px", borderRadius: 6, background: (b.vs_bank >= 0 ? T.green : T.red) + "12", color: b.vs_bank >= 0 ? T.green : T.red, fontSize: 11, lineHeight: 1.5 }}>
                     {/* owner, 2 Dec 2026: the gap read as if the deposit had earned it. Interest first, then P&L, then P&L − interest = the difference. */}
@@ -7736,8 +7754,8 @@ function LedgerPanel({ livePrices }) {
                   {lt && <>Next lot turns long-term on {lt}. </>}
                   Charges paid {rs(h.charges)}.
                 </div>
-                {(() => { const x = foStock[lgBase(h.symbol)]; return x && (x.n || x.nOpen) ? (
-                  <div data-hold-fno={h.symbol} style={{ color: T.muted, fontSize: 10, marginTop: 4, lineHeight: 1.5 }}>F&O on this stock: {[x.n ? `booked ${sgnRs(x.booked)} this year` : "", x.nOpen ? `${x.open != null ? `open ${fo.approxU.has(lgBase(h.symbol)) ? "≈ " : ""}${sgnRs(x.open)} not booked` : "open, no price yet"} (${[...new Set(x.contracts)].join(", ")})` : ""].filter(Boolean).join(" · ")}. Not in the figures above.</div>
+                {(() => { const x = foStock[lgBase(h.symbol)]; return x && x.nOpen ? (
+                  <div data-hold-fno={h.symbol} style={{ color: T.muted, fontSize: 10, marginTop: 4, lineHeight: 1.5 }}>F&O on this stock: {[x.nOpen ? `${x.open != null ? `open ${fo.approxU.has(lgBase(h.symbol)) ? "≈ " : ""}${sgnRs(x.open)} not booked` : "open, no price yet"} (${[...new Set(x.contracts)].join(", ")})` : ""].filter(Boolean).join(" · ")}. Not in the figures above.</div>
                 ) : null; })()}
                 {(h.flags || []).map((f, i) => <div key={i} style={{ color: T.warn, fontSize: 10, marginTop: 4 }}>⚠ {f}</div>)}
                 {(h.notes || []).map((f, i) => <div key={"n" + i} style={{ color: T.muted, fontSize: 10, marginTop: 4 }}>ℹ️ {f}</div>)}
