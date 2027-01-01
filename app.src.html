@@ -363,7 +363,7 @@ const RAW_BASE    = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_R
 // instead of requiring a manual file diff to find out. This exists because
 // PWA/service-worker caching has repeatedly made "is this actually deployed
 // yet" the hardest part of diagnosing issues in this app.
-const BUILD_VERSION = "2027-01-01.1";
+const BUILD_VERSION = "2027-01-01.2";
 
 // NSE trading calendar — keep in step with scripts/market_session.py.
 // Special sessions on a weekend (Diwali Muhurat) and weekday holidays.
@@ -5532,14 +5532,16 @@ function PickCard({ p, added, acct, onStock }) {
 }
 
 // One card a stock (owner, 1 Jan 2027): a stock picked more than once shows its rounds added up, Equity and F&O apart,
-// with each round's own card inside. The counts, filters and comparisons above still go by round.
+// with each round's own card inside. In the Family view the accounts share the card, each round naming its account
+// (owner, 1 Jan 2027). The counts, filters and comparisons above still go by round.
 // "Against" adds only rounds that have the figure; a round with something booked and no figure gives no total at all.
 function pfPickGroups(list) {
   const g = new Map();
-  list.forEach(p => { const k = `${p._acct || ""}|${p.symbol}`; if (!g.has(k)) g.set(k, []); g.get(k).push(p); });
+  list.forEach(p => { if (!g.has(p.symbol)) g.set(p.symbol, []); g.get(p.symbol).push(p); });
   return [...g.values()];
 }
 const pfPickFrom = p => (p._futFrom && p._futFrom < p.start ? p._futFrom : p.start);   // the F&O that began a pick is in its figure, so its dates start there
+const pfAccts = ps => [...new Set(ps.map(p => p._acct).filter(Boolean))];
 function pfGroupSum(ps) {
   const add = k => { const u = ps.filter(p => typeof p[k] === "number"); return !u.length || ps.some(p => typeof p[k] !== "number" && Math.abs(p.pnl || 0) >= 0.5) ? null : u.reduce((a, p) => a + p[k], 0); };
   const sum = f => ps.reduce((a, p) => a + (f(p) || 0), 0);
@@ -5549,12 +5551,12 @@ function pfGroupSum(ps) {
 }
 function PickGroup({ ps, isAdded, onStock }) {
   const [on, setOn] = useState({});
-  const S = pfGroupSum(ps), bk = !!ps[0]._bk, p0 = ps[0];
+  const S = pfGroupSum(ps), bk = !!ps[0]._bk, p0 = ps[0], ac = pfAccts(ps);
   const vs = (l, them) => <div style={{ flex: 1, minWidth: 0, background: T.bg, borderRadius: 8, padding: "7px 10px" }}><div style={{ color: T.muted, fontSize: 10 }}>{l}{S.so ? ", shares only" : ""}</div><b style={{ fontSize: 12, color: them == null ? T.muted : S.pnl - them >= 0 ? T.green : "#F87171" }}>{them == null ? "—" : `${S.pnl - them >= 0 ? "▲ ahead" : "▼ behind"} ${rsW(S.pnl - them)}`}</b></div>;
   return (
     <div data-pick-group={p0.symbol} style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, padding: 12, marginBottom: 8 }}>
       <div style={{ ...segRow, alignItems: "flex-start" }}>
-        <div style={{ minWidth: 0 }}><span style={{ fontFamily: "monospace", fontWeight: 800, fontSize: 14, color: T.text }}>{p0.symbol}</span>{p0._acct && <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: T.text, border: `1px solid ${T.border}`, borderRadius: 10, padding: "1px 7px" }}>{p0._acct}</span>}
+        <div style={{ minWidth: 0 }}><span style={{ fontFamily: "monospace", fontWeight: 800, fontSize: 14, color: T.text }}>{p0.symbol}</span>{ac.map(a => <span key={a} style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: T.text, border: `1px solid ${T.border}`, borderRadius: 10, padding: "1px 7px" }}>{a}</span>)}
           <div style={{ color: T.muted, fontSize: 11, marginTop: 3 }}>{ps.length} picks · since {S.start} · {S.open ? "still open" : "closed"}</div></div>
         <div style={{ textAlign: "right" }}><b data-group-total style={{ fontSize: 16, color: colZ(S.tot) }}>{sgZ(S.tot)}</b><div style={{ color: T.muted, fontSize: 10 }}>{bk ? "booked" : "your P&L"}</div></div>
       </div>
@@ -5562,12 +5564,13 @@ function PickGroup({ ps, isAdded, onStock }) {
         {(S.hasF || bk) && ps.some(p => !p._fo) && <SegHead v={S.sh} sub={bk ? nOf(S.sales, "sale") : ""} />}
         {S.hasF && <SegHead f v={!S.nf && (bk || (S.foOpenV == null && S.tot === S.sh)) ? null : S.tot - S.sh} sub={[S.nf ? nOf(S.nf, "trade") : bk ? "nothing booked" : "", S.ct > 1 ? `${S.ct} contracts` : "", bk ? "" : S.foOpenV == null ? "open F&O with no price not counted" : S.apx ? "≈" : ""].filter(Boolean).join(", ")} />}
       </div>
+      {ac.length > 1 && <div data-group-accts style={{ color: T.muted, fontSize: 11, marginTop: 4 }}>{ac.map(a => `${a} ${sgZ(ps.filter(p => p._acct === a).reduce((t, p) => t + (pfPickTot(p) || 0), 0))}`).join(" · ")}</div>}
       <div style={{ display: "flex", gap: 8, marginTop: 8 }}>{bk && vs("Against 7% FD", S.fd)}{vs("Against Nifty", S.nifty)}</div>
       <div style={{ marginTop: 8 }}>
-        {ps.map(p => { const k = `${p.symbol}-${p.start}`, o = !!on[k]; return (
+        {ps.map(p => { const k = `${p._acct || ""}-${p.symbol}-${p.start}`, o = !!on[k]; return (
           <div key={k} style={{ borderTop: `1px solid ${T.border}` }}>
             <button type="button" data-pick-round={k} aria-expanded={o} onClick={() => setOn(x => ({ ...x, [k]: !o }))} style={{ ...segRow, alignItems: "center", width: "100%", minHeight: 38, background: "transparent", border: 0, padding: 0, textAlign: "left", cursor: "pointer", color: T.text, font: "inherit", fontSize: 12 }}>
-              <span>{lgDm(pfPickFrom(p))} {pfPickOpen(p) ? "to now · open" : p.end ? `to ${lgDm(p.end)} ${p.end.slice(0, 4)}` : "· closed"}</span>
+              <span>{lgDm(pfPickFrom(p))} {pfPickOpen(p) ? "to now · open" : p.end ? `to ${lgDm(p.end)} ${p.end.slice(0, 4)}` : "· closed"}{ac.length > 1 && p._acct ? <span style={{ color: T.muted }}> · {p._acct}</span> : null}</span>
               <span style={{ whiteSpace: "nowrap" }}><b style={{ color: colZ(pfPickTot(p)) }}>{sgZ(pfPickTot(p))}</b><span aria-hidden="true" style={{ color: T.muted, fontSize: 10, marginLeft: 8 }}>{o ? "▲" : "▼"}</span></span>
             </button>
             {o && <PickCard p={p} added={isAdded(p)} acct={p._acct} />}
@@ -5725,7 +5728,7 @@ function DashboardPicks({ ledger, livePrices }) {
   // F&O counts here as on the cards (pfPickTot); a pick with only F&O booked is ranked too.
   // A stock picked more than once is one line, its rounds added up, as on its card (1 Jan 2027).
   const ranked = pfPickGroups(shown.filter(p => typeof p.pnl === "number")).filter(ps => !isBk || ps.some(p => p._bkSales > 0 || (p.fno && p.fno.n > 0)))
-    .map(ps => { if (ps.length < 2) return ps[0]; const g = pfGroupSum(ps); return { symbol: ps[0].symbol, _acct: ps[0]._acct, start: g.start, pnl: g.pnl, tot: g.tot, nifty_pnl: g.nifty, open: g.open, fno: g.hasF ? { nOpen: 0 } : null, _inc: g.so ? null : ps.find(p => p._inc) }; })
+    .map(ps => { if (ps.length < 2) return ps[0]; const g = pfGroupSum(ps); return { symbol: ps[0].symbol, _acct: pfAccts(ps).join(" + "), start: g.start, pnl: g.pnl, tot: g.tot, nifty_pnl: g.nifty, open: g.open, fno: g.hasF ? { nOpen: 0 } : null, _inc: g.so ? null : ps.find(p => p._inc) }; })
     .filter(p => Math.round(pfPickTot(p)) !== 0);
   const TOPN = 3;
   const sumTot = xs => xs.reduce((a, p) => a + (pfPickTot(p) || 0), 0);
@@ -5883,7 +5886,7 @@ function DashboardPicks({ ledger, livePrices }) {
       {nf !== "all" && list.length > 0 && <div data-nifty-note style={{ color: T.muted, fontSize: 11, marginBottom: 8 }}>Showing the {list.length} pick{list.length === 1 ? "" : "s"} {nf === "beat" ? "beating" : "behind"} Nifty 50{soT}; the box above counts all {shown.length}.</div>}
       {fnoOut && <div data-picks-fno style={{ color: T.text, fontSize: 11.5, marginBottom: 10, lineHeight: 1.5 }}>{fnoNote}</div>}
       {hist && <StockHistory symbol={hist} data={ledger} livePrices={livePrices} onClose={() => setHist(null)} />}
-      {pfPickGroups(list).map(ps => (ps.length > 1 ? <PickGroup key={`${ps[0]._acct || ""}-${ps[0].symbol}`} ps={ps} isAdded={isAdded} onStock={setHist} />
+      {pfPickGroups(list).map(ps => (ps.length > 1 ? <PickGroup key={ps[0].symbol} ps={ps} isAdded={isAdded} onStock={setHist} />
         : ps.map(p => <PickCard key={`${p._acct || ""}-${p.symbol}-${p.start}`} p={p} added={isAdded(p)} acct={p._acct} onStock={setHist} />)))}
       {list.length === 0 && <div style={{ color: T.muted, textAlign: "center", padding: 30, fontSize: 12 }}>No picks match.</div>}
 
@@ -6785,7 +6788,7 @@ function StockFolder({ r, approx, onStock }) {
 // Full history of one stock: booked by period in Equity and F&O columns, what is open, and every trade.
 function StockHistory({ symbol, data, livePrices, onClose }) {
   useEffect(() => { window.history.pushState({ stock: symbol }, ""); window.addEventListener("popstate", onClose); return () => window.removeEventListener("popstate", onClose); }, []);   // the phone's own Back closes this page, not the app
-  const [all, setAll] = useState(false);
+  const [all, setAll] = useState(false), [allM, setAllM] = useState(false);
   if (!Array.isArray(data.sales)) data = { ...data, sales: [] };
   const H = (data.holdings || []).map(h => ({ ...h, px: ledgerPrice(h, livePrices, data) })), today = istToday();
   const at = inP => stockBook(data, H, livePrices, inP)[symbol] || { eq: 0, fno: 0, sales: 0, div: 0, n: 0, nf: 0, booked: 0, total: 0, openC: [], acct: {}, ct: {} };
@@ -6796,11 +6799,17 @@ function StockHistory({ symbol, data, livePrices, onClose }) {
     .sort((a, b) => b.d.localeCompare(a.d));
   const fys = [...new Set(mine.map(t => (t.k === "d" ? fyOfDate(t.d) : t.x.fy)).filter(fy => fy && fy !== fyNow))].sort().reverse();
   const rows = P.slice(0, 3).map(p => [p.key === "month" ? `${p.label} so far` : p.label, at(d => d >= p.from && d <= today)]).concat([[`${fyNow} so far`, Y]], fys.map(fy => [fy, at((d, f) => f === fy)]), [["All years", A]]);
+  const months = [...new Set(mine.map(t => t.d.slice(0, 7)))].filter(m => /^\d{4}-\d{2}$/.test(m)).sort().reverse();
+  const mRows = (allM ? months : months.slice(0, 12)).map(m => [`${CY_MONTHS[+m.slice(5) - 1]} ${m.slice(0, 4)}`, at(d => String(d || "").slice(0, 7) === m)]);
   const approx = A.openC.some(o => o.approx || o.est), hs = H.filter(h => h.qty > 0 && lgBase(h.symbol) === symbol), fam = !!(data.account && data.account.family);
   const th = { fontSize: 11, fontWeight: 600, padding: "8px 5px", textAlign: "right", color: T.muted }, td = { padding: "8px 5px", textAlign: "right", fontSize: 12, borderTop: `1px solid ${T.border}`, whiteSpace: "nowrap" };
   const card = { background: T.card, border: `1px solid ${T.border}`, borderRadius: 12, padding: "4px 12px", marginBottom: 14 }, h2 = { color: T.text, fontSize: 13, fontWeight: 700, margin: "0 0 6px" };
   const line = (i, l, sub, v, tail) => <div key={i} style={{ ...segRow, fontSize: 12, padding: "8px 0", borderTop: i ? `1px solid ${T.border}` : 0 }}><span style={{ minWidth: 0, color: T.text }}>{l}{sub ? <span style={{ color: T.muted, fontSize: 10, display: "block", lineHeight: 1.5 }}>{sub}</span> : null}</span><span style={{ textAlign: "right", whiteSpace: "nowrap" }}><b style={{ color: colZ(v) }}>{lgNum(v) ? sgZ(v) : "—"}</b>{tail ? <span style={{ color: T.muted, fontSize: 10, display: "block" }}>{tail}</span> : null}</span></div>;
   const tag = f => <b style={{ color: f ? FO_COL : EQ_COL }}>{f ? "F&O" : "Equity"}</b>, who = x => (x.acct ? <span style={{ color: T.muted, fontSize: 10 }}> {x.acct}</span> : null);
+  const table = (head, rs) => <div style={{ ...card, padding: 0, overflowX: "auto" }}><table style={{ width: "100%", borderCollapse: "collapse", color: T.text }}>
+    <thead><tr><th style={{ ...th, textAlign: "left" }}>{head}</th><th style={{ ...th, color: EQ_COL }}>Equity</th><th style={{ ...th, color: FO_COL }}>F&O</th><th style={th}>Total</th></tr></thead>
+    <tbody>{rs.map(([l, r]) => <tr key={l} data-period={l}><th scope="row" style={{ ...td, textAlign: "left", fontWeight: 500, whiteSpace: "normal" }}>{l}</th><td style={td}>{r.n || r.div ? sgZ(r.sales + r.div) : "–"}</td><td style={td}>{r.nf ? sgZ(r.fno) : "–"}</td><td style={{ ...td, fontWeight: 700, color: colZ(r.booked) }}>{r.n || r.nf || r.div ? sgZ(r.booked) : "–"}</td></tr>)}</tbody>
+  </table></div>;
   const KIND = { intraday: "same day", buyback: "buyback", "write-off": "written off", removed: "off-market" };
   return (
     <div data-stock-page={symbol} role="dialog" aria-label={`Full history of ${symbol}`} style={{ position: "fixed", inset: 0, background: T.bg, zIndex: 120, overflowY: "auto", WebkitOverflowScrolling: "touch" }}>
@@ -6811,10 +6820,9 @@ function StockHistory({ symbol, data, livePrices, onClose }) {
       </div>
       <div style={{ padding: 14, maxWidth: 560, margin: "0 auto" }}>
         <h2 style={h2}>Booked, by period</h2>
-        <div style={{ ...card, padding: 0, overflowX: "auto" }}><table style={{ width: "100%", borderCollapse: "collapse", color: T.text }}>
-          <thead><tr><th style={{ ...th, textAlign: "left" }}>Period</th><th style={{ ...th, color: EQ_COL }}>Equity</th><th style={{ ...th, color: FO_COL }}>F&O</th><th style={th}>Total</th></tr></thead>
-          <tbody>{rows.map(([l, r]) => <tr key={l} data-period={l}><th scope="row" style={{ ...td, textAlign: "left", fontWeight: 500, whiteSpace: "normal" }}>{l}</th><td style={td}>{r.n || r.div ? sgZ(r.sales + r.div) : "–"}</td><td style={td}>{r.nf ? sgZ(r.fno) : "–"}</td><td style={{ ...td, fontWeight: 700, color: colZ(r.booked) }}>{r.n || r.nf || r.div ? sgZ(r.booked) : "–"}</td></tr>)}</tbody>
-        </table></div>
+        {table("Period", rows)}
+        {months.length > 0 && <><h2 style={h2}>Booked, month by month</h2>{table("Month", mRows)}
+          {months.length > 12 && <button type="button" onClick={() => setAllM(v => !v)} style={{ background: "transparent", color: T.accent, border: 0, padding: 0, margin: "-8px 0 10px", fontSize: 12, cursor: "pointer", minHeight: 40 }}>{allM ? "Show fewer months" : `Show all ${months.length} months`}</button>}</>}
         {(hs.length > 0 || A.openC.length > 0) && <><h2 style={h2}>Open now, not booked</h2>
           <div style={card}>
             {hs.map((h, i) => line(i, <>{tag()}{who(h)} {h.qty.toLocaleString("en-IN")} shares</>, `${lgNum(h.held_cost) ? `cost ${rs(h.held_cost)}` : "no cost"} → ${h.px != null ? rs(h.px) : "no price yet"}`, h.px != null && lgNum(h.held_cost) ? (h.px - h.held_cost) * h.qty : null))}
@@ -6848,7 +6856,8 @@ function StockProfitCard({ data, H, livePrices, onStock }) {
   const [op, setOp] = useState({});
   if (!data || !Array.isArray(data.sales)) return null;
   const fyNow = currentFY(), today = istToday(), pp = profitPeriods([], today), from = scope === "month" ? pp[1].from : pp[2].from;
-  const by = stockBook(data, H, livePrices, scope === "all" ? () => true : scope === "fy" ? (d, fy) => fy === fyNow : d => d >= from && d <= today);
+  const bkOnly = scope === "month" || scope === "quarter";   // owner, 1 Jan 2027: a month or a quarter shows and ranks what was booked in it, no open profit
+  const by = stockBook(bkOnly ? { ...data, fno: { ...(data.fno || {}), open: [] } } : data, bkOnly ? [] : H, livePrices, scope === "all" ? () => true : scope === "fy" ? (d, fy) => fy === fyNow : d => d >= from && d <= today);
   const foApx = Object.values(by).some(r => r.hasF) ? lgFno(data.fno, livePrices).approxU : new Set();
   const lpk = (data.returns || {}).picks || {}, cySet = new Set((lpk.picks || []).concat(pfFnoOnlyRows(lpk)).filter(p => p && p.source === "cycles").map(p => p.symbol));
   const cyc = cycOn && cySet.size > 0;   // the button goes away on an account with no Cycles picks: its filter must too
@@ -6865,14 +6874,14 @@ function StockProfitCard({ data, H, livePrices, onStock }) {
         {cySet.size > 0 && <button type="button" aria-pressed={cyc} onClick={() => setCyc(v => !v)} style={chip(cyc)}>Cycles picks</button>}
         <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search stock" aria-label="Search stock" style={{ flex: 1, minWidth: 100, background: T.bg, border: `1px solid ${T.border}`, borderRadius: 6, color: T.text, padding: "5px 8px", fontSize: 12 }} />
       </div>
-      <div style={{ ...segRow, fontSize: 10, color: T.muted, margin: "10px 0 4px" }}><span>Tap a stock for Equity and F&O</span><span>{scope === "all" ? "Booked + open" : "Booked in period + all open"}</span></div>
-      {rows.length === 0 && <div style={{ color: T.muted, fontSize: 12, padding: "10px 0" }}>{q.trim() || cyc ? "No stock matches." : scope === "all" ? "Nothing booked and no shares held." : "Nothing booked in this period yet, and no shares held."}</div>}
+      <div style={{ ...segRow, fontSize: 10, color: T.muted, margin: "10px 0 4px" }}><span>Tap a stock for Equity and F&O</span><span>{bkOnly ? "Booked" : scope === "all" ? "Booked + open" : "Booked this year + all open"}</span></div>
+      {rows.length === 0 && <div style={{ color: T.muted, fontSize: 12, padding: "10px 0" }}>{q.trim() || cyc ? "No stock matches." : scope === "all" ? "Nothing booked and no shares held." : bkOnly ? `Nothing booked in ${scope === "month" ? pp[1].label : "this quarter"} yet.` : "Nothing booked in this period yet, and no shares held."}</div>}
       {shown.map(r => { const ap = foApx.has(r.s), on = !!op[r.s]; return (
         <div key={r.s} data-stock-row={r.s} style={{ borderTop: `1px solid ${T.border}` }}>
           <button type="button" aria-expanded={on} onClick={() => setOp(o => ({ ...o, [r.s]: !on }))} style={{ ...segRow, alignItems: "center", width: "100%", background: "transparent", border: 0, padding: "9px 0", textAlign: "left", cursor: "pointer", color: T.text, font: "inherit" }}>
             <span style={{ minWidth: 0 }}><b style={{ fontSize: 13 }}>{r.s}</b>
               {r.hasF && <span data-stock-split style={{ fontSize: 11, display: "block", lineHeight: 1.5 }}>{r.hasE ? <><span style={{ color: EQ_COL }}>Equity</span> {sgZ(r.eq)} · </> : null}<span style={{ color: FO_COL }}>F&O</span> {r.foNoPx && !r.nf ? "no price yet" : `${ap ? "≈ " : ""}${sgZ(r.fot)}`}</span>}
-              <span style={{ color: T.muted, fontSize: 10, display: "block", lineHeight: 1.5 }}>{[r.n || r.nf || r.div ? (lgNum(r.nb) || r.held || r.nfo ? `booked ${sgZ(r.booked)}` : "all booked") : "", lgNum(r.nb) ? `open ${sgZ(r.nb)}` : r.held ? "held, no price yet" : "", !r.hasF && r.n ? nOf(r.n, "sale") : "", r.last && !r.hasF ? `last ${lgDm(r.last)}${scope === "all" ? ` ${r.last.slice(0, 4)}` : ""}` : ""].filter(Boolean).join(" · ")}</span>
+              <span style={{ color: T.muted, fontSize: 10, display: "block", lineHeight: 1.5 }}>{[r.n || r.nf || r.div ? (lgNum(r.nb) || r.held || r.nfo ? `booked ${sgZ(r.booked)}` : bkOnly ? (r.hasF ? [r.n ? nOf(r.n, "sale") : "", r.nf ? nOf(r.nf, "F&O trade") : ""].filter(Boolean).join(" + ") : "") : "all booked") : "", lgNum(r.nb) ? `open ${sgZ(r.nb)}` : r.held ? "held, no price yet" : "", !r.hasF && r.n ? nOf(r.n, "sale") : "", r.last && !r.hasF ? `last ${lgDm(r.last)}${scope === "all" ? ` ${r.last.slice(0, 4)}` : ""}` : ""].filter(Boolean).join(" · ")}</span>
             </span>
             <span style={{ whiteSpace: "nowrap" }}><b data-stock-total-of={r.s} style={{ fontSize: 14, color: r.noPx ? T.muted : colZ(r.total) }}>{r.noPx || (r.foNoPx && !(r.n || r.nf || r.div || lgNum(r.un))) ? "—" : sgZ(r.total)}</b><span aria-hidden="true" style={{ color: T.muted, fontSize: 10, marginLeft: 8 }}>{on ? "▲" : "▼"}</span></span>
           </button>
@@ -6881,13 +6890,13 @@ function StockProfitCard({ data, H, livePrices, onStock }) {
       ); })}
       {rows.length > 0 && (
         <div data-stock-total style={{ ...segRow, fontSize: 12, padding: "8px 0", borderTop: `2px solid ${T.border}` }}>
-          <span><b style={{ color: T.text }}>{nOf(rows.length, "stock")}</b><span style={{ color: T.muted, fontSize: 10, display: "block", lineHeight: 1.5 }}>booked {sgZ(tb)} · open {sgZ(tu)}{anyF ? <><br />Equity {sgZ(sum("eq"))} · F&O {sgZ(sum("fot"))}</> : null}</span></span>
+          <span><b style={{ color: T.text }}>{nOf(rows.length, "stock")}</b><span style={{ color: T.muted, fontSize: 10, display: "block", lineHeight: 1.5 }}>{bkOnly ? "booked" : `booked ${sgZ(tb)} · open ${sgZ(tu)}`}{anyF ? <><br />Equity {sgZ(sum("eq"))} · F&O {sgZ(sum("fot"))}</> : null}</span></span>
           <b style={{ fontSize: 14, color: colZ(tb + tu) }}>{sgZ(tb + tu)}</b>
         </div>
       )}
       {!q && rows.length > 10 && <button type="button" onClick={() => setAll(v => !v)} style={{ background: "transparent", color: T.accent, border: 0, padding: "6px 0", fontSize: 11, cursor: "pointer", minHeight: 32 }}>{all ? "Show fewer" : `Show all ${rows.length}`}</button>}
       <div style={{ color: T.muted, fontSize: 10, marginTop: 8, lineHeight: 1.5 }}>
-        Booked: sales against the shares bought last, after charges (the same figure as the booked cards), plus dividends{data.fno ? " and closed F&O on that stock" : ""}{scope === "all" ? ", every year on record" : `, ${word}${scope === "fy" ? " so far" : ""}`}. Open: shares held now at the latest price against what those shares cost when the ones bought last count as sold first (Monitor and Portfolio use FIFO, so they can differ), since they were bought{scope === "all" ? "" : " (not only this period's change)"}{rows.some(r => r.nfo) ? ", plus open F&O on that stock at its latest price, before charges (the F&O card's figure)" : data.fno ? ", no F&O open on these stocks" : ""}.{foNoPx ? ` ${foNoPx} stock${foNoPx === 1 ? " has" : "s have"} open F&O with no price yet: not counted.` : ""}{cyc && anyF ? " Cycles picks: every trade in these stocks, F&O included, also outside a pick's own dates (the Picks tab counts only what is inside them)." : ""}{noPx ? ` ${noPx} stock${noPx === 1 ? "" : "s"} held with no price yet: the open part is missing from the totals.` : ""} {data.account && data.account.family ? "Shares moved between family accounts are not sales. " : ""}The tax (FIFO) figure for a part sale can differ: see the tax card.
+        Booked: sales against the shares bought last, after charges (the same figure as the booked cards), plus dividends{data.fno ? " and closed F&O on that stock" : ""}{scope === "all" ? ", every year on record" : `, ${word}${scope === "fy" ? " so far" : ""}`}. {bkOnly ? <>Open profit is not counted in a month or a quarter.{cyc && anyF ? " Cycles picks: every trade in these stocks, also outside a pick's own dates." : ""} {data.account && data.account.family ? "Shares moved between family accounts are not sales. " : ""}The tax (FIFO) figure for a part sale can differ: see the tax card.</> : <>Open: shares held now at the latest price against what those shares cost when the ones bought last count as sold first (Monitor and Portfolio use FIFO, so they can differ), since they were bought{scope === "all" ? "" : " (not only this period's change)"}{rows.some(r => r.nfo) ? ", plus open F&O on that stock at its latest price, before charges (the F&O card's figure)" : data.fno ? ", no F&O open on these stocks" : ""}.{foNoPx ? ` ${foNoPx} stock${foNoPx === 1 ? " has" : "s have"} open F&O with no price yet: not counted.` : ""}{cyc && anyF ? " Cycles picks: every trade in these stocks, F&O included, also outside a pick's own dates (the Picks tab counts only what is inside them)." : ""}{noPx ? ` ${noPx} stock${noPx === 1 ? "" : "s"} held with no price yet: the open part is missing from the totals.` : ""} {data.account && data.account.family ? "Shares moved between family accounts are not sales. " : ""}The tax (FIFO) figure for a part sale can differ: see the tax card.</>}
       </div>
     </div>
   );
@@ -7580,8 +7589,13 @@ function LedgerPanel({ livePrices }) {
   const rzKeys = Object.keys((data && data.realized_by_fy) || {}), rzExtra = foFy.map(r => r.fy).filter(k => !rzKeys.includes(k));
   const rzRows = (rzExtra.length ? [...rzKeys, ...rzExtra].sort() : rzKeys).reverse().map(k => [k, ((data && data.realized_by_fy) || {})[k] || {}]);
   const foClosed = ((fno && fno.closed) || []).filter(r => r && r.c && lgNum(r.pnl)).slice().reverse();   // newest first
-  const clKey = (a, s) => `${a || ""}|${lgBase(s)}`, foCl = {};   // closed F&O by account and stock, for the closed-positions list
-  foClosed.forEach(r => { const u = r.u || r.c, k = clKey(r.acct, u), x = foCl[k] || (foCl[k] = { k, u, acct: r.acct, pnl: 0, n: 0 }); x.pnl += r.pnl; x.n += 1; });
+  // the closed-positions list: one line a stock, every account's shares and closed F&O in it (owner, 1 Jan 2027)
+  const clBy = {}, clAt = s => clBy[lgBase(s)] || (clBy[lgBase(s)] = { s: lgBase(s), eq: 0, fo: 0, nf: 0, cs: [], acct: {} });
+  const clAdd = (x, a, v) => { if (a) x.acct[a] = (x.acct[a] || 0) + v; };
+  ((data && data.closed) || []).forEach(c => { if (!c || !c.symbol) return; const x = clAt(c.symbol); x.eq += c.total_pnl || 0; x.cs.push(c); clAdd(x, c.acct, c.total_pnl || 0); });
+  foClosed.forEach(r => { const x = clAt(r.u || r.c); x.fo += r.pnl; x.nf += 1; clAdd(x, r.acct, r.pnl); });
+  const clRows = Object.values(clBy).sort((a, b) => !!a.cs.length - !!b.cs.length);   // only F&O closed first, then the ledger's order
+  const fam = !!(data && data.account && data.account.family);
   const clName = s => <button type="button" onClick={() => setHist(lgBase(s))} style={{ background: "transparent", border: 0, padding: "6px 0", color: T.text, font: "inherit", cursor: "pointer" }}>{s} <span aria-hidden="true" style={{ color: T.accent }}>→</span></button>;
   const nextLT = h => (h.lots || []).filter(l => l && l.long_term_from >= today).map(l => ltFirstDay(l.long_term_from)).sort()[0];
   const stale = data && data.sources?.holdings_snapshot && data.sources.holdings_snapshot < today;
@@ -7796,18 +7810,14 @@ function LedgerPanel({ livePrices }) {
 
           {((data.closed || []).length > 0 || foClosed.length > 0) && (
             <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, padding: 12, marginBottom: 8 }}>
-              <div data-closed-head onClick={() => setShowClosed(!showClosed)} style={{ color: T.muted, fontSize: 11, letterSpacing: 1, cursor: "pointer" }}>CLOSED POSITIONS ({(data.closed || []).length}{foClosed.length ? ` + ${nOf(foClosed.length, "F&O trade")}` : ""}) {showClosed ? "▲" : "▼"}</div>
-              {showClosed && foClosed.length > 0 && <div style={{ color: T.muted, fontSize: 10, marginTop: 6 }}>One line a stock (accounts apart), all years, after charges. Stocks with only F&O closed come first. The F&O is the same as in the F&O card, not added to anything here. Tap a name with → for every trade.</div>}
-              {showClosed && Object.values(foCl).filter(x => !(data.closed || []).some(c => clKey(c.acct, c.symbol) === x.k)).map(x => (
-                <div key={`fno:${x.k}`} data-closed-fno={x.u} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 4, fontSize: 11, padding: "4px 0", borderTop: `1px solid ${T.border}`, marginTop: 4, color: T.text }}>
-                  <span>{clName(x.u)}<span style={{ color: T.muted, fontSize: 10 }}>{x.acct ? ` · ${x.acct}` : ""} · F&O · {nOf(x.n, "trade")}</span></span><span style={{ color: colZ(x.pnl) }}>{sgZ(x.pnl)}</span>
-                </div>
-              ))}
-              {showClosed && (data.closed || []).map((c, i, cs) => { const nv = niftyRow(c, c.total_pnl), nc = niftyCol(nv.k), k = clKey(c.acct, c.symbol), fo = cs.findIndex(y => clKey(y.acct, y.symbol) === k) === i ? foCl[k] : null, tot = (c.total_pnl || 0) + (fo ? fo.pnl : 0); return (
-                <div key={`${c.acct || ""}:${c.symbol}:${i}`} data-closed-nifty={nv.k || "none"} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 4, fontSize: 11, padding: nc ? "4px 0 4px 6px" : "4px 0", borderTop: `1px solid ${T.border}`, borderLeft: nc ? `3px solid ${nc}` : "none", background: nc ? `linear-gradient(270deg, ${nc}17, transparent 60%)` : "transparent", marginTop: 4, color: T.text }}>
-                  <span>{fo ? clName(c.symbol) : c.symbol}{c.acct ? <span style={{ color: T.muted, fontSize: 10 }}> · {c.acct}{(data.holdings || []).some(h => h.symbol === c.symbol) ? " (still held in another account)" : ""}</span> : null}</span><span style={{ color: tot >= 0 ? T.green : T.red }}>{sgnRs(tot)}</span>
-                  {fo && <span data-closed-both={c.symbol} style={{ flexBasis: "100%", fontSize: 10, color: T.muted }}><span style={{ color: EQ_COL }}>Equity</span> {sgZ(c.total_pnl || 0)} · <span style={{ color: FO_COL }}>F&O</span> {sgZ(fo.pnl)} ({nOf(fo.n, "trade")})</span>}
-                  {"nifty_pnl" in c && <span style={{ flexBasis: "100%" }}><NiftyChip v={nv} final />{fo ? <span style={{ color: T.muted, fontSize: 10 }}> shares only</span> : null}</span>}
+              <div data-closed-head onClick={() => setShowClosed(!showClosed)} style={{ color: T.muted, fontSize: 11, letterSpacing: 1, cursor: "pointer" }}>CLOSED POSITIONS ({nOf(clRows.length, "stock")}) {showClosed ? "▲" : "▼"}</div>
+              {showClosed && <div style={{ color: T.muted, fontSize: 10, marginTop: 6 }}>One line a stock, all years, after charges{fam ? ", every account together" : ""}.{foClosed.length > 0 ? " Stocks with only F&O closed come first. The F&O is the same as in the F&O card, not added to anything here." : ""} Tap a stock for every trade.</div>}
+              {showClosed && clRows.map(x => { const tot = x.eq + x.fo, nOk = x.cs.length > 0 && x.cs.every(c => typeof c.nifty_pnl === "number"), nv = niftyRow(nOk ? { nifty_pnl: x.cs.reduce((a, c) => a + c.nifty_pnl, 0) } : null, x.eq), nc = niftyCol(nv.k), ac = Object.entries(x.acct); return (
+                <div key={x.s} data-closed-stock={x.s} data-closed-nifty={nv.k || "none"} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 4, fontSize: 11, padding: nc ? "4px 0 4px 6px" : "4px 0", borderTop: `1px solid ${T.border}`, borderLeft: nc ? `3px solid ${nc}` : "none", background: nc ? `linear-gradient(270deg, ${nc}17, transparent 60%)` : "transparent", marginTop: 4, color: T.text }}>
+                  <span>{clName(x.s)}<span style={{ color: T.muted, fontSize: 10 }}>{ac.length === 1 ? ` · ${ac[0][0]}` : ""}{x.cs.length ? ((data.holdings || []).some(h => lgBase(h.symbol) === x.s) && fam ? " (still held in another account)" : "") : ` · F&O · ${nOf(x.nf, "trade")}`}</span></span><span data-closed-total style={{ color: colZ(tot) }}>{sgZ(tot)}</span>
+                  {x.cs.length > 0 && x.nf > 0 && <span data-closed-both={x.s} style={{ flexBasis: "100%", fontSize: 10, color: T.muted }}><span style={{ color: EQ_COL }}>Equity</span> {sgZ(x.eq)} · <span style={{ color: FO_COL }}>F&O</span> {sgZ(x.fo)} ({nOf(x.nf, "trade")})</span>}
+                  {ac.length > 1 && <span data-closed-accts style={{ flexBasis: "100%", fontSize: 10, color: T.muted }}>{ac.map(([a, v]) => `${a} ${sgZ(v)}`).join(" · ")}</span>}
+                  {x.cs.some(c => "nifty_pnl" in c) && <span style={{ flexBasis: "100%" }}><NiftyChip v={nv} final />{x.nf > 0 ? <span style={{ color: T.muted, fontSize: 10 }}> shares only</span> : null}</span>}
                 </div>
               ); })}
             </div>
