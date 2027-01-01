@@ -2,16 +2,16 @@
 """
 trade_watch.py — keeps the trade ledger current DURING the day.
 
-Runs inside the price loop (every 10 minutes while the market is open). For
+Runs inside the price loop (every 2 minutes until it ends at 15:50). For
 each Kite-connected account that has logged in today (HUF, and wife/mother
 once their Kite apps are set up) it asks Kite for today's trades and, when
 there is a trade the private repo hasn't seen yet, merges them into that
 account's daily file there (ledger/daily/<today>.json for the HUF,
 ledger/accounts/<name>/daily/<today>.json for the others): the same file, format and merge-by-trade-id
-that the evening kite_capture.py uses, so the two never conflict. That commit
-starts the private Trade Ledger workflow, and the dashboard shows the trade
-about 10-15 minutes after it executes (up to about 40 when another trade was
-written in the last 25 minutes - see HOLD_MIN), not the next evening.
+that the evening kite_capture.py uses, so the two never conflict. The price loop
+then starts ledger_run.yml (mode sync) on this repo's runner, which rebuilds the
+private ledger, so the dashboard shows the trade within minutes. A rebuild that
+never arrives is asked for again (see _ask_again).
 
 Only trades are written. The holdings snapshot stays with the evening capture:
 during the day Kite still lists today's buys under positions, not holdings.
@@ -74,11 +74,11 @@ class GitHub:
             return r.status
 
 
-# Each write here starts the private Trade Ledger rebuild (about 6 minutes of the private repo's
-# Actions minutes). Write at most once per HOLD_MIN: a newer trade waits for a later round. Nothing
+# Each write here starts a ledger rebuild (ledger_run.yml, on this public repo's free minutes since
+# 1 Jan 2027). With a hold, write at most once per HOLD_MIN: a newer trade waits for a later round. Nothing
 # is lost - every round asks Kite again and compares with the private file - and the after-close
 # capture rebuilds everything anyway. The day's first trade goes out at once (owner, 18 Dec 2026).
-HOLD_MIN = 0    # owner, 18 Dec 2026 08:58: every trade synced again (a sync now costs ~1 billed minute); 25 = the hold
+HOLD_MIN = 0    # owner, 18 Dec 2026 08:58: every trade synced again (a sync then cost ~1 billed minute); 25 = the hold
 
 
 def _held(cur, now_str):
@@ -92,6 +92,49 @@ def _held(cur, now_str):
     return dt.timedelta(0) <= now - last < dt.timedelta(minutes=HOLD_MIN)
 
 
+def _mark():
+    mark = os.environ.get("TRADE_SYNC_MARK", "")      # the price loop then starts the ledger run (ledger_run.yml)
+    if mark:
+        try:
+            open(mark, "w").close()
+        except OSError:
+            pass
+
+
+AGAIN_MIN, AGAIN_MAX = 10, 3    # ask again after 10 minutes without a rebuild, at most 3 times; then report it
+
+
+def _ask_again(gh, cur, now_str, daily_dir):
+    """The day's trades are saved: was the ledger rebuilt since? If not (failed or cancelled run, a request lost when
+    the price loop handed over, a save whose answer was lost), ask for the run again. Still none after AGAIN_MAX
+    requests: raises, so the price loop's 3-rounds-in-a-row notice reaches the phone."""
+    if not os.environ.get("TRADE_SYNC_MARK"):
+        return
+    note = f"{STATE}-{daily_dir.replace('/', '-')}"      # on the runner only: one line per request, "HH:MM"
+    try:
+        saved = dt.datetime.strptime(str((cur or {}).get("captured_at") or "")[:16], "%Y-%m-%d %H:%M").replace(tzinfo=IST)
+        now = dt.datetime.strptime(now_str[:16], "%Y-%m-%d %H:%M").replace(tzinfo=IST)
+        if now - saved < dt.timedelta(minutes=AGAIN_MIN):
+            return
+        digest, _ = gh.get("ledger/digest.json")
+        built = dt.datetime.fromisoformat(str((digest or {}).get("generated_at")).replace("Z", "+00:00"))
+        if built >= saved:
+            if os.path.exists(note):
+                os.remove(note)
+            return
+        asked = open(note).read().split() if os.path.exists(note) else []
+        if asked and now - now.replace(hour=int(asked[-1][:2]), minute=int(asked[-1][3:])) < dt.timedelta(minutes=AGAIN_MIN):
+            return
+        if len(asked) < AGAIN_MAX:
+            with open(note, "a") as f:
+                f.write(f"{now:%H:%M}\n")
+            _mark()
+            return
+    except Exception:      # unreadable digest or dates: nothing is known, so nothing is asked or reported
+        return
+    raise RuntimeError("no ledger rebuild")
+
+
 def sync(trades, gh, today, now_str, daily_dir="ledger/daily"):
     """Merge `trades` into <daily_dir>/<today>.json in the private repo.
     Returns True if the file was written, False if it already had them all or the write is held (HOLD_MIN)."""
@@ -101,6 +144,7 @@ def sync(trades, gh, today, now_str, daily_dir="ledger/daily"):
         have = {_key(t): t for t in ((cur or {}).get("trades") or [])}
         new = [t for t in trades if _key(t) not in have]
         if not new:
+            _ask_again(gh, cur, now_str, daily_dir)
             return False
         if _held(cur, now_str):
             return False
@@ -110,12 +154,7 @@ def sync(trades, gh, today, now_str, daily_dir="ledger/daily"):
         doc.update({"date": today, "captured_at": now_str, "trades": list(have.values())})
         try:
             gh.put(path, doc, sha, f"trades: sync during the session, {now_str}")
-            mark = os.environ.get("TRADE_SYNC_MARK", "")      # the price loop then starts the ledger run (ledger_run.yml)
-            if mark:
-                try:
-                    open(mark, "w").close()
-                except OSError:
-                    pass
+            _mark()
             return True
         except urllib.error.HTTPError as e:
             if e.code in (409, 422) and attempt < 2:   # the evening capture wrote at the same moment

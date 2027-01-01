@@ -263,6 +263,34 @@ def fetch_futures(kite, now_ist):
     return out
 
 
+def futures_only(now_ist):
+    """After the share close, until the price loop ends: stock futures trade until 15:45 (5 minutes past the closing
+    auction). False on a special session and on a day without that auction."""
+    s, ca = market_session.session(now_ist.date()), market_session.closing_auction(now_ist.date())
+    return bool(s and ca) and s[1] < now_ist <= ca[1] + datetime.timedelta(minutes=10)
+
+
+def update_futures(kite, now_ist, path="data/prices_live.json"):
+    """After the share close: new futures prices into today's file, with their own time (futures_at). Everything else,
+    updated_at too, stays as the last share round wrote it: no alert, %-change or scan rule sees an after-close quote."""
+    try:
+        with open(path) as f:
+            doc = json.load(f)
+        if doc.get("data_date") != now_ist.strftime("%Y-%m-%d") or "kite" not in str(doc.get("source", "")).lower():
+            raise ValueError("not today's file")
+    except Exception as e:
+        print(f"  No share prices from today to add futures to ({type(e).__name__}) - file left as it is.")
+        return
+    futures = fetch_futures(kite, now_ist)
+    if not futures or len(futures) < len(doc.get("futures") or {}):   # a batch failed: keep the last full set and its time
+        print("  Futures incomplete this round - the last ones are kept.")
+        return
+    doc["futures"], doc["futures_at"] = futures, now_ist.strftime("%Y-%m-%d %H:%M IST")
+    with open(path + ".tmp", "w") as f:
+        json.dump(doc, f)
+    os.replace(path + ".tmp", path)
+
+
 CARRY_MINUTES = 15
 
 
@@ -307,8 +335,9 @@ def main():
     print(f"=== Kite Live Price Update: {now_ist.strftime('%Y-%m-%d %H:%M IST')} ===")
 
     in_market = is_market_hours()
-    print(f"  In market hours: {in_market}")
-    if not in_market:
+    fut_only = not in_market and futures_only(now_ist)
+    print(f"  In market hours: {in_market}" + (" (futures only)" if fut_only else ""))
+    if not in_market and not fut_only:
         print("  Market closed — preserving existing prices_live.json, exiting.")
         return
 
@@ -329,6 +358,9 @@ def main():
 
     kite = KiteConnect(api_key=API_KEY)
     kite.set_access_token(access_token)
+    if fut_only:
+        update_futures(kite, now_ist)
+        return
 
     family = get_family()
     symbols = sorted(set(get_symbols()) | {s for s, c in family.items() if f"NSE:{s}" in c})

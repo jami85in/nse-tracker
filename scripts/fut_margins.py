@@ -23,6 +23,7 @@ OUT = "data/fut_margins.json"
 LIST = "data/fno_stocks.json"
 LOW, HIGH = 3.0, 100.0       # % of contract value: anything outside is not a full margin for one lot
 MIN_SHARE = 0.9              # of the F&O stocks must get a figure
+MIN_LEVEL = 0.7              # new margins / saved ones, middle stock: lower means a wrong answer, and too many lots
 CHUNK = 50
 
 
@@ -76,6 +77,11 @@ def run(now=None, kite=None):
     pct = rates(kite, futs)
     if not listed or len(pct) < MIN_SHARE * len(listed):
         print(f"::warning::fut_margins: only {len(pct)} of {len(listed)} stocks got a figure: keeping the old file.")
+        return
+    was = (load_json(OUT) or {}).get("pct") or {}
+    level = sorted(v / was[n] for n, v in pct.items() if was.get(n))
+    if level and level[len(level) // 2] < MIN_LEVEL:      # to accept a real fall this big, delete the file and run again
+        print("::warning::fut_margins: margins are far below the saved ones: keeping the old file.")
         return
     tmp = OUT + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
