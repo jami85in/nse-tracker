@@ -68,6 +68,14 @@ jobs:
           SECRETS_REPO: ${{ secrets.SECRETS_REPO }}
         run: python scripts/fut_margins.py
 
+      # data/fno_settlement.json: the exchange's settlement price of each contract on its expiry day (NSE's public file,
+      # no login). Does nothing on a day with no new expiry. Same safeguards.
+      - name: Settlement prices of expired futures
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 3
+        run: python scripts/fno_settlement.py
+
       - name: Commit metadata
         if: always()
         run: |
@@ -76,6 +84,7 @@ jobs:
           git add data/symbols_meta.json data/zerodha_holdings.json
           if [ -f data/fno_stocks.json ]; then git add data/fno_stocks.json; fi
           if [ -f data/fut_margins.json ]; then git add data/fut_margins.json; fi
+          if [ -f data/fno_settlement.json ]; then git add data/fno_settlement.json; fi
           git diff --staged --quiet || git commit -m "symbols-meta+holdings: refresh $(date -u +'%Y-%m-%d %H:%M UTC')"
           for try in 1 2 3 4; do
             git pull -q --rebase --autostash origin main && git push -q && exit 0
