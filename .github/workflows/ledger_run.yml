@@ -14,8 +14,8 @@ name: Trade Ledger (runs here, works only on the private repo)
 # hand-made inputs (tradebook uploads, adjustments).
 
 on:
-  # TURNED OFF 30 Dec 2026 (owner's decision): the ledger runs in the private repo again. The schedule was removed
-  # here and prices_kite.yml no longer starts this workflow, so it runs only when started by hand. Kept for later.
+  # Turned off 30 Dec 2026, back on 1 Jan 2027 for in-session trade syncs only (owner): prices_kite.yml starts it
+  # with mode sync. No schedule here: the after-close and evening runs are the private repo's own workflow.
   workflow_dispatch:
     inputs:
       mode:
@@ -128,6 +128,11 @@ jobs:
         if: steps.chg.outputs.skip != '1'
         run: |
           source "$RUNNER_TEMP/q.sh"
+          # the statements' parsed tables are kept in the private repo beside the PDFs themselves (never in this repo's
+          # cache): without them every sync re-read all the PDFs, ~30 s (1 Jan 2027)
+          V=$(python -c 'from importlib.metadata import version; print(version("pdfplumber"))' 2>/dev/null || echo x)
+          export ICICI_PARSE_CACHE="$PWD/cache/icici-parse/$V"
+          mkdir -p "$ICICI_PARSE_CACHE"
           q "ICICI statements" python scripts/icici_statements.py
 
       - name: Refresh dividends and bonuses
@@ -164,6 +169,7 @@ jobs:
           WARN=$(grep -c '::warning::' "$LOG" || true)
           echo "Warnings in the private log: ${WARN:-0}"
           git add ledger >> "$LOG" 2>&1
+          [ ! -d cache/icici-parse ] || git add -A cache/icici-parse >> "$LOG" 2>&1
           if git diff --staged --quiet; then
             echo "No ledger changes."
             if [ "${WARN:-0}" = "0" ]; then exit 0; fi

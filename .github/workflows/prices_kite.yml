@@ -274,7 +274,17 @@ jobs:
             # New trades in any Kite-connected account that logged in today go to
             # the private ledger now, not only in the evening. Runs even before the
             # HUF login, for wife/mother. Prints nothing about trades.
-            guard trade_watch timeout 240 python scripts/trade_watch.py
+            TRADE_SYNC_MARK="$RUNNER_TEMP/trade_synced" guard trade_watch timeout 240 python scripts/trade_watch.py
+            # A trade was synced: rebuild the ledger now, on this repo's runner (ledger_run.yml works on the private
+            # repo, whose own workflow no longer starts on these pushes). Daytime syncs only: the after-close and
+            # evening runs stay in the private repo (owner, 1 Jan 2027).
+            if [ -f "$RUNNER_TEMP/trade_synced" ]; then
+              if gh workflow run ledger_run.yml -R "$GITHUB_REPOSITORY" --ref main -f mode=sync > /dev/null 2>&1; then
+                rm -f "$RUNNER_TEMP/trade_synced" || true
+              else
+                echo "::warning::Could not start the ledger run - trying again next round."
+              fi
+            fi
             # Phone alerts (ntfy): swing levels, GTT triggers, STRONG cycle dips.
             [ "$TOLD" = "1" ] || guard notify timeout 240 python scripts/notify.py
             # Once a day from 08:45 IST: one summary before the open (login, scan, ledger, watchdog,
