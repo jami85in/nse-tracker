@@ -230,6 +230,39 @@ def fetch_prices_kite(kite, symbols):
     return prices
 
 
+FUT_MONTHS = 2      # this month's and next month's contracts
+
+
+def fut_contracts(now_ist, path="data/fno_stocks.json"):
+    """Kite names of the stock futures of this month and the next, for every stock on the public F&O list
+    (so the public price file never shows which futures are held)."""
+    with open(path) as f:
+        stocks = json.load(f)["stocks"]
+    out, y, m = [], now_ist.year, now_ist.month
+    for _ in range(FUT_MONTHS):
+        tag = f"{y % 100:02d}{datetime.date(y, m, 1).strftime('%b').upper()}FUT"
+        out += [f"{s}{tag}" for s in stocks]
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    return out
+
+
+def fetch_futures(kite, now_ist):
+    """{contract: last price} for futures that traded today. Extra to the share prices: any failure here
+    gives fewer (or no) futures prices, and the dashboard then estimates from the share's move as before."""
+    out = {}
+    try:
+        names, today = fut_contracts(now_ist), now_ist.date().isoformat()
+        for i in range(0, len(names), 400):
+            for key, q in _paced_quote(kite, [f"NFO:{c}" for c in names[i:i + 400]]).items():
+                p = q.get("last_price")
+                if p and p > 0 and str(q.get("last_trade_time") or "")[:10] == today:
+                    out[key.split(":", 1)[1]] = round(float(p), 2)
+    except Exception as e:
+        print(f"  Futures prices incomplete this round ({type(e).__name__})")
+    print(f"  Futures: {len(out)} priced.")
+    return out
+
+
 CARRY_MINUTES = 15
 
 
@@ -348,6 +381,9 @@ def main():
         # today's circuit band, so order links never carry a limit Kite would reject
         "circuits": {k: v for k, v in CIRCUITS.items() if k in prices},
     }
+    futures = fetch_futures(kite, now_ist)   # real futures prices for the dashboard's open F&O (owner, 1 Jan 2027)
+    if futures:
+        output["futures"] = futures
     if carried:   # symbol -> "HH:MM" of the round that really quoted it (notify.py runs no dip rule on these)
         output["carried"] = carried
     os.makedirs("data", exist_ok=True)
