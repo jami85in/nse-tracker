@@ -342,9 +342,9 @@
     const lossFor = (n) => n * lot * (entry - stop) + roundTrip(entry, stop, n * lot, "NFO").total;
     const capital = +acct.capital, posCap = capital * acct.maxPosPct / 100;
     res.lotValue = lot * entry; res.lotMargin = res.lotValue * m / 100; res.lotLoss = lossFor(1); res.posCap = posCap;
-    let nRisk = Math.floor(res.maxLoss / (lot * (entry - stop)));
-    while (nRisk > 0 && lossFor(nRisk) > res.maxLoss) nRisk--;
     const nPos = Math.floor(posCap / res.lotMargin + 1e-9);
+    let nRisk = Math.min(nPos + 1, Math.floor(res.maxLoss / (lot * (entry - stop))));     // no need to count past the margin cap
+    while (nRisk > 0 && lossFor(nRisk) > res.maxLoss) nRisk--;
     const lots = Math.min(nRisk, nPos), qty = lots * lot;
     res.limitedBy = nRisk <= nPos ? "risk" : "position";
     if (lots > 0) {
