@@ -1,9 +1,8 @@
 name: Evening ledger timer (starts the Trade Ledger runs on time)
 
 # GitHub starts scheduled runs late, often by hours (on 28-29 Dec 2026 the 20:52 IST slot started after 02:40).
-# The live-price job starts this workflow once a day right after the close; it then waits on this repo's free
-# runner and starts ledger_run.yml at the times below (IST). ledger_run.yml keeps its own schedule as a fallback:
-# a late duplicate finds nothing new and skips the rebuild.
+# NOT IN USE since 30 Dec 2026: nothing starts this workflow; the evening runs are the private repo's own workflow.
+# Started by hand, it waits on this repo's free runner and starts ledger_run.yml at the times below (IST).
 #   16:17, 18:22, 20:52  backup runs (capture again; rebuild only if something is new)
 #   23:07                full run (every account rebuilt, dividends refreshed)
 # Two jobs because one job may run for at most 6 hours. Nothing private is read or printed here.

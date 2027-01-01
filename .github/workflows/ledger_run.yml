@@ -7,11 +7,8 @@ name: Trade Ledger (runs here, works only on the private repo)
 # file is saved in the private repo (logs/ledger_run/<day>.log). This log shows step names, ok / FAILED and
 # counts only. No Actions cache and no artifact is used for anything read from the private repo (a public
 # repo's caches can be read from a fork's pull request).
-# Phase 2 (29 Dec 2026): the four evening backup runs are scheduled here instead of in the private repo. The
-# private workflow still runs for the after-close capture request, family logins, trade syncs and hand uploads.
-# Phase 3 (29 Dec 2026): the public price loop (prices_kite.yml) starts this workflow after the close (mode capture)
-# and after each in-session trade sync (mode sync). The private workflow now runs only for family logins and
-# hand-made inputs (tradebook uploads, adjustments).
+# Since 1 Jan 2027 the public price loop (prices_kite.yml) starts it after each trade it saves (mode sync). The
+# after-close capture, the evening backups, family logins and hand-made inputs run in the private repo's own workflow.
 
 on:
   # Turned off 30 Dec 2026, back on 1 Jan 2027 for in-session trade syncs only (owner): prices_kite.yml starts it
