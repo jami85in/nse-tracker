@@ -35,8 +35,17 @@
     dp: 15.34,                                   // per scrip, on the sell side
   };
 
+  /* Stock futures, one executed order a side (zerodha.com/charges, read 1 Jan 2027). Chosen with exch "NFO". */
+  const FUT = { brokPct: 0.0003, brokCap: 20, stt: 0.0005, txn: 0.0000183, stamp: 0.00002 };   // STT on the sell side, stamp on the buy side
+
   function legCharges(value, side, exch) {
     const v = Math.max(0, +value || 0);
+    if (exch === "NFO") {
+      const brokerage = Math.min(FUT.brokCap, v * FUT.brokPct), txn = v * FUT.txn, sebi = v * CHARGES.sebi;
+      const stt = side === "sell" ? Math.round(v * FUT.stt) : 0, stamp = side === "buy" ? v * FUT.stamp : 0;
+      const gst = CHARGES.gst * (brokerage + txn + sebi);
+      return { brokerage, stt, txn, sebi, gst, stamp, total: brokerage + stt + txn + sebi + gst + stamp };
+    }
     const t = CHARGES.txn[exch] != null ? CHARGES.txn[exch] : CHARGES.txn.NSE;
     const stt = Math.round(v * CHARGES.stt);     // contract notes round STT to the rupee
     const txn = v * t, sebi = v * CHARGES.sebi, ipft = v * CHARGES.ipft;
@@ -321,6 +330,35 @@
     return res;
   }
 
+  // Stock futures: whole lots. The cap on position size applies to the margin, the money actually blocked; the loss is
+  // on the full contract. plan: size()'s plus lot and marginPct (% of contract value). Long only.
+  function sizeFut(plan, acct) {
+    const res = size(Object.assign({}, plan, { exch: "NFO" }), acct);       // its checks on prices and limits
+    const lot = +plan.lot || 0, m = +plan.marginPct || 0, entry = +plan.entry, stop = +plan.stop, target = +plan.target;
+    Object.assign(res, { fut: true, capital: +acct.capital || 0, lot, lots: 0, qty: 0, value: 0, lossAtStop: 0, gainAtTarget: 0, rr: null, limitedBy: null });
+    if (res.error) return res;
+    if (!(Number.isInteger(lot) && lot > 0)) { res.error = "no lot size for this stock: it has no futures on the list"; return res; }
+    if (!(m > 0 && m <= 100)) { res.error = "enter the margin %, from your Kite order window"; return res; }
+    const lossFor = (n) => n * lot * (entry - stop) + roundTrip(entry, stop, n * lot, "NFO").total;
+    const capital = +acct.capital, posCap = capital * acct.maxPosPct / 100;
+    res.lotValue = lot * entry; res.lotMargin = res.lotValue * m / 100; res.lotLoss = lossFor(1); res.posCap = posCap;
+    let nRisk = Math.floor(res.maxLoss / (lot * (entry - stop)));
+    while (nRisk > 0 && lossFor(nRisk) > res.maxLoss) nRisk--;
+    const nPos = Math.floor(posCap / res.lotMargin + 1e-9);
+    const lots = Math.min(nRisk, nPos), qty = lots * lot;
+    res.limitedBy = nRisk <= nPos ? "risk" : "position";
+    if (lots > 0) {
+      res.lots = lots; res.qty = qty; res.value = qty * entry; res.margin = lots * res.lotMargin;
+      res.lossAtStop = lossFor(lots);
+      res.costsAtTarget = roundTrip(entry, target, qty, "NFO").total;
+      res.gainAtTarget = qty * (target - entry) - res.costsAtTarget;
+      res.rr = res.gainAtTarget / res.lossAtStop;
+      res.positionPct = res.margin / capital * 100;
+      res.gapLoss = qty * entry * 0.1 + roundTrip(entry, entry * 0.9, qty, "NFO").total;     // opens 10% lower, straight past the stop
+    }
+    return res;
+  }
+
   /* ---------- risk check ---------- */
   // ctx: {sizing, mc, hist, settings:{minRR, minMcapCr, maxOpen}, openCount, held, cycle, regime, mcapCr}
   function riskCheck(ctx) {
@@ -328,14 +366,22 @@
     const checks = [];
     const add = (status, id, text) => checks.push({ status, id, text });
     const z = ctx.sizing || {};
+    const inr = (x) => "Rs " + Math.round(x).toLocaleString("en-IN");
     if (z.error) add("BLOCK", "plan", z.error);
+    else if (z.fut && z.lots < 1) add("BLOCK", "size", z.limitedBy === "position"
+      ? `one lot needs ${inr(z.lotMargin)} margin, above your max position of ${inr(z.posCap)}`
+      : `one lot loses ${inr(z.lotLoss)} at this stop, above your max loss of ${inr(z.maxLoss)}`);
     else if (z.qty < 1) add("BLOCK", "size", z.limitedBy === "position"
       ? "one share costs more than your max position size for this account"
       : "the stop is too far for your max loss: not even one share fits");
     else {
-      add("PASS", "size", `${z.qty} share(s); limited by ${z.limitedBy === "risk" ? "your max loss" : "your max position size"}`);
+      add("PASS", "size", `${z.fut ? z.lots + " lot(s)" : z.qty + " share(s)"}; limited by ${z.limitedBy === "risk" ? "your max loss" : "your max position size"}`);
       if (z.rr == null || z.rr < s.minRR) add("BLOCK", "rr", `reward to risk after costs is ${z.rr == null ? "n/a" : z.rr.toFixed(2)}, below your ${s.minRR}`);
       else add("PASS", "rr", `reward to risk after costs ${z.rr.toFixed(2)}`);
+    }
+    if (z.fut && !z.error) {
+      if (z.lots > 0 && z.value > z.capital) add("CAUTION", "leverage", `the contracts are worth ${inr(z.value)}, more than this account's whole capital`);
+      if (ctx.expiry && ctx.planEnd > ctx.expiry) add("CAUTION", "expiry", `the plan can run past this contract's expiry (${ctx.expiry}): a stock future held to expiry settles in shares, for the full value`);
     }
     const mc = ctx.mc;
     // The replay average is stated as a fact with its sample size. It is never a pass, a caution or a block: it did
@@ -365,5 +411,5 @@
     return { result, checks };
   }
 
-  return { CHARGES, legCharges, roundTrip, costFraction, rng, prepare, exitOnBar, simulate, RULES, firingToday, history, size, riskCheck, BREAK_LOW, BREAK_HIGH };
+  return { CHARGES, legCharges, roundTrip, costFraction, rng, prepare, exitOnBar, simulate, RULES, firingToday, history, size, sizeFut, riskCheck, BREAK_LOW, BREAK_HIGH };
 });
