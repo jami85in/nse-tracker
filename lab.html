@@ -176,7 +176,7 @@ summary{cursor:pointer;color:var(--accent);font-size:14px;padding:6px 0}
         <label class="f" id="sz-mg-box" hidden>Margin %<input id="sz-mg" type="number" inputmode="decimal" step="0.01" min="1" max="100" /></label>
       </div>
       <div class="acts"><button class="btn primary" id="sz-run">Size and check</button><span class="note" id="sz-tm-note"></span></div>
-      <p class="note" id="sz-fut-note" hidden></p>
+      <p class="note" id="sz-fut-note" role="status" hidden></p>
       <details id="limits">
         <summary>Your limits (kept on this device only)</summary>
         <div id="limits-form"></div>
@@ -209,7 +209,7 @@ summary{cursor:pointer;color:var(--accent);font-size:14px;padding:6px 0}
   </section>
 </div>
 
-<script src="lab/engine.js?v=2027-01-01"></script>
+<script src="lab/engine.js?v=2027-01-01b"></script>
 <script>
 "use strict";
 const E = window.LabEngine;
@@ -556,13 +556,20 @@ async function futInfo(sym) {
   const [list, mg] = await Promise.all([getJSON("data/fno_stocks.json"), getJSON("data/fut_margins.json")]);
   const c = (list && list.stocks && list.stocks[sym]) || null, m = (mg && mg.pct && mg.pct[sym]) || null;
   if (futFor !== sym || !$("sz-mg").value) { $("sz-mg").value = m || ""; futFor = sym; }
-  $("sz-fut-note").textContent = !list ? "Could not load the list of futures. Check your connection and try again."
-    : !c || !c.lot ? `${sym || "This stock"} has no stock future with a clear lot size on the list.`
-    : `Lot ${c.lot} · nearest contract to ${c.expiry}. ` + (m ? `Margin ${m}% as of ${mg.as_of}; it changes daily, so check your Kite order window.` : "No margin on file: type it from your Kite order window.") + " Use the future's price, not the share's. Buy side only.";
+  // the contract's own last price, when the price file has it ("2027-01-25" -> ABB27JANFUT)
+  const mon = c && c.expiry ? "JANFEBMARAPRMAYJUNJULAUGSEPOCTNOVDEC".substr(+c.expiry.slice(5, 7) * 3 - 3, 3) : "";
+  const fp = mon && D.live && D.live.futures ? D.live.futures[sym + c.expiry.slice(2, 4) + mon + "FUT"] : null;
+  const old = m ? Math.round((Date.parse(istToday()) - Date.parse(mg.as_of)) / 864e5) : 0;
+  $("sz-fut-note").textContent = !sym ? "Type a stock to see its lot size and margin." : !list ? "Could not load the list of futures. Check your connection and try again."
+    : !c || !c.lot ? `${sym} has no stock future with a clear lot size on the list.`
+    : c.expiry < istToday() ? `The list still shows the contract that expired on ${c.expiry}: check the new lot size, price and margin in Kite.`
+    : `Lot ${c.lot} · nearest contract to ${c.expiry}. ` + (m ? `Margin ${m}% as of ${mg.as_of}${old > 7 ? ` (${old} days old)` : ""}; it changes daily, so check your Kite order window.` : "No margin on file: type it from your Kite order window.") + (fp > 0 ? ` This future last traded at ${px(fp)} (${D.live.futures_at || D.live.updated_at}): use its price, not the share's.` : " Use the future's price, not the share's.") + " Buy side only.";
   return { lot: c ? c.lot : null, expiry: c ? c.expiry : null };
 }
 $("sz-as").onchange = () => { if ($("sz-sym").value.trim()) runSize(); else futInfo(""); };
+let sizeRun = 0;
 async function runSize() {
+  const run = ++sizeRun;                                // a slower, older run must not replace a newer answer
   const sym = $("sz-sym").value.trim().toUpperCase(); $("sz-sym").value = sym;
   const plan = { entry: +$("sz-entry").value, stop: +$("sz-stop").value, target: +$("sz-tgt").value, exch: $("sz-ex").value };
   const fut = await futInfo(sym);
@@ -573,18 +580,20 @@ async function runSize() {
   if (needLimits) $("limits").open = true;
   // Time Machine for exactly this plan, if one was run
   let mc = null, hist = null;
-  if (!fut && LAST && LAST.sym === sym && Math.abs(LAST.plan.entry - plan.entry) < 0.005 && Math.abs(LAST.mc.stop - plan.stop) < 0.005 && Math.abs(LAST.mc.target - plan.target) < 0.005) { mc = LAST.mc; hist = LAST.hist; }
+  const same = LAST && LAST.sym === sym && Math.abs(LAST.plan.entry - plan.entry) < 0.005 && Math.abs(LAST.mc.stop - plan.stop) < 0.005 && Math.abs(LAST.mc.target - plan.target) < 0.005;
+  if (!fut && same) { mc = LAST.mc; hist = LAST.hist; }
   else if (sym && plan.entry > 0 && plan.stop > 0 && plan.target > plan.entry && plan.stop < plan.entry) {
     const st = await loadStock(sym);
     if (!st.error) {
       const p = { entry: plan.entry, targetPct: (plan.target / plan.entry - 1) * 100, stopPct: (1 - plan.stop / plan.entry) * 100, horizon: +$("tm-n").value || 5, replays: 10000, seed: 19, lookback: 250, costFraction: fut && fut.lot ? E.roundTrip(plan.entry, plan.entry, fut.lot, "NFO").total / (fut.lot * plan.entry) : E.costFraction(100000) };
-      mc = E.simulate(st.prep, p); hist = E.history(st.prep, Object.assign({ rule: "any" }, p));
+      mc = E.simulate(st.prep, p); hist = E.history(st.prep, Object.assign({ rule: (same && LAST.hist.rule) || "any" }, p));
       if (mc.error) mc = null;
     }
   }
-  $("sz-tm-note").textContent = mc ? `Time Machine: target first ${pct(mc.pTarget, 0)}, stop first ${pct(mc.pStop, 0)}, ${mc.horizon} sessions` : "";
   const paper = lsGet("lab_paper", []);
   await loadPaperBars(paper);
+  if (run !== sizeRun) return;
+  $("sz-tm-note").textContent = mc ? `Time Machine: target first ${pct(mc.pTarget, 0)}, stop first ${pct(mc.pStop, 0)}, ${mc.horizon} sessions` : "";
   const cyc = D.cycles && D.cycles.get(sym);
   const planEnd = new Date(Date.parse(istToday()) + Math.ceil((+$("tm-n").value || 5) * 7 / 5) * 864e5).toISOString().slice(0, 10);   // sessions as calendar days
   $("sz-out").innerHTML = ACCTS.map((k) => {
@@ -604,7 +613,7 @@ async function runSize() {
         <div><span>Loss at stop, with charges</span><b class="neg">${rs(-z.lossAtStop)}</b></div>
         <div><span>Gain at target, after charges</span><b class="pos">${rs(z.gainAtTarget)}</b></div>
         <div><span>Reward to risk</span><b>${z.rr == null ? "–" : z.rr.toFixed(2)}</b></div>
-        ${z.fut ? `<div><span>Loss if it opens 10% lower</span><b class="neg">${rs(-z.gapLoss)}</b></div>` : ""}
+        ${z.fut && plan.stop > plan.entry * 0.9 ? `<div><span>Loss if it opens 10% lower</span><b class="neg">${rs(-z.gapLoss)}</b></div>` : ""}
       </div>` : ""}
       <ul class="checks">${rc.checks.map((c) => `<li><span class="st ${c.status}">${c.status}</span><span>${esc(c.text)}</span></li>`).join("")}</ul>
       ${z.qty > 0 && !z.fut && rc.result !== "BLOCK" ? `<div class="acts"><button class="btn small" data-paper="${k}">Log as paper trade</button></div>` : ""}
