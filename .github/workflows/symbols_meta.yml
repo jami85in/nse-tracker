@@ -57,6 +57,17 @@ jobs:
           SECRETS_REPO: ${{ secrets.SECRETS_REPO }}
         run: python scripts/fno_stocks.py
 
+      # data/fut_margins.json: margin % of each stock's nearest future, for Trade Lab's futures sizing. Same safeguards.
+      - name: Refresh futures margins
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          KITE_API_KEY: ${{ secrets.KITE_API_KEY }}
+          SECRETS_REPO_PAT: ${{ secrets.SECRETS_REPO_PAT }}
+          SECRETS_REPO: ${{ secrets.SECRETS_REPO }}
+        run: python scripts/fut_margins.py
+
       - name: Commit metadata
         if: always()
         run: |
@@ -64,6 +75,7 @@ jobs:
           git config user.email "actions@github.com"
           git add data/symbols_meta.json data/zerodha_holdings.json
           if [ -f data/fno_stocks.json ]; then git add data/fno_stocks.json; fi
+          if [ -f data/fut_margins.json ]; then git add data/fut_margins.json; fi
           git diff --staged --quiet || git commit -m "symbols-meta+holdings: refresh $(date -u +'%Y-%m-%d %H:%M UTC')"
           for try in 1 2 3 4; do
             git pull -q --rebase --autostash origin main && git push -q && exit 0
