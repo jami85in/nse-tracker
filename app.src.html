@@ -363,7 +363,7 @@ const RAW_BASE    = `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_R
 // instead of requiring a manual file diff to find out. This exists because
 // PWA/service-worker caching has repeatedly made "is this actually deployed
 // yet" the hardest part of diagnosing issues in this app.
-const BUILD_VERSION = "2027-01-01.4";
+const BUILD_VERSION = "2027-01-01.5";
 
 // NSE trading calendar — keep in step with scripts/market_session.py.
 // Special sessions on a weekend (Diwali Muhurat) and weekday holidays.
@@ -577,6 +577,7 @@ async function fetchZerodhaHoldings() {
 
 // workflow (prices.yml) that runs every 15 min during NSE market hours using
 // yfinance. This avoids all browser CORS/cookie issues with Yahoo Finance.
+let LIVE_FUT = { at: "", p: {} };   // futures contract -> its own last price, from the Kite file written at "YYYY-MM-DD HH:MM" IST
 let LIVE_PRICE_ASOF = {};      // symbol -> "YYYY-MM-DD HH:MM" IST that its live price is from (set by fetchLivePrices)
 // true when this stock's own price is from today: one fresh feed must not make yesterday's close look live
 const pxToday = sym => String(LIVE_PRICE_ASOF[sym] || LIVE_PRICE_ASOF[`${sym}-SM`] || "").slice(0, 10) === istToday();
@@ -686,6 +687,8 @@ async function fetchLivePrices() {
       const a = asOfOf(f);
       for (const k of keys) asof[k] = a;
     }
+    if (live && isKite(live) && live.futures && typeof live.futures === "object") LIVE_FUT = { at: asOfOf(live), p: live.futures };
+    else LIVE_FUT = { at: "", p: {} };
     LIVE_PRICE_ASOF = asof;     // module-level: the app copies the prices object, which would drop a hidden property
     const primaryIsKite = isKite(primary);
     const kiteAge = primaryIsKite ? minutesAgo(primary.updated_at) : null;
@@ -4451,7 +4454,7 @@ function pfPickMargin(p, isBk) {
     flows.push([o, b[0], false]);
     if (nOk) { nflows.push([o, -b[0]], [asOf, b[0] + b[2]]); lots.push({ in: o, out: null, days: days(o, asOf), amount: b[0], gain: b[2], fno: r.c }); }
   }));
-  return { n: C.length, margin: sum("margin"), fd: sum("fd"), nifty: nOk ? sum("nifty") : null, est: C.some(r => r.margin_est), open: op.length > 0, live: op.some(r => r.est), value: op.reduce((a, r) => a + r.margin + r.mtm, 0), flows, same, nflows, lots };
+  return { n: C.length, margin: sum("margin"), fd: sum("fd"), nifty: nOk ? sum("nifty") : null, est: C.some(r => r.margin_est), open: op.length > 0, live: op.some(r => r.est || r.live), value: op.reduce((a, r) => a + r.margin + r.mtm, 0), flows, same, nflows, lots };
 }
 // The pick with that F&O in every compared figure (P&L, FD, Nifty, capital, flows); the shares part stays in _inc.
 function pfPickInc(p, m, isBk) {
@@ -4746,7 +4749,7 @@ function GttList({ ledger, livePrices }) {
           <div key={o.id} style={{ padding: "6px 0", borderBottom: `1px solid ${T.border}55` }}>
             <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
               <span style={{ fontFamily: "monospace", fontWeight: 700, fontSize: 13, color: T.text }}>{o.symbol}</span>
-              <span style={{ color: T.muted, fontSize: 10 }}>{p == null ? "no price" : !fr ? `now ${rs(p)}` : fr.est || fr.approx ? `about ${rs(p)} (estimate)` : `${rs(p)} at the ledger's last run`}</span>
+              <span style={{ color: T.muted, fontSize: 10 }}>{p == null ? "no price" : !fr ? `now ${rs(p)}` : fr.est || fr.approx ? `about ${rs(p)} (estimate)` : fr.live ? `now ${rs(p)}` : `${rs(p)} at the ledger's last run`}</span>
             </div>
             {(o.triggers || []).map((t, i) => {
               const ord = (o.orders || [])[i] || (o.orders || [])[0] || {};
@@ -4791,7 +4794,7 @@ function TodayOrders({ ledger, livePrices }) {
       <div style={{ color: T.muted, fontSize: 11, letterSpacing: 1, marginBottom: 8 }}>TODAY'S ORDERS · {d.updated_at}</div>
       {open.map(o => {
         const f0 = (((ledger || {}).fno || {}).open || []).find(r => r && r.c === o.symbol && !r.expired), fr = f0 ? fnoLive(f0, livePrices) : null;   // a contract: only its estimated live price, never an old one
-        const p = livePrices[o.symbol] ?? livePrices[`${o.symbol}-SM`] ?? (fr && fr.est ? fr.price : undefined), lvl = o.trigger || o.price;
+        const p = livePrices[o.symbol] ?? livePrices[`${o.symbol}-SM`] ?? (fr && (fr.est || fr.live) ? fr.price : undefined), lvl = o.trigger || o.price;
         const gap = p != null && lvl ? (p / lvl - 1) * 100 : null;
         return (
           <div key={o.id} style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "5px 0", borderBottom: `1px solid ${T.border}55`, fontSize: 11 }}>
@@ -6379,7 +6382,15 @@ function ActionsCard({ actions, compact, holdings, fnoOn }) {
 // moved by what the share itself has moved since (the ledger keeps the share's price at that moment in "spot", and
 // when, in "spot_at"). An estimate: the gap between the future and the share drifts a little. Only with a share
 // price from today that is newer than the ledger's; options and expired contracts are left as the ledger has them.
+// Since 1 Jan 2027 the 2-minute Kite file also carries the futures' own prices ("the open position is not moving with
+// the future price"): used when there is one from today that is newer than the ledger's (live: true, no "≈");
+// the estimate below is only for a contract with none.
 function fnoLive(r, livePrices) {
+  const fp = r && livePrices && r.kind === "fut" && !r.expired && !(r.expiry && r.expiry < istToday()) ? Number(LIVE_FUT.p[r.c]) : 0;
+  if (fp > 0 && r.avg > 0 && typeof r.qty === "number" && LIVE_FUT.at.slice(0, 10) === istToday() && LIVE_FUT.at > String(r.spot_at || "").slice(0, 16)) {
+    const mtm = Math.round((fp - r.avg) * r.qty * 100) / 100;
+    return { ...r, ledger_price: r.price, price: fp, mtm, mtm_pct: Math.round(mtm / (Math.abs(r.qty) * r.avg) * 10000) / 100, approx: false, live: true, est_at: LIVE_FUT.at.slice(11, 16) };
+  }
   if (!r || r.kind !== "fut" || r.expired || (r.expiry && r.expiry < istToday()) || r.approx || !(r.price > 0) || !(r.spot > 0) || !(r.avg > 0) || typeof r.qty !== "number" || !r.spot_at || !livePrices) return r;
   const key = livePrices[r.u] != null ? r.u : `${r.u}-SM`, live = Number(livePrices[key]);
   const at = String(LIVE_PRICE_ASOF[key] || "");
@@ -6397,7 +6408,7 @@ function fnoOpenMtm(f, livePrices) {
   const open = f.open.filter(r => r && r.c).map(r => fnoLive(r, livePrices)), rows = open.filter(r => !r.expired);
   if (!rows.length) return null;
   const num = v => typeof v === "number";
-  const v = open.some(r => r.est) && rows.every(r => num(r.mtm)) ? Math.round(rows.reduce((a, r) => a + r.mtm, 0) * 100) / 100 : f.open_mtm;
+  const v = open.some(r => r.est || r.live) && rows.every(r => num(r.mtm)) ? Math.round(rows.reduce((a, r) => a + r.mtm, 0) * 100) / 100 : f.open_mtm;
   return num(v) ? { mtm: v, n: rows.length } : null;
 }
 // ── Shared F&O helpers (31 Dec 2026): every section reads F&O through these so the same figure prints the same
@@ -6479,8 +6490,8 @@ function FnoCard({ f, livePrices, onStock }) {
   const open = (f.open || []).filter(r => r && r.c).map(r => fnoLive(r, livePrices)), closed = (f.closed || []).filter(r => r && r.c).slice().reverse();
   if (!open.length && !closed.length) return null;
   const num = v => typeof v === "number";
-  const liveRows = open.filter(r => !r.expired), anyEst = open.some(r => r.est);
-  const openMtm = anyEst && liveRows.every(r => num(r.mtm)) ? Math.round(liveRows.reduce((a, r) => a + r.mtm, 0) * 100) / 100 : f.open_mtm;
+  const liveRows = open.filter(r => !r.expired), anyEst = open.some(r => r.est), anyMv = anyEst || open.some(r => r.live);
+  const openMtm = anyMv && liveRows.every(r => num(r.mtm)) ? Math.round(liveRows.reduce((a, r) => a + r.mtm, 0) * 100) / 100 : f.open_mtm;
   // booked + open, for F&O alone; no figure while an open position has no price
   const bookedAll = closed.length ? f.booked : 0, openAll = liveRows.length ? openMtm : 0, total = num(bookedAll) && num(openAll) ? bookedAll + openAll : null;
   const col = v => (!num(v) || Math.round(v) === 0 ? T.muted : v > 0 ? T.green : T.red);
@@ -6501,7 +6512,7 @@ function FnoCard({ f, livePrices, onStock }) {
         <div style={cell}>
           <div style={{ color: T.muted, fontSize: 10 }}>Open positions</div>
           <div data-fno-mtm style={{ fontWeight: 800, fontSize: 17, color: col(openMtm) }}>{num(openMtm) ? `${open.some(r => r.approx || r.est) ? "≈ " : ""}${sgnRs(openMtm)}` : "—"}</div>
-          <div style={{ color: T.muted, fontSize: 10 }}>{!open.length ? "none" : num(openMtm) ? `not booked, before charges${anyEst ? " · estimated live" : ""}` : "no price for all of them yet"}</div>
+          <div style={{ color: T.muted, fontSize: 10 }}>{!open.length ? "none" : num(openMtm) ? `not booked, before charges${anyEst ? " · estimated live" : anyMv ? ` · live, ${open.find(r => r.live).est_at}` : ""}` : "no price for all of them yet"}</div>
         </div>
         <div style={{ ...cell, gridColumn: "1 / -1" }}>
           <div style={{ color: T.muted, fontSize: 10 }}>Total F&O profit or loss</div>
@@ -6518,7 +6529,7 @@ function FnoCard({ f, livePrices, onStock }) {
                 <span style={{ color: T.muted, fontSize: 10, display: "block" }}>{r.side} {Math.abs(r.qty)} @ {rs(r.avg)} · since {dm(r.opened)} · {r.expired ? "expired" : "expires"} {dm(r.expiry)}{r.expiry_exact ? "" : " (expected)"}{!r.expired && num(r.charges) && r.charges > 0 ? ` · charges paid so far ${rs(r.charges)}` : ""}</span>
                 {r.flag ? <span data-fno-flag style={{ color: T.warn, fontSize: 10, display: "block" }}>⚠ {r.flag}{typeof r.kite_qty === "number" ? ` Kite: ${r.kite_qty}.` : ""}</span> : null}
                 {r.expired ? <span style={{ color: T.warn, fontSize: 10, display: "block" }}>⚠ {r.note || "Expired with no closing trade: check it against Zerodha."}</span>
-                  : num(r.price) ? <span style={{ color: T.muted, fontSize: 10, display: "block" }}>{r.est ? `≈ ${rs(r.price)} at ${r.est_at} · the ledger's ${rs(r.ledger_price)} moved by the share's change since` : `now ${rs(r.price)}${r.approx ? " · the share's price, approximate" : ""}${r.price_date ? ` · ${dm(r.price_date)}` : ""}${r.in_session ? " · at the last sync" : ""}`}</span>
+                  : num(r.price) ? <span style={{ color: T.muted, fontSize: 10, display: "block" }}>{r.live ? `now ${rs(r.price)} at ${r.est_at} · the future's own price` : r.est ? `≈ ${rs(r.price)} at ${r.est_at} · the ledger's ${rs(r.ledger_price)} moved by the share's change since` : `now ${rs(r.price)}${r.approx ? " · the share's price, approximate" : ""}${r.price_date ? ` · ${dm(r.price_date)}` : ""}${r.in_session ? " · at the last sync" : ""}`}</span>
                   : <span style={{ color: T.muted, fontSize: 10, display: "block" }}>no price yet</span>}
               </span>
               <span style={{ whiteSpace: "nowrap", textAlign: "right" }}>{num(r.mtm) ? <b style={{ color: col(r.mtm) }}>{r.approx || r.est ? "≈ " : ""}{sgnRs(r.mtm)}</b> : <span style={{ color: T.muted }}>—</span>}
@@ -6552,7 +6563,7 @@ function FnoCard({ f, livePrices, onStock }) {
         </div>
       ); })()}
       <div style={{ color: T.muted, fontSize: 10, marginTop: 8, lineHeight: 1.5 }}>
-        From the ledger's last run. A future marked ≈ is moved by the share's own change since that run (an estimate: the gap between the future and the share drifts); options do not move with live prices. A closing trade is matched against the lots opened last, as for shares' booked profit. Charges are worked out from Zerodha's rate card, so they can differ a little from the contract note. Booked F&O is inside the year's booked figure and {fmRowTxt([...open, ...closed].find(r => !r.expired)) ? <>is compared with the FD and Nifty on its margin: the margin blocked for each lot on the day it was opened (a bought option: the premium), from that day to the day it was closed (a same-day trade: one day). "Estimated" means Kite's figure for that day is not on record, so a published or nearby rate is used, or 20% if none is known; the comparison is only as good as that rate</> : "is left out of the FD / Nifty comparisons"}. Open F&O is inside the not-booked figures on this tab, named beside the shares; its % is of the full contract value, not the margin.
+        Positions are from the ledger's last run. During the session a future is valued at its own price, refreshed every 2 minutes; one marked ≈ had no such price, so it is moved by the share's own change since that run (an estimate: the gap between the future and the share drifts); options do not move with live prices. A closing trade is matched against the lots opened last, as for shares' booked profit. Charges are worked out from Zerodha's rate card, so they can differ a little from the contract note. Booked F&O is inside the year's booked figure and {fmRowTxt([...open, ...closed].find(r => !r.expired)) ? <>is compared with the FD and Nifty on its margin: the margin blocked for each lot on the day it was opened (a bought option: the premium), from that day to the day it was closed (a same-day trade: one day). "Estimated" means Kite's figure for that day is not on record, so a published or nearby rate is used, or 20% if none is known; the comparison is only as good as that rate</> : "is left out of the FD / Nifty comparisons"}. Open F&O is inside the not-booked figures on this tab, named beside the shares; its % is of the full contract value, not the margin.
         {(f.notes || []).map((n, i) => <span key={i}> {n}</span>)}
       </div>
     </div>
@@ -6632,7 +6643,7 @@ function NeedsActionCard({ data, H, livePrices }) {
   const gDay = gt && typeof gt.date === "string" ? gt.date : "";
   if (gt && Array.isArray(gt.gtts) && livePrices && !(data && data.account && data.account.family) && gDay >= new Date(Date.parse(today) - 4 * 86400000).toISOString().slice(0, 10)) {
     gt.gtts.filter(Boolean).forEach(g => {
-      const fr0 = ((f && f.open) || []).find(r => r && r.c === g.symbol && !r.expired), fr = fr0 && fnoLive(fr0, livePrices), isEst = !!(fr && fr.est);   // a future: its estimated live price
+      const fr0 = ((f && f.open) || []).find(r => r && r.c === g.symbol && !r.expired), fr = fr0 && fnoLive(fr0, livePrices), isEst = !!(fr && (fr.est || fr.live));   // a future: its live or estimated price
       const sym = fr ? g.symbol : baseSym(g.symbol), key = livePrices[sym] != null ? sym : `${sym}-SM`, p = isEst ? fr.price : Number(livePrices[key]), at = isEst ? `${today} ${fr.est_at}` : String(LIVE_PRICE_ASOF[key] || "");
       if (!sym || !(p > 0) || at.slice(0, 10) !== today) return;
       const trig = (g.triggers || []).map(Number), oco = trig.filter(t => t > 0).length === 2, set = Number(g.set_at_price);
