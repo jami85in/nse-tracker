@@ -65,7 +65,7 @@ def run(now=None, kite=None):
     if kite is None:
         from kite_token_reader import get_kite_token
         key = os.environ.get("KITE_API_KEY", "")
-        token, stale = get_kite_token()
+        token, stale = get_kite_token(allow_overnight=True)   # GitHub often starts this after midnight
         if not key or not token or stale:
             print("fut_margins: no Kite login for today: keeping the old file.")
             return
@@ -85,7 +85,7 @@ def run(now=None, kite=None):
         return
     tmp = OUT + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"as_of": now.date().isoformat(), "source": "Kite margin for one lot (NRML, nearest month)", "pct": pct}, f, separators=(",", ":"))
+        json.dump({"as_of": (now - dt.timedelta(hours=6)).date().isoformat(), "source": "Kite margin for one lot (NRML, nearest month)", "pct": pct}, f, separators=(",", ":"))
         f.write("\n")
     os.replace(tmp, OUT)
     print(f"fut_margins: {len(pct)} of {len(listed)} stocks saved.")

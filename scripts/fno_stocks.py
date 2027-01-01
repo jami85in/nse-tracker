@@ -128,7 +128,7 @@ def fetch():
     """Kite's NFO rows, or None with the reason printed (error types only: no reply text, no token)."""
     from kite_token_reader import get_kite_token
     key = os.environ.get("KITE_API_KEY", "")
-    token, stale = get_kite_token()
+    token, stale = get_kite_token(allow_overnight=True)   # GitHub often starts this after midnight
     if not key or not token or stale:
         print("fno_stocks: no Kite login for today: keeping the old file.")
         return None
