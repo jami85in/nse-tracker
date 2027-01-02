@@ -1,6 +1,6 @@
 {
-  "date": "2027-01-01",
-  "market_open": true,
-  "reason": "Regular trading day (fallback calendar (live API unavailable))",
-  "checked_at": "2027-01-02 02:31 IST"
+  "date": "2027-01-02",
+  "market_open": false,
+  "reason": "Weekend",
+  "checked_at": "2027-01-02 09:00 IST"
 }
