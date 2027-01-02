@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-26 11:10 UTC",
+  "generated": "2027-01-02 11:40 UTC",
   "params": {
     "bb_threshold": 4.5,
     "target_pct": 3.0,
@@ -7,14 +7,14 @@
     "max_hold_days": 20
   },
   "overall": {
-    "trades": 7695,
-    "target_pct": 50.8,
-    "stop_pct": 28.2,
-    "timeout_pct": 21.0,
-    "expectancy_pct": -0.374,
-    "gross_pct": 0.069,
-    "buyhold_net_pct": -0.411,
-    "edge_vs_buyhold": 0.037
+    "trades": 7756,
+    "target_pct": 50.7,
+    "stop_pct": 28.6,
+    "timeout_pct": 20.7,
+    "expectancy_pct": -0.386,
+    "gross_pct": 0.057,
+    "buyhold_net_pct": -0.428,
+    "edge_vs_buyhold": 0.042
   },
   "by_year": {
     "2020": {
@@ -78,34 +78,34 @@
       "edge_vs_buyhold": 0.518
     },
     "2026": {
-      "trades": 1934,
+      "trades": 1995,
       "target_pct": 36.6,
-      "stop_pct": 35.0,
-      "timeout_pct": 28.4,
-      "expectancy_pct": -1.405,
-      "gross_pct": -0.943,
-      "buyhold_net_pct": -1.914,
-      "edge_vs_buyhold": 0.509
+      "stop_pct": 36.4,
+      "timeout_pct": 27.0,
+      "expectancy_pct": -1.422,
+      "gross_pct": -0.96,
+      "buyhold_net_pct": -1.933,
+      "edge_vs_buyhold": 0.511
     }
   },
   "trend_aligned": {
-    "trades": 6043,
-    "target_pct": 49.6,
-    "stop_pct": 29.0,
-    "timeout_pct": 21.4,
-    "expectancy_pct": -0.459,
-    "gross_pct": -0.014,
-    "buyhold_net_pct": -0.432,
-    "edge_vs_buyhold": -0.027
+    "trades": 6086,
+    "target_pct": 49.5,
+    "stop_pct": 29.5,
+    "timeout_pct": 21.0,
+    "expectancy_pct": -0.476,
+    "gross_pct": -0.031,
+    "buyhold_net_pct": -0.452,
+    "edge_vs_buyhold": -0.024
   },
   "trend_conflict": {
-    "trades": 1652,
-    "target_pct": 55.3,
+    "trades": 1670,
+    "target_pct": 55.2,
     "stop_pct": 25.2,
-    "timeout_pct": 19.5,
-    "expectancy_pct": -0.063,
-    "gross_pct": 0.374,
-    "buyhold_net_pct": -0.336,
-    "edge_vs_buyhold": 0.273
+    "timeout_pct": 19.6,
+    "expectancy_pct": -0.06,
+    "gross_pct": 0.377,
+    "buyhold_net_pct": -0.339,
+    "edge_vs_buyhold": 0.279
   }
 }
